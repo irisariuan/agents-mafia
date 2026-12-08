@@ -1480,3 +1480,40 @@ export function PersonalityPicker({ id, n, value, presets, onChange }: { id: str
     </div>
   );
 }
+
+/**
+ * A whole number with − and + buttons, held between min and max: the buttons stop at the limits and
+ * anything typed outside them snaps back. The label is the visible one passed in (labelled by id).
+ */
+export function Stepper({ id, label, value, min, max, onChange, describedBy }: { id: string; label: string; value: number; min: number; max: number; onChange: (n: number) => void; describedBy?: string }) {
+  const clamp = (n: number) => Math.min(Math.max(Number.isFinite(n) ? Math.trunc(n) : min, min), Math.max(min, max));
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <div className="stepper" role="group" aria-labelledby={`${id}-label`}>
+      <span id={`${id}-label`} className="sr-only">
+        {label}
+      </span>
+      <button type="button" aria-label={t("stepDown", { label })} aria-controls={id} disabled={value <= min} onClick={() => onChange(clamp(value - 1))}>
+        −
+      </button>
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        aria-label={label}
+        aria-describedby={describedBy}
+        value={text ?? String(value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (e.target.value !== "") onChange(clamp(Number(e.target.value)));
+        }}
+        onBlur={() => setText(null)}
+      />
+      <button type="button" aria-label={t("stepUp", { label })} aria-controls={id} disabled={value >= max} onClick={() => onChange(clamp(value + 1))}>
+        +
+      </button>
+    </div>
+  );
+}

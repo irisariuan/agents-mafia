@@ -33,6 +33,7 @@ import {
   exSheriffsOf,
   SheriffMark,
   TokensPill,
+  Stepper,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
@@ -793,13 +794,25 @@ function Lobby(props: Ctx) {
 
 // ---------- the host's panel: settings, kick, start, close ----------
 
+/** Pool counts that fit the AI seats: more seats for people take the extra models off the biggest counts. */
+function fitPool(pool: { model: string; count: number }[], aiSeats: number) {
+  const list = pool.map((e) => ({ model: e.model, count: Math.max(0, Math.trunc(Number(e.count)) || 0) }));
+  let extra = list.reduce((a, e) => a + e.count, 0) - aiSeats;
+  while (extra-- > 0) list.reduce((a, b) => (b.count > a.count ? b : a)).count--;
+  return list;
+}
+
 function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, playerNames: s.playerNames || "auto", humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, playerNames: s.playerNames || "auto", humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, modelPool: s.modelPool ? fitPool(s.modelPool, Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0))) : null, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const personalities: string[] = Array.from({ length: aiSeats }, (_, i) => s.personalities?.[i] ?? "");
+  // Model pool: every model the room may use, with the host's count (0 if not set).
+  const poolModels: string[] = state.poolModels || [];
+  const poolList: { model: string; count: number }[] = s.modelPool ? fitPool(poolModels.map((m) => ({ model: m, count: Number(s.modelPool.find((e: any) => e.model === m)?.count) || 0 })), aiSeats) : [];
+  const poolUsed = poolList.reduce((a, e) => a + e.count, 0);
   const canStart = state.status === "lobby";
   const invite = inviteUrl(server);
   return (
@@ -929,6 +942,45 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
           {t("seatTakeoverHelp")}
         </p>
       </div>
+      {poolModels.length && aiSeats > 0 ? (
+        <fieldset className="field" aria-describedby="setPoolHint">
+          <legend>{t("roomPool")}</legend>
+          <label>
+            <input
+              type="checkbox"
+              id="setPoolOn"
+              checked={!!s.modelPool}
+              aria-controls="setPoolList"
+              onChange={(e) => set("modelPool", e.target.checked ? poolModels.map((m, i) => ({ model: m, count: i === 0 ? aiSeats : 0 })) : null)}
+            />{" "}
+            {t("roomPoolOn")}
+          </label>
+          <p className="hint" id="setPoolHint">
+            {s.modelPool ? t("roomPoolHelp") : t("roomPoolOff")}
+          </p>
+          {s.modelPool ? (
+            <div id="setPoolList">
+              {poolList.map((e, i) => (
+                <div key={e.model} className="flex flex-wrap items-center justify-between gap-2 py-1">
+                  <span title={e.model}>{e.model === "bot" ? t("takeoverBot") : shortModel(e.model)}</span>
+                  <Stepper
+                    id={`setPool${i}`}
+                    label={e.model === "bot" ? t("takeoverBot") : shortModel(e.model)}
+                    value={e.count}
+                    min={0}
+                    max={Math.max(0, aiSeats - (poolUsed - e.count))}
+                    describedBy="setPoolStatus"
+                    onChange={(n) => set("modelPool", poolList.map((x) => (x.model === e.model ? { ...x, count: n } : x)))}
+                  />
+                </div>
+              ))}
+              <p id="setPoolStatus" className={poolUsed > 0 ? "hint" : "hint error"} aria-live="polite">
+                {t("roomPoolStatus", { used: poolUsed, seats: aiSeats })}
+              </p>
+            </div>
+          ) : null}
+        </fieldset>
+      ) : null}
       {state.memories ? (
         <div className="field">
           <label htmlFor="setWriters">{t("memoryWriters")}</label>

@@ -15,7 +15,7 @@ import { basename } from "node:path";
 import type { GameResult } from "./engine/game.ts";
 import { DEFAULT_PERSONALITY_FILE, PersonalityStore, resolvePersonality } from "./personalities.ts";
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, parseWriters, reflectOnReplay, replaySeats, type MemorySettings, type Reflection } from "./memory.ts";
-import { agentFromLabel, buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
+import { activePool, agentFromLabel, buildGame, loadConfig, makeRegistry, parsePool, poolProblems, resolveRoles, type Overrides } from "./setup.ts";
 import { NAME_CHOICES, isNameChoice } from "./engine/names.ts";
 
 const HELP = `werewolf - a Werewolf (Mafia) game played by LLM agents
@@ -46,6 +46,11 @@ Options for play and batch:
   --names <list>         Player names: auto (match --language, the default), en, zh, zh-TW, ja, ko,
                          or mixed (names from every list). Seats named in the config keep their names
   --model <ref>          provider/model for every seat; repeat to mix models across seats
+  --pool <spec>          Fill the AI seats from a model pool, shuffled at game start:
+                         provider/model=count[:effort][:fast], comma separated, e.g.
+                         anthropic/claude-haiku-5-5=3,anthropic/claude-opus-5-5=5:high
+                         For play the counts must add up to the number of seats. In serve rooms
+                         they are proportions: extra seats draw from the pool at random
   --bots                 Use scripted bots for every seat (no API keys needed)
   --seed <n>             Random seed, for replays
   --rule <key=value>     Override a rule, e.g. --rule winCondition=parity --rule deathReveal=role
@@ -158,6 +163,7 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
     roles: args.one("roles") ? parseRoleCounts(args.one("roles")!) : undefined,
     language: args.one("language"),
     models: args.flags.model,
+    ...(args.flags.pool ? { modelPool: parsePool(args.flags.pool.join(",")) } : {}),
     bots: args.has("bots"),
     showThinking: args.has("native-thinking") || undefined,
     fast: args.has("fast") || undefined,
@@ -287,6 +293,12 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   const writers = memoryWriters(args);
   const store = settings.agents > 0 || writers > 0 ? await memoryStore(args) : undefined;
   if (store && settings.agents > 0) o.memories = { pool: store.list(), settings };
+  // A model pool for a game at the terminal must fill every seat exactly.
+  const pool = activePool(config, o);
+  if (pool.length && !o.models?.length) {
+    const problems = poolProblems(pool, totalPlayers(resolveRoles(config, o).roles));
+    if (problems.length) throw new Error(problems.join(" "));
+  }
   const { game, registry, seats } = buildGame(config, o);
   const quiet = args.has("quiet");
   const onFailure = terminalFailureHandler();
