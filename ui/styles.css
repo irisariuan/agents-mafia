@@ -167,16 +167,20 @@
   .pmark.role { background: none; color: var(--pc); }
   .pmark.role > .icon { transform: none; }
   /* A player mention: a button with the seat's color as its border. It is one flex row, so every icon is
-     centred on the chip's own box, and the chip as a whole sits on the middle of the surrounding text. */
+     centred on the chip's own box, and the chip as a whole sits on the middle of the surrounding text.
+     The disc is the tallest thing in it, so the chip is exactly disc + 2 x --g high. The disc and --g are
+     whole pixels, so the gap renders the same above, below and to the left of the disc (measured from
+     screenshots; fractional sizes rounded one side a pixel bigger). */
   .chip {
-    @apply inline-flex items-center min-h-0 px-1.5 mx-0.5 rounded-full text-[.95em] leading-snug bg-transparent border text-text cursor-pointer whitespace-nowrap py-0;
+    @apply inline-flex items-center min-h-0 mx-0.5 rounded-full text-[.95em] bg-transparent border text-text cursor-pointer whitespace-nowrap;
+    --g: round(.15em, 1px);
+    line-height: 1; padding: var(--g) .375rem;
     vertical-align: middle; position: relative; top: -.1em;
     border-color: var(--pc, var(--edge));
   }
   .chip > .chip-mark, .chip > .pmark { vertical-align: 0; }
-  /* The seat disc sits as far from the chip's left edge as from its top and bottom: (line height - disc) / 2. */
-  .chip:has(> .chip-mark:first-child) { padding-left: calc((1lh - 1.04em) / 2); }
-  .chip-title:has(> .chip-mark:first-child) { padding-left: calc((1lh - 1.04em) / 2 + .125rem); }
+  .chip .pmark { width: round(1.3em, 1px); height: round(1.3em, 1px); }
+  .chip:has(> .chip-mark:first-child) { padding-left: var(--g); }
   .chip:hover { @apply border-accent; }
   /* A chip that shows a role (not a villager's seat icon) is filled with its seat color, with the text and
      icons in the disc's foreground color, so special roles stand out from villagers at a glance. */
@@ -254,7 +258,7 @@
   .order-dir.flip { transform: rotate(180deg); }
   .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
   /* Title variant: the speaker's chip heading a speech. */
-  .chip-title { @apply text-[1em] font-semibold px-2.5 py-0.5 leading-normal; }
+  .chip-title { @apply text-[1em] font-semibold; --g: round(.3em, 1px); padding-right: .625rem; }
   /* A title chip always shows the seat id and role (when roles may be shown); no hover needed. */
   .chip-team:hover { border-color: var(--wolf); }
   .chip.wolf .chip-role { @apply text-wolf; }
