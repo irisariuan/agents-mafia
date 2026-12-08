@@ -19,6 +19,7 @@ export const DEFAULT_RULES: Rules = {
   longSpeechCost: 1,
   showSayTokens: false,
   anonymousVotes: false,
+  anonymousSheriffVotes: "follow",
   sheriff: false,
   selfDestruct: true,
   wolfSkipKill: true,
@@ -28,6 +29,16 @@ export const DEFAULT_RULES: Rules = {
   language: "en",
   playerNames: "auto",
 };
+
+export const SHERIFF_VOTE_SECRECY = ["follow", "on", "off"] as const;
+
+/** Whether this game's sheriff election votes are secret ("follow" uses anonymousVotes). Also accepts true/false from hand-written config files. */
+export function sheriffVotesAnonymous(rules: Pick<Rules, "anonymousVotes" | "anonymousSheriffVotes">): boolean {
+  const v = rules.anonymousSheriffVotes as unknown;
+  if (v === "on" || v === true) return true;
+  if (v === "off" || v === false) return false;
+  return !!rules.anonymousVotes;
+}
 
 /** Common language codes. Any other value is passed to the agents as written. */
 export const LANGUAGES: Record<string, string> = {

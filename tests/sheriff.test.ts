@@ -92,6 +92,47 @@ describe("sheriff election", () => {
     expect(game.viewFor("P7").events.some((e) => e.type === "sheriff_vote" && e.actor === "P1")).toBe(false);
   });
 
+  const secretRun = async (rules: Partial<Rules>) => {
+    const run = { sheriff_run: { run: true } };
+    const fns = table({ sheriff_vote: { target: "P3" } }, { 3: run, 4: run });
+    const { game } = setup(deal, fns, rules);
+    const r = await game.run();
+    const tally = r.events.find((e) => e.type === "sheriff_vote" && !e.actor)!;
+    const ballots = r.events.filter((e) => e.type === "sheriff_vote" && e.actor);
+    return { game, r, tally, ballots };
+  };
+
+  test("the sheriff vote secrecy follows anonymous votes by default", async () => {
+    expect(DEFAULT_RULES.anonymousSheriffVotes).toBe("follow");
+    const off = await secretRun({});
+    expect(off.tally.data?.anonymous).toBeUndefined();
+    for (const e of off.ballots) expect(e.visibility).toEqual({ kind: "public" });
+    const on = await secretRun({ anonymousVotes: true, anonymousSheriffVotes: "follow" });
+    expect(on.tally.data?.anonymous).toBe(true);
+  });
+
+  test("anonymous sheriff votes can be on while day votes are public", async () => {
+    const { game, tally, ballots } = await secretRun({ anonymousVotes: false, anonymousSheriffVotes: "on" });
+    expect(tally.data?.anonymous).toBe(true);
+    for (const e of ballots) expect(e.visibility).toEqual({ kind: "players", ids: [e.actor!] });
+    expect(game.viewFor("P7").events.some((e) => e.type === "sheriff_vote" && e.actor === "P1")).toBe(false);
+    const text = rulesText(game.rules, game.viewFor("P7").roleCounts);
+    expect(text).toContain("Sheriff election votes are secret");
+    expect(text).not.toContain("Day votes are secret");
+  });
+
+  test("sheriff votes can be public while day votes are anonymous", async () => {
+    const { game, tally, ballots } = await secretRun({ anonymousVotes: true, anonymousSheriffVotes: "off" });
+    expect(tally.data?.anonymous).toBeUndefined();
+    for (const e of ballots) expect(e.visibility).toEqual({ kind: "public" });
+    expect(game.viewFor("P7").events.some((e) => e.type === "sheriff_vote" && e.actor === "P1")).toBe(true);
+    expect(rulesText(game.rules, game.viewFor("P7").roleCounts)).toContain("Sheriff election votes are public: everyone sees who voted for whom, even though day votes are secret");
+  });
+
+  test("the anonymous sheriff vote setting is translated in every UI language", () => {
+    for (const lang of ["en", "zh", "zh-TW", "ja", "ko"]) for (const k of ["rule_anonymousSheriffVotes", "choice_follow", "choice_on", "choice_off"]) expect(UI[lang]?.[k]).toBeTruthy();
+  });
+
   test("campaign speeches use the say-token conversation (interrupts among candidates)", async () => {
     const run = { sheriff_run: { run: true } };
     const fns = table({}, { 3: { ...run, interrupt: { interrupt: true } }, 4: run, 5: run });

@@ -6,10 +6,10 @@ import type { RetryPolicy } from "./agents/llm.ts";
 import type { FailureChoice, HostFailure } from "./engine/game.ts";
 import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { LANGUAGES, PRESETS, balanceWarnings, parseRoleCounts, totalPlayers, DEFAULT_RULES } from "./engine/config.ts";
+import { LANGUAGES, PRESETS, balanceWarnings, parseRoleCounts, totalPlayers, DEFAULT_RULES, SHERIFF_VOTE_SECRECY } from "./engine/config.ts";
 import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES } from "./engine/roles.ts";
-import type { GameEvent, Rules } from "./engine/types.ts";
+import type { GameEvent, Rules, SheriffVoteSecrecy } from "./engine/types.ts";
 import { parseModelRef } from "./providers/registry.ts";
 import { basename } from "node:path";
 import type { GameResult } from "./engine/game.ts";
@@ -57,6 +57,8 @@ Options for play and batch:
   --say-tokens <n>       Extra speeches each player may make per conversation (0 = no limit)
   --no-follow-ups        Don't ask players if they want to say more after each round
   --anonymous-votes      Secret day votes: only the tally is announced (the replay still has every ballot)
+  --anonymous-sheriff-votes <follow|on|off>
+                         Secret sheriff election votes (default follow: same as --anonymous-votes)
   --sheriff              Day 1 sheriff election (the sheriff's vote counts 1.5; badge passes on death)
   --no-wolf-skip-kill    Wolves must kill someone each night (default: they may vote "none", 空刀)
   --no-wolf-self-knife   Wolves may not attack a fellow wolf or themselves (default: they may, 自刀)
@@ -150,6 +152,7 @@ function parseRuleOverrides(list: string[] = []): Partial<Rules> {
       throw new Error(`Bad --rule "${item}". Known rules: ${Object.keys(DEFAULT_RULES).join(", ")}`);
     }
     const def = DEFAULT_RULES[k as keyof Rules];
+    if (k === "anonymousSheriffVotes" && !SHERIFF_VOTE_SECRECY.includes(v as never)) throw new Error(`Bad --rule "${item}". anonymousSheriffVotes is one of: ${SHERIFF_VOTE_SECRECY.join(", ")}`);
     if (k === "playerNames" && !isNameChoice(v)) throw new Error(`Bad --rule "${item}". playerNames is one of: ${NAME_CHOICES.join(", ")}`);
     out[k] = typeof def === "number" ? Number(v) : typeof def === "boolean" ? v === "true" : v;
   }
@@ -176,11 +179,18 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
       ...(args.has("show-say-tokens") ? { showSayTokens: true } : {}),
       ...(args.has("anonymous-votes") ? { anonymousVotes: true } : {}),
       ...(args.has("sheriff") ? { sheriff: true } : {}),
+      ...(args.one("anonymous-sheriff-votes") !== undefined ? { anonymousSheriffVotes: sheriffSecrecyArg(args.one("anonymous-sheriff-votes")!) } : {}),
       ...(args.has("no-wolf-skip-kill") ? { wolfSkipKill: false } : {}),
       ...(args.has("no-wolf-self-knife") ? { wolfSelfKnife: false } : {}),
       ...(args.one("names") !== undefined ? { playerNames: nameChoiceArg(args.one("names")!) } : {}),
     },
   };
+}
+
+function sheriffSecrecyArg(v: string): SheriffVoteSecrecy {
+  const x = v === "true" ? "on" : v === "false" ? "off" : v;
+  if (!SHERIFF_VOTE_SECRECY.includes(x as SheriffVoteSecrecy)) throw new Error(`--anonymous-sheriff-votes must be one of: ${SHERIFF_VOTE_SECRECY.join(", ")}`);
+  return x as SheriffVoteSecrecy;
 }
 
 function nameChoiceArg(v: string): string {

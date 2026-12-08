@@ -29,6 +29,9 @@ export type DeathReveal = "none" | "team" | "role";
 export type WitchSelfSave = "never" | "first_night" | "always";
 export type LastWords = "never" | "first_night" | "always";
 
+/** Whether sheriff election votes are secret: follow the anonymous-votes rule, or always on / off. */
+export type SheriffVoteSecrecy = "follow" | "on" | "off";
+
 export interface Rules {
   /** parity: wolves win when wolves >= other living players. side: wolves win when all plain villagers or all power roles are dead. */
   winCondition: WinCondition;
@@ -57,6 +60,8 @@ export interface Rules {
   maxFollowUpRounds: number;
   /** Day votes are secret: everyone sees only the tally; each voter sees their own vote. The moderator and the replay see all. */
   anonymousVotes: boolean;
+  /** Secret sheriff election votes: "follow" uses anonymousVotes, "on"/"off" override it. */
+  anonymousSheriffVotes: SheriffVoteSecrecy;
   /** Sheriff election on day 1: candidates campaign, may withdraw, the others vote. The sheriff's day vote counts 1.5, they pick the speaking direction and speak last, and they pass or tear up the badge when they die. */
   sheriff: boolean;
   /** Wolves (all but the Hidden Wolf) may self-destruct during the day: after the sheriff campaign speeches or after the discussion. They die with no last words and the day ends; during the election it moves to the next day (a second time loses the badge). */

@@ -1,4 +1,4 @@
-import { languageName } from "../engine/config.ts";
+import { languageName, sheriffVotesAnonymous } from "../engine/config.ts";
 import { moderatorLanguage, translator } from "../engine/i18n.ts";
 import { roleDescription } from "../engine/role-text.ts";
 import { termName, termsFor } from "../engine/glossary.ts";
@@ -88,6 +88,9 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
     ...(rules.sheriff
       ? [
           "Sheriff: on day 1, before the night's deaths are announced (so last night's victims still take part), players choose whether to run for sheriff. Candidates give campaign speeches and may then withdraw; the players who never ran vote among the rest (a tie means the tied candidates speak again and the voters revote; a second tie means no sheriff). The sheriff's day vote counts as 1.5 votes. Each day the sheriff picks which way the discussion goes; it starts next to them and they speak last. When the sheriff dies they pass the badge to a living player or tear it up.",
+          sheriffVotesAnonymous(rules)
+            ? "Sheriff election votes are secret: only the number of votes each candidate got (and how many abstained) is announced, never who voted for whom. You know only your own vote."
+            : `Sheriff election votes are public: everyone sees who voted for whom${rules.anonymousVotes ? ", even though day votes are secret" : ""}.`,
         ]
       : []),
     ...(rules.selfDestruct

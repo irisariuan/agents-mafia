@@ -11,11 +11,11 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
-import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
+import { LANGUAGES, PRESETS, SHERIFF_VOTE_SECRECY, totalPlayers } from "./engine/config.ts";
 import { MAX_STYLE_CHARS, SPEAKING_STYLES, cleanStyle, type DraftStream, type FailureChoice, type Game, type GameResult, type HostFailure, type SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import { channelTeam } from "./engine/roles.ts";
-import type { Team } from "./engine/types.ts";
+import type { SheriffVoteSecrecy, Team } from "./engine/types.ts";
 import { basename } from "node:path";
 import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { STAND_IN_BOT, activePool, buildGame, poolTotal, resolveRoles, type PoolEntry, standInAgent, standInModels, type GameConfig, type Overrides } from "./setup.ts";
@@ -63,6 +63,8 @@ export interface RoomSettings {
   anonymousVotes: boolean;
   /** Day 1 sheriff election. */
   sheriff: boolean;
+  /** Secret sheriff election votes: "follow" uses anonymousVotes, "on"/"off" override it. */
+  anonymousSheriffVotes: SheriffVoteSecrecy;
   /** Wolves may kill nobody at night (空刀). */
   wolfSkipKill: boolean;
   /** Wolves may attack a fellow wolf or themselves (自刀). */
@@ -106,6 +108,7 @@ export interface RoomOptions {
   allowSpectators?: boolean;
   anonymousVotes?: boolean;
   sheriff?: boolean;
+  anonymousSheriffVotes?: SheriffVoteSecrecy;
   /** Where to save the finished game log. */
   outDir?: string;
   /** Fixed room code (tests). Random by default. */
@@ -210,6 +213,7 @@ export class Room {
       allowSpectators: opts.allowSpectators !== false,
       anonymousVotes: opts.anonymousVotes ?? rules.anonymousVotes ?? false,
       sheriff: opts.sheriff ?? rules.sheriff ?? false,
+      anonymousSheriffVotes: sheriffSecrecy(opts.anonymousSheriffVotes ?? rules.anonymousSheriffVotes) ?? "follow",
       wolfSkipKill: rules.wolfSkipKill ?? true,
       wolfSelfKnife: rules.wolfSelfKnife ?? true,
       memoryWriters: opts.memory ? Math.min(opts.memory.writers ?? DEFAULT_MEMORY_WRITERS, ALL_WRITERS) : 0,
@@ -572,6 +576,11 @@ export class Room {
     if (patch.allowSpectators !== undefined) s.allowSpectators = !!patch.allowSpectators;
     if (patch.anonymousVotes !== undefined) s.anonymousVotes = !!patch.anonymousVotes;
     if (patch.sheriff !== undefined) s.sheriff = !!patch.sheriff;
+    if (patch.anonymousSheriffVotes !== undefined) {
+      const v = sheriffSecrecy(patch.anonymousSheriffVotes);
+      if (!v) throw new HttpError(400, `Anonymous sheriff votes must be one of: ${SHERIFF_VOTE_SECRECY.join(", ")}.`);
+      s.anonymousSheriffVotes = v;
+    }
     if (patch.wolfSkipKill !== undefined) s.wolfSkipKill = !!patch.wolfSkipKill;
     if (patch.wolfSelfKnife !== undefined) s.wolfSelfKnife = !!patch.wolfSelfKnife;
     if (patch.memoryWriters !== undefined) {
@@ -622,7 +631,7 @@ export class Room {
     if (typeof language === "string" && language.trim()) this.settings.language = language.trim().slice(0, 40);
     const { game } = buildGame(this.opts.config, {
       ...this.opts.overrides,
-      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff, wolfSkipKill: this.settings.wolfSkipKill, wolfSelfKnife: this.settings.wolfSelfKnife, playerNames: this.settings.playerNames },
+      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff, anonymousSheriffVotes: this.settings.anonymousSheriffVotes, wolfSkipKill: this.settings.wolfSkipKill, wolfSelfKnife: this.settings.wolfSelfKnife, playerNames: this.settings.playerNames },
       language: this.settings.language,
       personalities: this.settings.personalities,
       modelPool: this.poolForGame(),
@@ -1368,6 +1377,7 @@ export class RoomServer {
       allowSpectators: body.allowSpectators !== false,
       ...(typeof body.anonymousVotes === "boolean" ? { anonymousVotes: body.anonymousVotes } : {}),
       ...(typeof body.sheriff === "boolean" ? { sheriff: body.sheriff } : {}),
+      ...(sheriffSecrecy(body.anonymousSheriffVotes) ? { anonymousSheriffVotes: sheriffSecrecy(body.anonymousSheriffVotes) } : {}),
       memory: this.opts.memory,
       standIn: { ...this.opts.standIn, ...(typeof body.aiTakeover === "boolean" ? { enabled: body.aiTakeover } : {}) },
       seatTakeover: typeof body.seatTakeover === "boolean" ? body.seatTakeover : this.opts.seatTakeover,
@@ -1492,4 +1502,11 @@ export function json(data: unknown, status = 200): Response {
 export function errorResponse(e: unknown): Response {
   const status = e instanceof HttpError ? e.status : 500;
   return json({ error: e instanceof Error ? e.message : String(e) }, status);
+}
+
+/** A sheriff vote secrecy setting from a request or config ("follow", "on", "off", or true/false), or undefined if it is none of those. */
+export function sheriffSecrecy(v: unknown): SheriffVoteSecrecy | undefined {
+  if (v === true) return "on";
+  if (v === false) return "off";
+  return typeof v === "string" && (SHERIFF_VOTE_SECRECY as readonly string[]).includes(v) ? (v as SheriffVoteSecrecy) : undefined;
 }
