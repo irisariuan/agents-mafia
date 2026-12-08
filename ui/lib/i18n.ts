@@ -67,6 +67,7 @@ export function useLang(): string {
       return () => listeners.delete(cb);
     },
     () => uiLang,
+    () => uiLang,
   );
 }
 

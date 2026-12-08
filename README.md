@@ -195,6 +195,10 @@ When retries run out, or the error can't be fixed by retrying, the host is asked
 
 Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every AI player also gets a personality for the game, which shapes how they talk. There are 17 built-in presets: dry, chatty, blunt, cautious, and so on, plus a habitual liar who bluffs even on the good side. People's seats get none.
 
+### Game terms
+
+Agents mark game terms as `[[id]]`, for example `[[seer]]`, `[[sheriff]]` or `[[wolf_check]]` (the list is in `src/engine/glossary.ts`, with names and descriptions in all five languages). The engine fixes up translated names and casing (`[[警長]]` becomes `[[sheriff]]`) and drops the brackets from anything that isn't a term. The web pages show each term underlined, with an icon, in the reader's language; hover, focus or tap it for a short explanation. People can add terms to a speech with the "Insert a game term" list. The terminal shows the plain name.
+
 ### Personalities
 
 - **Random (default):** each AI player gets a different preset, picked with its own seeded random stream, so a seed still deals and plays the same.
