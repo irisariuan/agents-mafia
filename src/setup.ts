@@ -188,3 +188,40 @@ export function agentFromLabel(registry: ProviderRegistry, label: string): LLMAg
   if (!registry.configs[ref.provider] || !registry.hasCredentials(ref.provider)) return null;
   return new LLMAgent({ provider: registry.get(ref.provider), model: ref.model });
 }
+
+/** "bot" is the scripted bot: free, no API key. */
+export const STAND_IN_BOT = "bot";
+
+/** Models an AI stand-in can use in a game from this config: the AI seats' models, most used first, then the bot. */
+export function standInModels(config: GameConfig, o: Overrides = {}): string[] {
+  if (o.bots) return [STAND_IN_BOT];
+  const counts = new Map<string, number>();
+  const add = (m?: string) => {
+    if (m && m !== STAND_IN_BOT) counts.set(m, (counts.get(m) ?? 0) + 1);
+  };
+  for (const m of o.models ?? []) add(m);
+  for (const p of config.players ?? []) if (!p.bot) add(p.model);
+  add(config.defaultModel);
+  return [...[...counts].sort((a, b) => b[1] - a[1]).map(([m]) => m), STAND_IN_BOT];
+}
+
+/**
+ * An AI to play a person's seat while they are away. Same settings as the game's other AI seats
+ * (retries, thinking display); its prompts are the normal agent prompts, built from the seat's own view.
+ */
+export function standInAgent(config: GameConfig, o: Overrides, model: string, seed: number): Agent {
+  if (model === STAND_IN_BOT) return new ScriptedAgent(seed);
+  const registry = makeRegistry(config);
+  let ref: { provider: string; model: string };
+  try {
+    ref = parseModelRef(model);
+  } catch {
+    return new ScriptedAgent(seed);
+  }
+  const { provider, model: id } = ref;
+  // No key for that provider here: the scripted bot keeps the seat playing rather than failing every move.
+  if (!registry.configs[provider] || !registry.hasCredentials(provider)) return new ScriptedAgent(seed);
+  const p = (config.players ?? []).find((x) => x.model === model);
+  const showThinking = p?.showThinking ?? o.showThinking ?? config.showThinking ?? false;
+  return new LLMAgent({ provider: registry.get(provider), model: id, effort: p?.effort, maxTokens: p?.maxTokens, showThinking, retry: { ...config.retry, ...o.retry } });
+}

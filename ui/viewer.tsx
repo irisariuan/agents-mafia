@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, EventLine, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, EventLine, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
@@ -193,6 +193,8 @@ function Replay(props: {
   const events = result.events.filter((e) => visibleTo(result, e, seeAs));
   const dead = deadOf(result.events);
   const sheriffId = sheriffOf(result.events);
+  // Seats an AI plays for a person who left; in a replay, as the game ended.
+  const standIns = standInsOf(result.events);
   const players = result.players.map((p) => (p.id === sheriffId ? { ...p, sheriff: true } : p));
   const brain = brainOf ? result.brains[brainOf] : undefined;
   const bp = result.players.find((p) => p.id === brainOf);
@@ -225,7 +227,7 @@ function Replay(props: {
 
   return (
     // Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
-    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf }}>
+    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf, standIns }}>
       <div className="flex flex-col gap-3.5">
         <section className="panel" aria-label={t("gameOver")}>
           {over ? (
@@ -280,6 +282,7 @@ function Replay(props: {
                       {p.name} ({p.id}) · <span title={roleDesc(p.role)}>{roleName(p.role)}</span>
                     </span>
                     {p.sheriff ? <Badge /> : null}
+                    {standIns.has(p.id) ? <StandInTag name={p.name} /> : null}
                     {result.lovers?.includes(p.id) ? <span title={t("lover")}> 💘<span className="sr-only">{t("lover")}</span></span> : null}
                     {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
                     <br />
@@ -405,6 +408,7 @@ function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
           {t("day", { n: b.day })} · {t("kind_" + b.kind)}
         </span>
         {b.fallback ? <span className="tag text-wolf">{t("fallback")}</span> : null}
+        {b.standIn ? <span className="tag text-priv">🤖 {t("standInMove")}</span> : null}
         <span className="text-muted">{b.model ? t("modelLabel", { model: b.model }) : ""}</span>
       </h3>
       {b.error ? <p className="error">{t("errorLabel", { error: b.error })}</p> : null}

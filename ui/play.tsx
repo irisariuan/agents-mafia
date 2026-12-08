@@ -16,6 +16,10 @@ import {
   type Failure,
   type Player,
   Badge,
+  StandInTag,
+  standInsOf,
+  HandoverTag,
+  handoversOf,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { getLang, langTag, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
@@ -182,7 +186,12 @@ function App() {
       {error}
     </p>
   ) : null;
-  const ctx = { setError, poll, reconnect, server, highlighted, lines };
+  // Seats an AI plays for someone who left: from the log's public "left the table" / "is back" lines.
+  const allEvents = (state && ((state.view && state.view.events) || (state.result && state.result.events) || state.events)) || [];
+  const standIns = useMemo(() => standInsOf(allEvents), [state]);
+  // Seats a person took over from an AI: from the log's "From now on, NAME plays ..." lines.
+  const handovers = useMemo(() => handoversOf(allEvents), [state]);
+  const ctx = { setError, poll, reconnect, server, highlighted, lines, standIns, handovers };
 
   let body: React.ReactNode;
   if (!state) body = <p className="text-muted">…</p>;
@@ -200,6 +209,8 @@ function App() {
   // Just joined: the room's view for this seat is on its way.
   else if (!state.you) body = <p className="text-muted">…</p>;
   else if (state.status === "lobby") body = <Lobby state={state} {...ctx} />;
+  // No seat in a running game (waiting to take over an AI seat): the public table, like a spectator.
+  else if (state.status === "running" && !state.you.seat) body = <Spectate state={state} {...ctx} />;
   else if (state.status === "over" && state.result) body = <Over state={state} result={state.result} mySeat={state.you?.seat} {...ctx} />;
   else if (state.status === "over")
     body = (
@@ -230,7 +241,7 @@ function App() {
         }}
       />
       <main id="app" tabIndex={-1} className="mx-auto max-w-[1200px] p-4">
-        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted }}>
+        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted, standIns, handovers }}>
           {fail}
           {body}
         </MentionProvider>
@@ -247,6 +258,10 @@ interface Ctx {
   server: any;
   highlighted: string | null;
   lines: SpeechChunk[];
+  /** Seats an AI plays for a person who is away. */
+  standIns: Set<string>;
+  /** Seats a person took over from an AI, and who plays them. */
+  handovers: Map<string, string>;
 }
 
 /** Tells screen-reader users what changed since the last snapshot, without moving focus. */
@@ -409,14 +424,143 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
 // ---------- room bar, seats and members ----------
 
 /** A thin bar above the game: the room code, and the host's stop button. */
+/** While a person is away, an AI plays their seat. This says so, with a way back. */
+function AwayPanel({ state, setError, poll }: Ctx) {
+  return (
+    <section className="panel turn" aria-labelledby="awayTitle">
+      <h2 id="awayTitle" className="panel-title">
+        <span aria-hidden="true">🤖 </span>
+        {t("aiPlayingForYou")}
+      </h2>
+      <button
+        type="button"
+        className="btn-primary"
+        onClick={async () => {
+          try {
+            await api(roomApi("reclaim"), {});
+            announce(t("seatTakenBack"));
+            void poll();
+          } catch (e: any) {
+            setError(e.message);
+          }
+        }}
+      >
+        {t("takeBackSeat")}
+      </button>
+    </section>
+  );
+}
+
+/**
+ * Ask for a seat an AI plays (a seat that was always AI, or one whose person left). It changes hands when
+ * the round ends, never in the middle of a phase. Someone who has had a seat can't take another.
+ */
+function TakeOverPanel({ state, setError, poll, reconnect }: Ctx) {
+  const [name, setName] = useState("");
+  const [seat, setSeat] = useState("");
+  if (state.status !== "running" || !state.settings?.seatTakeover) return null;
+  const you = state.you;
+  const open: { id: string; name: string }[] = state.openSeats || [];
+  const seatName = (id: string) => {
+    const p = (state.players || []).find((x: any) => x.id === id);
+    return p ? `${p.name} (${p.id})` : id;
+  };
+  const send = async (body: Record<string, unknown>) => {
+    try {
+      const r = await api(roomApi("takeover"), body);
+      if (r.token) {
+        auth.token = r.token;
+        saveAuth(code, auth);
+        // A watcher who asked for a seat now follows the room as that person.
+        if (spectate) return location.replace(location.pathname);
+        reconnect();
+      } else void poll();
+      announce(body.cancel ? t("takeoverCancelled") : t("takeoverPending", { seat: seatName(String(body.seat)) }));
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  if (you?.pendingSeat) {
+    return (
+      <section className="panel" aria-labelledby="takeTitle">
+        <h2 id="takeTitle" className="panel-title">
+          {t("takeoverPending", { seat: seatName(you.pendingSeat) })}
+        </h2>
+        <p className="hint">{t("takeoverHint")}</p>
+        <button type="button" onClick={() => send({ cancel: true })}>
+          {t("takeoverCancel")}
+        </button>
+      </section>
+    );
+  }
+  if (you && !you.canTakeOver) return you.lostSeat ? <p className="text-muted">{t("seatGivenAway")}</p> : null;
+  if (!open.length) return <p className="text-muted">{t("noOpenSeats")}</p>;
+  const chosen = open.some((x) => x.id === seat) ? seat : open[0]!.id;
+  return (
+    <section className="panel" aria-labelledby="takeTitle">
+      <h2 id="takeTitle" className="panel-title">
+        {t("takeoverTitle")}
+      </h2>
+      <p className="hint" id="takeHint">
+        {t("takeoverHint")}
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send({ seat: chosen, ...(you ? {} : { name }) });
+        }}
+      >
+        {you ? null : (
+          <div className="field">
+            <label htmlFor="takeName">{t("yourName")}</label>
+            <input id="takeName" maxLength={20} autoComplete="nickname" required value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+        )}
+        <div className="field">
+          <label htmlFor="takeSeat">{t("takeoverSeat")}</label>
+          <select id="takeSeat" value={chosen} onChange={(e) => setSeat(e.target.value)} aria-describedby="takeHint">
+            {open.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name} ({x.id}){(state.standIns || []).includes(x.id) ? ` · ${t("aiPlayingFor", { name: x.name })}` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button className="btn-primary" type="submit">
+          {t("takeoverButton")}
+        </button>
+      </form>
+    </section>
+  );
+}
+
 function RoomBar({ state, setError, poll }: Ctx) {
   if (!code || !state) return null;
+  const canLeave = !spectate && auth.token && state.status === "running" && state.you?.seat && !state.you?.away;
   return (
     <p className="mt-0 mb-3 flex flex-wrap items-center justify-between gap-2.5 text-muted">
       <span>
         {t("roomTitle", { code })}
         {state.spectators ? ` · ${t("watchers", { n: state.spectators })}` : ""}
       </span>
+      {canLeave ? (
+        <button
+          type="button"
+          onClick={async () => {
+            if (!confirm(t(state.settings?.aiTakeover === false ? "leaveGameConfirmNoAi" : "leaveGameConfirm"))) return;
+            try {
+              await api(roomApi("leave"), {});
+              announce(t(state.settings?.aiTakeover === false ? "leftGame" : "aiPlayingForYou"));
+              void poll();
+            } catch (e: any) {
+              setError(e.message);
+            }
+          }}
+        >
+          {t("leaveGame")}
+        </button>
+      ) : null}
       {state.isHost && state.status === "running" ? (
         <button
           type="button"
@@ -506,7 +650,7 @@ function Join(props: Ctx) {
           </>
         ) : null}
         {full ? (
-          <p className="text-muted">{state.status === "lobby" ? t("roomFull") : t("waiting")}</p>
+          state.status === "running" && state.settings?.seatTakeover ? null : <p className="text-muted">{state.status === "lobby" ? t("roomFull") : t("waiting")}</p>
         ) : (
           <form
             onSubmit={async (e) => {
@@ -537,6 +681,7 @@ function Join(props: Ctx) {
             </button>
           </form>
         )}
+        {state.status === "running" ? <TakeOverPanel {...props} /> : null}
         {state.settings && state.settings.allowSpectators ? (
           <p>
             <a href={`${location.pathname}?spectate`}>{t("watchRoom")}</a>
@@ -632,7 +777,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const canStart = state.status === "lobby";
   const invite = inviteUrl(server);
@@ -708,6 +853,38 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
         <label>
           <input type="checkbox" id="setSheriff" checked={!!s.sheriff} onChange={(e) => set("sheriff", e.target.checked)} /> {t("rule_sheriff")}
         </label>
+      </div>
+      <fieldset className="field">
+        <legend className="sr-only">{t("rule_aiTakeover")}</legend>
+        <label>
+          <input type="checkbox" id="setTakeover" checked={!!s.aiTakeover} onChange={(e) => set("aiTakeover", e.target.checked)} aria-describedby="takeoverHint" /> {t("rule_aiTakeover")}
+        </label>
+        <p className="hint" id="takeoverHint">
+          {t("takeoverHelp")}
+        </p>
+        {s.aiTakeover ? (
+          <>
+            <label htmlFor="setTakeoverSec">{t("takeoverSeconds")}</label>
+            <input id="setTakeoverSec" type="number" min={0} max={600} inputMode="numeric" value={s.takeoverSeconds ?? 60} onChange={(e) => set("takeoverSeconds", e.target.value)} />
+            <label htmlFor="setTakeoverModel">{t("takeoverModel")}</label>
+            <select id="setTakeoverModel" value={s.takeoverModel ?? ""} onChange={(e) => set("takeoverModel", e.target.value)}>
+              <option value="">{t("takeoverModelDefault")}</option>
+              {(state.takeoverModels || []).map((m: string) => (
+                <option key={m} value={m}>
+                  {m === "bot" ? t("takeoverBot") : m}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+      </fieldset>
+      <div className="field">
+        <label>
+          <input type="checkbox" id="setSeatTakeover" checked={s.seatTakeover !== false} onChange={(e) => set("seatTakeover", e.target.checked)} aria-describedby="seatTakeoverHint" /> {t("rule_seatTakeover")}
+        </label>
+        <p className="hint" id="seatTakeoverHint">
+          {t("seatTakeoverHelp")}
+        </p>
       </div>
       {state.memories ? (
         <div className="field">
@@ -800,12 +977,12 @@ const playerName = (view: any, id: string) => {
 };
 
 function Game(props: Ctx) {
-  const { state, highlighted, lines } = props;
+  const { state, highlighted, lines, standIns, handovers } = props;
   const v = state.view;
   const me = v.me;
   const [notes, setNotes] = useState<string | null>(null);
   const notesValue = notes ?? state.notes ?? "";
-  const offline = new Set((state.members || []).filter((m: any) => !m.connected).map((m: any) => m.name));
+  const offline = new Set((state.members || []).filter((m: any) => !m.connected && m.seatId).map((m: any) => m.seatId));
   const others = useMemo(() => v.players.filter((p: any) => p.id !== me.id), [v.players, me.id]);
   const gl = gameLang(state);
   return (
@@ -844,7 +1021,8 @@ function Game(props: Ctx) {
                   <PlayerMark id={p.id} />
                   {p.name} ({p.id}){p.id === me.id ? ` · ${t("you")}` : ""}
                   {p.sheriff ? <Badge /> : null}
-                  {p.id !== me.id && offline.has(p.name) ? (
+                  {standIns.has(p.id) ? <StandInTag name={p.name} /> : handovers.has(p.id) && p.id !== me.id ? <HandoverTag by={handovers.get(p.id)!} /> : null}
+                  {p.id !== me.id && offline.has(p.id) ? (
                     <>
                       {" · "}
                       <span className="text-muted">{t("offline")}</span>
@@ -866,6 +1044,7 @@ function Game(props: Ctx) {
           </div>
         </div>
         <div className="flex flex-col gap-3.5">
+          {state.you?.away ? <AwayPanel {...props} /> : null}
           <Turn {...props} notes={notesValue} others={others} />
           <section className="panel" aria-labelledby="logTitle">
             <h2 id="logTitle" className="panel-title">
@@ -1153,14 +1332,15 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
 }
 
 function Spectate(props: Ctx) {
-  const { state, highlighted, lines } = props;
+  const { state, highlighted, lines, standIns, handovers } = props;
   if (state.result) return <Over {...props} result={state.result} mySeat={null} />;
   const gl = gameLang(state);
   const events: GameEvent[] = state.events || [];
   return (
     <>
       <RoomBar {...props} />
-      <p className="text-muted">{t("spectating")}</p>
+      <p className="text-muted">{state.you ? t("noSeatWatching") : t("spectating")}</p>
+      <TakeOverPanel {...props} />
       <div className="grid gap-3.5 md:grid-cols-[280px_1fr]">
         <div className="panel">
           <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
@@ -1169,6 +1349,7 @@ function Spectate(props: Ctx) {
               <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={p.alive ? "" : "dead"}>
                 <PlayerMark id={p.id} />
                 {p.name} ({p.id}){p.alive ? "" : ` · ${t("dead")}`}
+                {standIns.has(p.id) ? <StandInTag name={p.name} /> : handovers.has(p.id) ? <HandoverTag by={handovers.get(p.id)!} /> : null}
                 <TokensBadge st={state.sayTokens} id={p.id} />
               </SeatItem>
             ))}
