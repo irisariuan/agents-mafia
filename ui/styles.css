@@ -6,8 +6,8 @@
   --bg: #14161a; --panel: #1d2026; --line: #2c3038; --field: #262a31; --edge: #6f7684; --text: #e7e9ee;
   --muted: #a9b0bc; --accent: #e8b94f; --on-accent: #16130c; --wolf: #f07c6c; --priv: #6cb6ec; --ok: #7fd18b;
   --focus: #ffd76a; --sel: #2a2f38; --pmfg: #111;
-  /* The wolf scratch on a dead seat: dark red over the light seat discs, white over the dark role disc. */
-  --scratch-seat: #8f1d16; --scratch-role: #fff;
+  /* The wolf scratch on a dead seat: vivid red over the light seat discs, white over a dark role chip. */
+  --scratch-seat: #ff1f2d; --scratch-role: #fff;
   /* One color per seat (P1 = pc0 ...). Names and seat ids are always written too, so color is never the only cue. */
   --pc0: #f2a65a; --pc1: #6cb6ec; --pc2: #7fd18b; --pc3: #e58ad8; --pc4: #f07c6c; --pc5: #e8d35a;
   --pc6: #5fd3c6; --pc7: #b59cf5; --pc8: #f5a3b8; --pc9: #9ccf5f; --pc10: #7ab0ff; --pc11: #d8b48a;
@@ -18,7 +18,7 @@
     --bg: #f6f6f4; --panel: #ffffff; --line: #d7d9de; --field: #ffffff; --edge: #6b7180; --text: #15171c;
     --muted: #4b5160; --accent: #8a5a00; --on-accent: #ffffff; --wolf: #b3261e; --priv: #0b5ea8; --ok: #1d6b2c;
     --focus: #1a56db; --sel: #eef0f4; --pmfg: #fff;
-    --scratch-seat: #fff; --scratch-role: #b3261e;
+    --scratch-seat: #fff; --scratch-role: #e5141f;
     --pc0: #a6510c; --pc1: #0b5ea8; --pc2: #1d6b2c; --pc3: #9a2f8c; --pc4: #b3261e; --pc5: #7a6400;
     --pc6: #00716a; --pc7: #5b3fb5; --pc8: #a8325a; --pc9: #4d6b12; --pc10: #2b54b8; --pc11: #7a5326;
     color-scheme: light;
@@ -157,21 +157,23 @@
 
   /* A seat's colored icon. Decorative: the name and seat id are always written beside it. */
   .pmark {
-    @apply inline-grid place-items-center size-[1.3em] rounded-full text-[.8em] mr-1.5 align-[-.025em] font-sans;
+    @apply inline-grid place-items-center size-[1.3em] rounded-full text-[.8em] mr-1.5 align-[-.2em] font-sans;
     background: var(--pc);
     color: var(--pmfg);
   }
-  .pmark > .icon { width: 1em; height: 1em; }
-  /* A seat whose role is shown: an accent-tinted disc with an accent ring and the role icon in the seat's color,
-     so special roles stand out from villagers (who keep the solid disc). Seat colors keep 3:1+ on this tint. */
-  .pmark.role { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); color: var(--pc); box-shadow: inset 0 0 0 .09em var(--accent); }
-  .pmark.role > .icon { width: .92em; height: .92em; }
+  /* The icon always fills the disc box (so the disc's baseline never moves) and is scaled down inside it. */
+  .pmark > .icon { width: 100%; height: 100%; vertical-align: 0; transform: scale(.77); }
+  /* A seat whose role is shown: no disc, just the role icon in the seat's color, filling the disc's space.
+     Chips that show one get the accent background (.chip-known), so special roles stand out from villagers. */
+  .pmark.role { background: none; color: var(--pc); }
+  .pmark.role > .icon { transform: none; }
   /* A player mention: a button with the seat's color as its border. */
   .chip {
     @apply inline min-h-0 px-1.5 mx-0.5 rounded-full text-[.95em] leading-snug bg-transparent border text-text cursor-pointer whitespace-nowrap py-0;
     border-color: var(--pc, var(--edge));
   }
   .chip:hover { @apply border-accent; }
+  .chip.chip-known { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); }
   /* A glossary term: icon, underlined name, and a tooltip with the description on hover, focus or tap. */
   .term {
     @apply relative cursor-help underline decoration-dotted underline-offset-[.2em] rounded-sm;
@@ -216,7 +218,7 @@
   .standin-tag { @apply ml-1.5 inline-block rounded border border-line px-1.5 text-[.8rem] text-muted; }
   /* The icon and the scratch share one grid cell, so the scratch is centred on the icon's own box
      whatever its font, emoji or size. The icon's right margin moves to the wrapper. */
-  .chip-mark { display: inline-grid; vertical-align: -.025em; margin-right: .375rem; }
+  .chip-mark { display: inline-grid; vertical-align: -.16em; margin-right: .375rem; }
   .chip-mark > * { grid-area: 1 / 1; }
   .chip-mark > .pmark { margin: 0; vertical-align: 0; }
   .chip-x { width: 100%; height: 100%; contain: size; color: var(--scratch-seat); pointer-events: none; overflow: visible; }
