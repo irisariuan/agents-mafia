@@ -44,6 +44,7 @@
       <li><a href="#setup" data-t="navSetup">Game setup</a></li>
       <li><a href="#game" data-t="navGame">Current game</a></li>
       <li><a href="#replays" data-t="navReplays">Replays</a></li>
+      <li><a href="#memories" data-t="navMemories">Memories</a></li>
     </ul>
   </nav>
   <label id="langLabel"></label>
@@ -130,6 +131,16 @@
         <div class="field inline"><input type="checkbox" id="shuffle" checked><label for="shuffle" data-t="shuffle"></label></div>
       </fieldset>
 
+      <fieldset>
+        <legend data-t="memoriesLegend">Experience memories</legend>
+        <div class="row">
+          <div class="field"><label for="memoryAgents" data-t="memoryAgents"></label><input id="memoryAgents" type="number" min="0" max="50" value="0" inputmode="numeric" aria-describedby="memoriesHint"></div>
+          <div class="field"><label for="memoriesEach" data-t="memoriesEach"></label><input id="memoriesEach" type="number" min="0" max="50" value="3" inputmode="numeric"></div>
+        </div>
+        <p class="hint" id="memoriesHint"></p>
+        <div class="field inline"><input type="checkbox" id="reflect" checked><label for="reflect" data-t="reflect"></label></div>
+      </fieldset>
+
       <details>
         <summary data-t="rulesLegend">More rules</summary>
         <div id="rules"></div>
@@ -152,6 +163,16 @@
     <h2 id="replaysTitle" data-t="replaysTitle">Replays</h2>
     <button type="button" id="refreshReplays" data-t="refresh">Refresh</button>
     <div id="replayList"></div>
+  </section>
+
+  <section class="panel" id="memories" aria-labelledby="memoriesTitle" hidden>
+    <h2 id="memoriesTitle" data-t="memoriesTitle">Memories</h2>
+    <p class="hint" data-t="memoriesIntro"></p>
+    <div class="actions">
+      <button type="button" id="refreshMemories" data-t="refresh">Refresh</button>
+      <button type="button" class="danger" id="clearMemories" data-t="clearMemories">Clear all memories</button>
+    </div>
+    <div id="memoryList"></div>
   </section>
 </main>
 <script>
@@ -184,7 +205,7 @@ async function api(path, body) {
 
 // ---------- text ----------
 const langLabel = document.getElementById("langLabel");
-langLabel.append(document.createTextNode(""), languagePicker(() => { applyText(); if (opts) { renderProviders(); buildSetup(true); renderGame(lastGame, true); loadReplays(); } }));
+langLabel.append(document.createTextNode(""), languagePicker(() => { applyText(); if (opts) { renderProviders(); buildSetup(true); renderGame(lastGame, true); loadReplays(); renderMemories(); } }));
 
 function applyText() {
   document.title = t("title");
@@ -211,11 +232,12 @@ async function boot() {
     return showLogin();
   }
   for (const id of ["login"]) document.getElementById(id).hidden = true;
-  for (const id of ["nav", "providers", "setup", "game", "replays"]) document.getElementById(id).hidden = false;
+  for (const id of ["nav", "providers", "setup", "game", "replays", "memories"]) document.getElementById(id).hidden = false;
   renderProviders();
   buildSetup();
   renderGame(opts.game);
   loadReplays();
+  loadMemories();
   setInterval(pollGame, 2000);
 }
 
@@ -486,6 +508,9 @@ function readForm() {
     shuffle: $("shuffle").checked,
     rules: rulesFromForm(),
     seed: $("seed").value,
+    memoryAgents: $("memoryAgents").value,
+    memoriesEach: $("memoriesEach").value,
+    reflect: $("reflect").checked,
   };
 }
 
@@ -504,6 +529,10 @@ function writeForm(s) {
   $("perSeat").checked = !!s.perSeat;
   $("shuffle").checked = s.shuffle !== false;
   $("seed").value = s.seed || "";
+  $("memoryAgents").value = s.memoryAgents ?? 0;
+  $("memoriesEach").value = s.memoriesEach ?? (opts.memoriesEachDefault || 3);
+  $("reflect").checked = s.reflect !== false;
+  updateMemoriesHint();
   if (s.rules) for (const [k, v] of Object.entries(s.rules)) {
     const el = $("rule-" + k);
     if (!el) continue;
@@ -537,7 +566,7 @@ $("languageOther").oninput = persist;
 $("humanSeats").oninput = () => { renderSeatList(); updateCreateLabel(); persist(); };
 $("perSeat").onchange = () => { $("seatList").hidden = !$("perSeat").checked; persist(); };
 $("rules").oninput = () => { clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, 250); persist(); };
-for (const id of ["turnSeconds", "autoStart", "effort", "shuffle", "seed", "modelAllTyped"]) $(id).addEventListener("input", persist);
+for (const id of ["turnSeconds", "autoStart", "effort", "shuffle", "seed", "modelAllTyped", "memoryAgents", "memoriesEach", "reflect"]) $(id).addEventListener("input", persist);
 $("seatList").addEventListener("input", persist);
 
 $("setupForm").onsubmit = async (e) => {
@@ -555,6 +584,7 @@ $("setupForm").onsubmit = async (e) => {
       roles: rolesFromForm(), rules: rulesFromForm(), language, humanSeats: humans,
       turnSeconds: Number($("turnSeconds").value), autoStart: $("autoStart").checked,
       seats, shuffleSeats: $("shuffle").checked, seed: $("seed").value,
+      memoryAgents: Number($("memoryAgents").value) || 0, memoriesEach: Number($("memoriesEach").value) || 0, reflect: $("reflect").checked,
     });
     announce(humans > 0 ? t("gameCreated") : t("gameStarted"));
     renderGame(r.game);
@@ -571,6 +601,7 @@ function statusText(g) {
   if (!g) return t("noGame");
   if (g.status === "lobby") return t("statusLobby", { joined: g.joined.length, humans: g.humanSeats });
   if (g.status === "running") return t("statusRunning");
+  if (g.reflecting) return t("statusReflecting");
   return t("statusOver") + (g.error ? " " + g.error : "");
 }
 
@@ -607,7 +638,7 @@ function renderGame(g, force) {
     if (!confirm(t("stopConfirm"))) return;
     try { const r = await api("/api/admin/game/stop", {}); announce(t("stopped")); renderGame(r.game); } catch (e) { announce(e.message, true); }
   };
-  if (g && g.status === "over" && lastGame && changed) loadReplays();
+  if (g && g.status === "over" && lastGame && changed) { loadReplays(); if (!g.reflecting) loadMemories(); }
 }
 
 async function pollGame() {
@@ -628,6 +659,41 @@ async function loadReplays() {
     </tbody></table>`);
 }
 $("refreshReplays").onclick = loadReplays;
+
+// ---------- memories ----------
+let memories = [];
+function updateMemoriesHint() {
+  $("memoriesHint").textContent = t("memoriesHelp", { n: memories.length || (opts && opts.memoryCount) || 0 });
+}
+async function loadMemories() {
+  try { memories = (await api("/api/admin/memories")).memories; }
+  catch (e) { setHTML($("memoryList"), `<p class="error">${esc(e.message)}</p>`); return; }
+  renderMemories();
+}
+function renderMemories() {
+  updateMemoriesHint();
+  $("clearMemories").disabled = !memories.length;
+  if (!memories.length) { setHTML($("memoryList"), `<p class="muted">${esc(t("noMemories"))}</p>`); return; }
+  const fmt = (iso) => new Date(iso).toLocaleString(langTag(uiLang) || undefined, { dateStyle: "medium", timeStyle: "short" });
+  setHTML($("memoryList"), `<table><caption class="sr-only">${esc(t("memoriesTitle"))}</caption><thead><tr>
+      <th scope="col">${esc(t("colDate"))}</th><th scope="col">${esc(t("colModel"))}</th><th scope="col">${esc(t("colRole"))}</th>
+      <th scope="col">${esc(t("colResult"))}</th><th scope="col">${esc(t("colLesson"))}</th><th scope="col"><span class="sr-only">${esc(t("deleteMemory"))}</span></th></tr></thead><tbody>
+    ${memories.map((m) => `<tr><td>${esc(fmt(m.createdAt))}</td><td>${esc(m.model)}</td><td>${esc(m.role)}</td>
+      <td>${esc(t(m.won ? "won" : "lost"))}${m.pickedAs === "winner" ? ` (${esc(t("winnersPick"))})` : ""}</td>
+      <td style="white-space:pre-wrap">${esc(m.lesson)}</td>
+      <td><button type="button" class="danger" data-forget="${esc(m.id)}" data-key="forget-${esc(m.id)}" aria-label="${esc(t("deleteMemoryLabel", { date: fmt(m.createdAt) }))}">${esc(t("deleteMemory"))}</button></td></tr>`).join("")}
+    </tbody></table>`);
+  $("memoryList").querySelectorAll("[data-forget]").forEach((b) => (b.onclick = async () => {
+    try { await api("/api/admin/memories/delete", { id: b.dataset.forget }); await loadMemories(); announce(t("memoryDeleted")); $("refreshMemories").focus(); }
+    catch (e) { announce(e.message, true); }
+  }));
+}
+$("refreshMemories").onclick = loadMemories;
+$("clearMemories").onclick = async () => {
+  if (!confirm(t("clearMemoriesConfirm", { n: memories.length }))) return;
+  try { await api("/api/admin/memories/clear", {}); await loadMemories(); announce(t("memoriesCleared")); $("refreshMemories").focus(); }
+  catch (e) { announce(e.message, true); }
+};
 
 boot();
 </script>

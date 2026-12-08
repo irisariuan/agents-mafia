@@ -6,6 +6,7 @@ import { LANGUAGES, totalPlayers } from "./engine/config.ts";
 import type { Game, GameResult, SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import type { Team } from "./engine/types.ts";
+import { collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
 
 export interface ServerOptions {
@@ -20,6 +21,8 @@ export interface ServerOptions {
   /** Where to save the finished game log. */
   outDir?: string;
   webDir?: string;
+  /** Experience memories: hand saved lessons to some AI players, and ask for new ones when the game ends. */
+  memory?: { store: MemoryStore; settings: MemorySettings; reflect: boolean };
 }
 
 type Status = "lobby" | "running" | "over";
@@ -60,6 +63,8 @@ export class GameServer {
   private pendingSpeech = new Map<string, SpeechStream>();
   /** Path of the saved game log, once the game is over. */
   savedFile?: string;
+  /** True while agents write their end-of-game lessons. */
+  reflecting = false;
   readonly totalSeats: number;
   language: string;
 
@@ -94,6 +99,7 @@ export class GameServer {
       ...this.opts.overrides,
       language: this.language,
       humans: this.joined.map((j) => ({ agent: j.agent, name: j.name })),
+      ...(this.opts.memory ? { memories: { pool: this.opts.memory.store.list(), settings: this.opts.memory.settings } } : {}),
     });
     this.game = game;
     const view = game.result();
@@ -108,11 +114,22 @@ export class GameServer {
       .then(async (result) => {
         this.result = result;
         this.status = "over";
-        if (this.opts.outDir) {
+        const save = async () => {
+          if (!this.opts.outDir) return;
           await mkdir(this.opts.outDir, { recursive: true });
-          const file = `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
-          await Bun.write(file, JSON.stringify(result, null, 2));
-          this.savedFile = file;
+          this.savedFile ??= `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
+          await Bun.write(this.savedFile, JSON.stringify(result, null, 2));
+        };
+        await save();
+        if (this.opts.memory?.reflect) {
+          this.reflecting = true;
+          this.changed();
+          try {
+            result.reflections = await collectReflections(game, result, this.opts.memory.store);
+            await save();
+          } finally {
+            this.reflecting = false;
+          }
         }
         this.changed();
       })
@@ -138,6 +155,7 @@ export class GameServer {
       joined: this.joined.map((j) => j.name),
       language: this.language,
       autoStart: !!this.opts.autoStart,
+      reflecting: this.reflecting,
       error: this.error,
     };
   }
