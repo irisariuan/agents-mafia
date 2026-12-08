@@ -29,6 +29,21 @@ export function sheriffOf(events: GameEvent[]): string | null {
   return id;
 }
 
+/** Players who held the sheriff's badge and no longer do (passed, torn up, or lost), after these events. */
+export function exSheriffsOf(events: GameEvent[]): Set<string> {
+  const out = new Set<string>();
+  let id: string | null = null;
+  for (const e of events) {
+    const next: string | null = e.type === "sheriff_result" ? ((e.data?.sheriff as string | null) ?? null) : e.type === "badge" ? ((e.data?.to as string | null) ?? null) : id;
+    if (next !== id) {
+      if (id) out.add(id);
+      if (next) out.delete(next);
+      id = next;
+    }
+  }
+  return out;
+}
+
 /** Seats an AI is playing for a person who left or lost their connection, as of the end of these events. */
 export function standInsOf(events: GameEvent[]): Set<string> {
   const out = new Set<string>();
@@ -70,10 +85,69 @@ export function StandInTag({ name }: { name: string }) {
 /** The sheriff's badge beside a name, with a text label for screen readers. */
 export function Badge() {
   return (
-    <span title={t("sheriff")}>
-      {" "}
+    <span className="badge-icon" title={t("sheriff")}>
       <span aria-hidden="true">{BADGE_ICON}</span>
-      <span className="sr-only">({t("sheriff")})</span>
+      <span className="sr-only"> ({t("sheriff")})</span>
+    </span>
+  );
+}
+
+/** A faded badge beside the name of a former sheriff, with a text label for screen readers. */
+export function ExBadge() {
+  return (
+    <span className="badge-icon badge-ex" title={t("exSheriff")}>
+      <span aria-hidden="true">{BADGE_ICON}</span>
+      <span className="sr-only"> ({t("exSheriff")})</span>
+    </span>
+  );
+}
+
+/** The sheriff's badge, a former sheriff's faded badge, or nothing. */
+export function SheriffMark({ id, sheriff, ex }: { id: string; sheriff: string | null | boolean; ex?: Set<string> }) {
+  if (sheriff === true || sheriff === id) return <Badge />;
+  return ex?.has(id) ? <ExBadge /> : null;
+}
+
+/** Today's speaking order, as of the end of these events: who speaks when, which way it goes, and who spoke last. */
+export interface SpeakOrder {
+  order: string[];
+  direction: "clockwise" | "counterclockwise";
+  current: string | null;
+}
+
+export function speakOrderOf(events: GameEvent[]): SpeakOrder | null {
+  let out: (SpeakOrder & { day: number }) | null = null;
+  for (const e of events) {
+    if (e.type === "sheriff_order" || e.type === "speaking_order") {
+      const order = Array.isArray(e.data?.order) ? (e.data!.order as unknown[]).filter((x): x is string => typeof x === "string") : [];
+      out = order.length ? { order, direction: e.data?.direction === "counterclockwise" ? "counterclockwise" : "clockwise", current: null, day: e.day } : null;
+    } else if (!out) continue;
+    else if (e.phase === "night" || e.day !== out.day) out = null;
+    else if (e.type === "speech" && e.actor && out.order.includes(e.actor)) out.current = e.actor;
+  }
+  return out;
+}
+
+/**
+ * A seat's place in today's speaking order: its number and an arrow for the way the discussion goes
+ * (clockwise runs up the seat numbers, so down this list). The current speaker's is highlighted.
+ */
+export function OrderTag({ so, id, speaking }: { so: SpeakOrder | null; id: string; speaking?: string | null }) {
+  if (!so) return null;
+  const i = so.order.indexOf(id);
+  if (i < 0) return null;
+  const now = (speaking ?? so.current) === id;
+  const dir = t(so.direction === "clockwise" ? "dirCw" : "dirCcw");
+  return (
+    <span className={`order-tag${now ? " order-now" : ""}`} title={`${t("speaksN", { n: i + 1, total: so.order.length })} · ${dir}`}>
+      <span aria-hidden="true">
+        {i + 1}
+        {so.direction === "clockwise" ? "↓" : "↑"}
+      </span>
+      <span className="sr-only">
+        {t("speaksN", { n: i + 1, total: so.order.length })}, {dir}
+        {now ? `, ${t("speakingNowShort")}` : ""}
+      </span>
     </span>
   );
 }
@@ -181,6 +255,8 @@ export interface MentionCtx {
   activeId?: string | null;
   /** Seats an AI is playing for an absent person: their chips carry a robot. */
   standIns?: Set<string>;
+  /** Players who held the sheriff's badge and lost it. */
+  exSheriffs?: Set<string>;
   /** Seats a person took over from an AI, and who plays them now. */
   handovers?: Map<string, string>;
 }
@@ -294,7 +370,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       ) : null}
       <MarkWithCross id={p.id} role={ctx.showRoles ? p.role : null} dead={dead} />
       {you ? t("you") : p.name}
-      {p.sheriff ? <Badge /> : null}
+      <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={ctx.exSheriffs} />
       {ctx.standIns?.has(p.id) ? (
         <span className="chip-ai" title={t("aiPlayingFor", { name: p.name })}>
           <span aria-hidden="true">🤖</span>

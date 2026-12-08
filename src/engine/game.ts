@@ -1361,7 +1361,14 @@ export class Game {
     const sheriff = this.sheriff ? this.get(this.sheriff) : null;
     if (!sheriff?.alive) {
       const start = this.rng.int(living.length);
-      return [...living.slice(start), ...living.slice(0, start)];
+      const order = [...living.slice(start), ...living.slice(0, start)];
+      // Say who starts, so every view can show the speaking order.
+      if (order.length) {
+        this.emit("speaking_order", PUBLIC, this.t("speaking_order", { name: this.label(order[0]!.id) }), {
+          data: { direction: "clockwise", order: order.map((p) => p.id) },
+        });
+      }
+      return order;
     }
     const d = await this.ask(sheriff.id, {
       kind: "sheriff_order",

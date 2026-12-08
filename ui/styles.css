@@ -93,6 +93,13 @@
   .log { @apply relative max-h-[65vh] overflow-auto; }
   /* Long tables of players scroll inside their panel instead of stretching the page. */
   .players-list { @apply relative max-h-[min(55vh,32rem)] overflow-auto overscroll-contain; }
+  /* Side by side with the log, the table panel fills its column and its list scrolls inside it. */
+  @media (width >= 48rem) {
+    .table-panel { display: flex; flex-direction: column; flex: 1 1 auto; }
+    /* At least as tall as the whole list (--rows seats), up to the usual cap; taller when the column is. */
+    .table-fill { position: relative; flex: 1 1 auto; min-height: min(calc(var(--rows, 6) * 2.4rem + .75rem), 55vh, 32rem); }
+    .table-fill > .players-list { position: absolute; inset: 0; max-height: none; }
+  }
   /* The scroll box clips at its edges, so its padding (set where it's used, with a matching negative margin) leaves room for a highlight's outline or a focus ring. */
   /* Who is speaking now: held at the bottom of the log over the lines behind it, blurred. It is the
      log's last child, so it takes space only while someone speaks and never hides the newest line. */
@@ -118,6 +125,16 @@
   .speaking-dots span:nth-child(2) { animation-delay: .2s; }
   .speaking-dots span:nth-child(3) { animation-delay: .4s; }
   .dead { @apply line-through text-muted; }
+  /* The sheriff's badge beside a name: same size and baseline everywhere. */
+  .badge-icon { display: inline-block; margin-left: .25em; font-size: .9em; line-height: 1; vertical-align: -.05em; text-decoration: none; }
+  /* A former sheriff: the same badge, greyed out. */
+  .badge-ex { filter: grayscale(1); opacity: .6; }
+  /* A seat's place in today's speaking order, before its name. */
+  .order-tag {
+    @apply inline-flex items-center justify-center rounded-full border border-line text-muted font-semibold tabular-nums;
+    min-width: 2.4em; margin-right: .4em; padding: 0 .35em; font-size: .75em; line-height: 1.5; vertical-align: .1em; text-decoration: none;
+  }
+  .order-now { @apply border-accent bg-accent text-on-accent; }
   /* Replays: the decisions from the day the log shows. */
   .brain-now { @apply border-l-3 border-l-accent pl-3 -ml-px; }
   .error { @apply text-wolf font-semibold; }

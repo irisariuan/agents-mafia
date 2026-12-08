@@ -121,6 +121,7 @@ export type EventType =
   | "sheriff_vote"
   | "sheriff_result"
   | "sheriff_order"
+  | "speaking_order"
   | "badge"
   | "interrupted"
   | "hands_raised"

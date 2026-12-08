@@ -22,6 +22,12 @@ import {
   standInsOf,
   HandoverTag,
   handoversOf,
+  MarkWithCross,
+  OrderTag,
+  speakOrderOf,
+  sheriffOf,
+  exSheriffsOf,
+  SheriffMark,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { getLang, langTag, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
@@ -193,6 +199,7 @@ function App() {
   const standIns = useMemo(() => standInsOf(allEvents), [state]);
   // Seats a person took over from an AI: from the log's "From now on, NAME plays ..." lines.
   const handovers = useMemo(() => handoversOf(allEvents), [state]);
+  const exSheriffs = useMemo(() => exSheriffsOf(allEvents), [state]);
   const ctx = { setError, poll, reconnect, server, highlighted, lines, standIns, handovers };
 
   let body: React.ReactNode;
@@ -243,7 +250,7 @@ function App() {
         }}
       />
       <main id="app" tabIndex={-1} className="mx-auto max-w-[1200px] p-4">
-        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted, standIns, handovers }}>
+        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted, standIns, handovers, exSheriffs }}>
           {fail}
           {body}
         </MentionProvider>
@@ -1005,6 +1012,8 @@ function Game(props: Ctx) {
   const { state, highlighted, lines, standIns, handovers } = props;
   const v = state.view;
   const me = v.me;
+  const order = speakOrderOf(v.events);
+  const exSheriffs = exSheriffsOf(v.events);
   const [notes, setNotes] = useState<string | null>(null);
   const notesValue = notes ?? state.notes ?? "";
   const offline = new Set((state.members || []).filter((m: any) => !m.connected && m.seatId).map((m: any) => m.seatId));
@@ -1038,14 +1047,16 @@ function Game(props: Ctx) {
               </p>
             ) : null}
           </div>
-          <div className="panel">
+          <div className="panel table-panel">
             <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
+            <div className="table-fill" style={{ "--rows": v.players.length } as React.CSSProperties}>
             <ul className="players-list -mx-1.5 my-0 p-1.5" tabIndex={0} aria-labelledby="tableTitle">
               {v.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === me.id ? "text-accent" : ""}`}>
-                  <PlayerMark id={p.id} />
+                  <OrderTag so={order} id={p.id} speaking={lines.find((l: SpeechChunk) => !l.done && l.channel === "public")?.actor ?? null} />
+                  <MarkWithCross id={p.id} dead={!p.alive} />
                   {p.name} ({p.id}){p.id === me.id ? ` · ${t("you")}` : ""}
-                  {p.sheriff ? <Badge /> : null}
+                  <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={exSheriffs} />
                   {standIns.has(p.id) ? <StandInTag name={p.name} /> : handovers.has(p.id) && p.id !== me.id ? <HandoverTag by={handovers.get(p.id)!} /> : null}
                   {p.id !== me.id && offline.has(p.id) ? (
                     <>
@@ -1060,6 +1071,7 @@ function Game(props: Ctx) {
                 </SeatItem>
               ))}
             </ul>
+            </div>
           </div>
           <div className="panel">
             <h2 className="panel-title">
@@ -1368,24 +1380,34 @@ function Spectate(props: Ctx) {
   if (state.result) return <Over {...props} result={state.result} mySeat={null} />;
   const gl = gameLang(state);
   const events: GameEvent[] = state.events || [];
+  const order = speakOrderOf(events);
+  const sheriff = sheriffOf(events);
+  const exSheriffs = exSheriffsOf(events);
   return (
     <>
       <RoomBar {...props} />
       <p className="text-muted">{state.you ? t("noSeatWatching") : t("spectating")}</p>
-      <TakeOverPanel {...props} />
+      <div className="mb-3.5 empty:hidden">
+        <TakeOverPanel {...props} />
+      </div>
       <div className="grid gap-3.5 md:grid-cols-[280px_1fr]">
-        <div className="panel">
+        <div className="panel table-panel">
           <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
+          <div className="table-fill" style={{ "--rows": (state.players || []).length } as React.CSSProperties}>
           <ul className="players-list -mx-1.5 my-0 p-1.5" tabIndex={0} aria-labelledby="tableTitle">
             {(state.players || []).map((p: any) => (
               <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={p.alive ? "" : "dead"}>
-                <PlayerMark id={p.id} />
-                {p.name} ({p.id}){p.alive ? "" : ` · ${t("dead")}`}
+                <OrderTag so={order} id={p.id} speaking={lines.find((l: SpeechChunk) => !l.done && l.channel === "public")?.actor ?? null} />
+                <MarkWithCross id={p.id} dead={!p.alive} />
+                {p.name} ({p.id})
+                <SheriffMark id={p.id} sheriff={sheriff} ex={exSheriffs} />
+                {p.alive ? "" : ` · ${t("dead")}`}
                 {standIns.has(p.id) ? <StandInTag name={p.name} /> : handovers.has(p.id) ? <HandoverTag by={handovers.get(p.id)!} /> : null}
                 <TokensBadge st={state.sayTokens} id={p.id} />
               </SeatItem>
             ))}
           </ul>
+          </div>
         </div>
         <section className="panel" aria-labelledby="logTitle">
           <h2 id="logTitle" className="panel-title">

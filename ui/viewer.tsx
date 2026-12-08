@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, EventLine, MarkWithCross, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
@@ -199,6 +199,7 @@ function Replay(props: {
   const upTo = at ? result.events.filter((e) => e.seq <= at.seq) : result.events;
   const deadNow = at ? dead.get(at.seq) : undefined;
   const sheriffId = sheriffOf(upTo);
+  const exSheriffs = exSheriffsOf(upTo);
   // Seats an AI plays for a person who left.
   const standIns = standInsOf(upTo);
   const players = result.players.map((p) => ({
@@ -211,6 +212,7 @@ function Replay(props: {
   const bp = result.players.find((p) => p.id === brainOf);
   // Show a speech in progress only to the view that would see the finished speech.
   const seer = result.players.find((x) => x.id === seeAs);
+  const so = speakOrderOf(upTo);
   const shown = lines.filter((s) => seeAs === "all" || s.channel === "public" || (seer && seer.team === "wolves" && seer.role !== "hidden_wolf"));
 
   // Announce new log lines (live), for the selected view.
@@ -238,7 +240,7 @@ function Replay(props: {
 
   return (
     // Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
-    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf, standIns }}>
+    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf, standIns, exSheriffs }}>
       <div className="flex flex-col gap-3.5">
         <section className="panel" aria-label={t("gameOver")}>
           {over ? (
@@ -299,11 +301,12 @@ function Replay(props: {
                     aria-pressed={p.id === brainOf}
                     onClick={() => setBrainOf(p.id)}
                   >
+                    <OrderTag so={so} id={p.id} speaking={live ? (lines.find((l) => !l.done && l.channel === "public")?.actor ?? null) : null} />
                     <MarkWithCross id={p.id} role={p.role} dead={!p.alive} />
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
                       {p.name} ({p.id}) · <span title={roleDesc(p.role)}>{roleName(p.role)}</span>
                     </span>
-                    {p.sheriff ? <Badge /> : null}
+                    <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={exSheriffs} />
                     {standIns.has(p.id) ? <StandInTag name={p.name} /> : null}
                     {result.lovers?.includes(p.id) ? <span title={t("lover")}> 💘<span className="sr-only">{t("lover")}</span></span> : null}
                     {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
