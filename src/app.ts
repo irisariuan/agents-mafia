@@ -15,6 +15,7 @@ import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_WRITERS, MemoryStore, parseWriter
 import { HttpError, RoomServer, callJson, json, type RoomHandle, type RoomInfo, type WorkerSettings } from "./server.ts";
 import { agentFromLabel, poolProblems, type GameConfig, type PlayerConfig, type PoolEntry } from "./setup.ts";
 import { NAME_CHOICES } from "./engine/names.ts";
+import { resultCost, type ModelPrice } from "./providers/pricing.ts";
 
 export interface AppOptions {
   /** Base config file (providers, defaults). */
@@ -116,11 +117,12 @@ export class AppServer {
     if (!this.opts.savePath) return;
     const providers: Record<string, ProviderConfig> = {};
     for (const [name, c] of Object.entries(this.providers)) {
-      if (!this.custom.has(name) && !c.remember) continue;
+      if (!this.custom.has(name) && !c.remember && !c.prices) continue;
       // Only remembered keys are written. Others stay in memory.
       const copy = { ...c };
       if (!copy.remember) delete copy.apiKey;
-      providers[name] = copy;
+      // A built-in provider saved only for its prices keeps just those.
+      providers[name] = this.custom.has(name) || c.remember ? copy : { ...DEFAULT_PROVIDERS[name]!, prices: c.prices };
     }
     await Bun.write(this.opts.savePath, JSON.stringify({ providers }, null, 2));
     await chmod(this.opts.savePath, 0o600).catch(() => {});
@@ -147,6 +149,7 @@ export class AppServer {
       key: this.keySource(name),
       remembered: !!c.remember,
       custom: this.custom.has(name),
+      prices: c.prices ?? {},
       models: this.models[name] ? { count: this.models[name]!.models.length, error: this.models[name]!.error ?? null } : null,
     }));
   }
@@ -201,6 +204,11 @@ export class AppServer {
       delete this.models[name];
     }
     if (typeof body.remember === "boolean") c.remember = body.remember || undefined;
+    if (body.prices !== undefined) {
+      const prices = parsePrices(body.prices);
+      if (Object.keys(prices).length) c.prices = prices;
+      else delete c.prices;
+    }
     await this.save();
     this.stateChanged();
     return { ok: true, providers: this.providerList() };
@@ -242,6 +250,7 @@ export class AppServer {
       error: l.error ?? null,
       hostKey: room.hostKey,
       savedFile: l.savedFile,
+      cost: l.cost ?? null,
       createdAt: room.createdAt,
       pid: room.pid ?? null,
     };
@@ -462,7 +471,8 @@ export class AppServer {
         let summary: Record<string, unknown> = {};
         try {
           const r = (await Bun.file(`${this.outDir}/${file}`).json()) as any;
-          summary = { winner: r.winner, days: r.days, seed: r.seed, players: r.players?.length, language: r.rules?.language };
+          const cost = r.brains ? resultCost(r) : null;
+          summary = { winner: r.winner, days: r.days, seed: r.seed, players: r.players?.length, language: r.rules?.language, cost: cost ? { usd: cost.usd, unpricedTokens: cost.unpricedTokens } : null };
         } catch {
           summary = { unreadable: true };
         }
@@ -581,6 +591,32 @@ export class AppServer {
   shutdown() {
     return this.rooms.shutdown();
   }
+}
+
+/** Custom prices from the providers page: model id -> USD per million input/output tokens (and optional cache prices). */
+export function parsePrices(raw: unknown): Record<string, ModelPrice> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, ModelPrice> = {};
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > 200) throw new HttpError(400, "Too many prices.");
+  for (const [model, v] of entries) {
+    const id = model.trim();
+    if (!id || id.length > 200 || !v || typeof v !== "object") continue;
+    const p = v as Record<string, unknown>;
+    const num = (x: unknown, label: string): number | undefined => {
+      if (x === undefined || x === null || x === "") return undefined;
+      const n = Number(x);
+      if (!Number.isFinite(n) || n < 0 || n > 100000) throw new HttpError(400, `${id}: the ${label} price must be a number of 0 or more (USD per million tokens).`);
+      return n;
+    };
+    const input = num(p.input, "input");
+    const output = num(p.output, "output");
+    if (input === undefined || output === undefined) throw new HttpError(400, `${id}: enter both an input and an output price.`);
+    const cacheRead = num(p.cacheRead, "cache read");
+    const cacheWrite = num(p.cacheWrite, "cache write");
+    out[id] = { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
+  }
+  return out;
 }
 
 function parseRoles(raw: unknown): RoleCounts {

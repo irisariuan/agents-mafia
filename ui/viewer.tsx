@@ -12,6 +12,7 @@ import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./l
 import { replyFields } from "./lib/partial-json.ts";
 import { useSmoothText } from "./lib/smooth.ts";
 import { tokensAt, tokensSeenBy } from "./lib/tokens.ts";
+import { formatUsd, resultCost, type CostLine, type GameCost, type TokenUsage } from "../src/providers/pricing.ts";
 
 const params = new URLSearchParams(location.search);
 const adminKey = localStorage.getItem("werewolf.admin." + location.host);
@@ -37,6 +38,7 @@ interface Result {
   lovers?: [string, string];
   sayTokens?: SayTokensView | null;
   sayTokenLog?: { seq: number; tokens: SayTokensView | null }[];
+  reflections?: { player: string; model: string; usage?: TokenUsage }[];
 }
 
 function App() {
@@ -183,6 +185,41 @@ function visibleTo(result: Result, e: GameEvent, id: string) {
 const sumUsage = (entries: BrainEntry[]) =>
   entries.reduce((a, b) => ({ in: a.in + (b.usage?.inputTokens ?? 0), out: a.out + (b.usage?.outputTokens ?? 0) }), { in: 0, out: 0 });
 
+/** "$0.123", "$0.123 + 4,567 tokens with no known price", or "price unknown" when nothing had a price. */
+function costText(l: Pick<CostLine, "usd" | "unpricedTokens">): string {
+  if (l.unpricedTokens && !l.usd) return t("costUnknown");
+  return formatUsd(l.usd) + (l.unpricedTokens ? " " + t("costUnpriced", { n: l.unpricedTokens.toLocaleString() }) : "");
+}
+
+/** What the game has spent on model calls: the total and each model's share. Moderator view and replays only. */
+function CostPanel({ cost, live }: { cost: GameCost; live: boolean }) {
+  if (!cost.byPlayer.length) return null;
+  return (
+    <section className="panel" aria-labelledby="costTitle">
+      <h2 id="costTitle" className="panel-title">
+        {t("costTitle")}
+      </h2>
+      <p className="mb-1">
+        <b aria-live={live ? "off" : undefined}>{t(live ? "costSoFar" : "costTotal", { usd: costText(cost) })}</b>
+      </p>
+      <p className="text-muted my-1">{t("tokensUsed", { in: cost.inputTokens.toLocaleString(), out: cost.outputTokens.toLocaleString() })}</p>
+      {cost.byModel.length > 1 || cost.unpricedTokens ? (
+        <details className="mt-2">
+          <summary className="text-muted">{t("costByModel")}</summary>
+          <ul className="my-1 pl-5">
+            {cost.byModel.map((m) => (
+              <li key={m.key}>
+                <span title={m.key}>{shortModel(m.key)}</span>: {costText(m)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      <p className="hint">{t("costHint")}</p>
+    </section>
+  );
+}
+
 function Replay(props: {
   result: Result;
   seeAs: string;
@@ -228,6 +265,9 @@ function Replay(props: {
   const lastSeq = (shownAt ?? result.events[result.events.length - 1])?.seq ?? -1;
   const tokensAll = live && !at ? result.sayTokens : tokensAt(result.sayTokenLog, lastSeq);
   const tokens = tokensSeenBy(tokensAll, seeAs, !!result.rules.showSayTokens);
+  // API cost always covers the whole game so far, whatever line of a replay is being read.
+  const cost = resultCost(result);
+  const costOf = new Map(cost.byPlayer.map((l) => [l.key, l]));
 
   // Announce new log lines (live), for the selected view.
   const seen = useRef(0);
@@ -285,6 +325,7 @@ function Replay(props: {
             {t("seedLabel", { seed: result.seed })} · {t("gameLanguageShort", { lang: gameLangName(result.rules.language) })}
           </p>
         </section>
+        <CostPanel cost={cost} live={live && !over} />
         <section className="panel">
           <h2 className="panel-title">
             <label htmlFor="seeAs">{t("seeAs")}</label>
@@ -325,6 +366,13 @@ function Replay(props: {
                     <br />
                     <span className="text-muted">
                       <span title={p.agent}>{shortModel(p.agent)}</span>
+                      {costOf.has(p.id) ? (
+                        <>
+                          {" · "}
+                          <span className="sr-only">{t("colCost")}: </span>
+                          {costText(costOf.get(p.id)!)}
+                        </>
+                      ) : null}
                     </span>
                     <TokensPill st={tokens} id={p.id} />{" "}
                     <span className="text-[.85rem] text-accent">{decidingText(p.id)}</span>
@@ -440,9 +488,13 @@ function Pre({ text, gl, caret }: { text: string; gl: string; caret?: boolean })
 
 function BrainBody({ brain, gl, day }: { brain: { notebook: string; entries: BrainEntry[] }; gl: string; day?: number }) {
   const u = sumUsage(brain.entries);
+  const c = resultCost({ brains: { p: brain } }).byPlayer[0];
   return (
     <>
-      <p className="text-muted">{t("decisionsSummary", { n: brain.entries.length, in: u.in, out: u.out, f: brain.entries.filter((e) => e.fallback).length })}</p>
+      <p className="text-muted">
+        {t("decisionsSummary", { n: brain.entries.length, in: u.in, out: u.out, f: brain.entries.filter((e) => e.fallback).length })}
+        {c ? ` · ${t("costTotal", { usd: costText(c) })}` : null}
+      </p>
       <details className="mt-3">
         <summary className="text-muted">{t("notebook")}</summary>
         <Pre text={brain.notebook || "—"} gl={gl} />
@@ -517,7 +569,14 @@ function DecisionFields({ o, open, usage, gl }: { o: Record<string, unknown>; op
       </>,
     ]);
   }
-  if (usage && (usage.inputTokens || usage.outputTokens)) rows.push([t("tokensHeader"), t("tokensUsed", { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0 })]);
+  if (usage && (usage.inputTokens || usage.outputTokens)) {
+    const extra = [
+      usage.cacheReadTokens || usage.cacheWriteTokens ? t("costCache", { r: usage.cacheReadTokens ?? 0, w: usage.cacheWriteTokens ?? 0 }) : "",
+      usage.fast ? t("costFast") : "",
+    ].filter(Boolean);
+    rows.push([t("tokensHeader"), t("tokensUsed", { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0 }) + (extra.length ? ` (${extra.join(" · ")})` : "")]);
+    if (usage.costUsd !== undefined) rows.push([t("colCost"), usage.costUsd === null ? t("costUnknown") : formatUsd(usage.costUsd)]);
+  }
   const section = (k: string, label: string, openByDefault: boolean) =>
     typeof o[k] === "string" && o[k] ? (
       <details open={openByDefault || open?.has(k)} className="mt-3">

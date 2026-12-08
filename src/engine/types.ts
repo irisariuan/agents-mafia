@@ -1,5 +1,7 @@
 // Core types shared by the engine, agents and UI.
 
+import type { TokenUsage } from "../providers/pricing.ts";
+
 export type PlayerId = string; // "P1", "P2", ...
 
 /** "neutral" is for solo roles (the Jester) who are on nobody's side. */
@@ -308,7 +310,8 @@ export interface BrainEntry {
   fallback?: boolean;
   error?: string;
   model?: string;
-  usage?: { inputTokens?: number; outputTokens?: number };
+  /** Tokens this decision used and what they cost (see src/providers/pricing.ts). */
+  usage?: TokenUsage;
   /** An AI made this move for a person who left or lost their connection. */
   standIn?: boolean;
 }

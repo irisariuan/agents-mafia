@@ -3,6 +3,7 @@ import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
 import type { Effort, LLMProvider } from "../providers/types.ts";
 import { ProviderError, RefusalError, type CompletionRequest, type CompletionResult } from "../providers/types.ts";
 import { decisionSchema, minimalSystemPrompt, reflectionSchema, systemPrompt, userPrompt } from "./prompts.ts";
+import { addUsage, type TokenUsage } from "../providers/pricing.ts";
 
 export interface LLMAgentOptions {
   provider: LLMProvider;
@@ -205,8 +206,12 @@ export class LLMAgent implements Agent {
     this.label = `${opts.provider.name}/${opts.model}`;
   }
 
+  /** Tokens and cost of the last reflect() call, for the game's cost counter. */
+  reflectUsage?: TokenUsage;
+
   /** After the game: ask for a short note of lessons for future games. Returns the text. */
   async reflect(view: PlayerView, prompt: string): Promise<string> {
+    this.reflectUsage = {};
     const user = `${userPrompt(view, { kind: "speak", day: view.events.at(-1)?.day ?? 0, prompt }, true).replace(/\n\nReply with JSON only[\s\S]*$/, "")}\n\nReply with JSON only, in this shape: {"lessons": "..."}`;
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -219,6 +224,7 @@ export class LLMAgent implements Agent {
         effort: this.opts.effort,
         fast: this.opts.fast,
       });
+      this.reflectUsage = addUsage(this.reflectUsage, res.usage);
       try {
         const raw = extractJson(res.text) as Record<string, unknown>;
         const text = typeof raw?.lessons === "string" ? raw.lessons : typeof raw?.notes === "string" ? raw.notes : "";
@@ -237,7 +243,7 @@ export class LLMAgent implements Agent {
 
   async decide(view: PlayerView, req: DecisionRequest, hooks?: DecideHooks): Promise<AgentResult> {
     this.hooks = hooks;
-    const usage = { inputTokens: 0, outputTokens: 0 };
+    const usage: TokenUsage = {};
     const first = await this.attempt(view, req, false, usage);
     if (first.ok) return { decision: first.decision, meta: { model: this.label, usage, error: first.note } };
     if (!first.refused) {
@@ -291,7 +297,7 @@ export class LLMAgent implements Agent {
     view: PlayerView,
     req: DecisionRequest,
     minimal: boolean,
-    usage: { inputTokens: number; outputTokens: number },
+    usage: TokenUsage,
   ): Promise<{ ok: true; decision: Decision; note?: string } | { ok: false; error: string; refused: boolean }> {
     const system = minimal ? minimalSystemPrompt(view) : systemPrompt(view, this.memories);
     const baseUser = userPrompt(view, req, minimal);
@@ -354,8 +360,7 @@ export class LLMAgent implements Agent {
         });
         text = res.text;
         reasoning = res.reasoning ?? reasoning;
-        usage.inputTokens += res.usage?.inputTokens ?? 0;
-        usage.outputTokens += res.usage?.outputTokens ?? 0;
+        Object.assign(usage, addUsage(usage, res.usage));
       } catch (e) {
         // request() already retried and, if allowed, asked the host; this is the final outcome.
         lastError = e instanceof Error ? e.message : String(e);

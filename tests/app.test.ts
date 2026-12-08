@@ -80,6 +80,25 @@ describe("web app", () => {
     expect((await call(app, "/api/admin/provider", { name: "lmstudio", remove: true })).status).toBe(200);
   });
 
+  test("custom model prices are kept per provider, also for built-in providers, without saving keys", async () => {
+    const dir = await tempDir();
+    const savePath = join(dir, "werewolf.local.json");
+    const app = new AppServer({ adminKey: "k", savePath });
+    await call(app, "/api/admin/provider", { name: "anthropic", apiKey: "sk-ant-not-saved" });
+    const r = await call(app, "/api/admin/provider", { name: "anthropic", prices: { "claude-test": { input: 2, output: "8" } } });
+    expect(r.status).toBe(200);
+    expect(r.data.providers.find((p: any) => p.name === "anthropic").prices).toEqual({ "claude-test": { input: 2, output: 8 } });
+    const saved = await Bun.file(savePath).text();
+    expect(saved).toContain("claude-test");
+    expect(saved).not.toContain("sk-ant-not-saved");
+    const again = new AppServer({ adminKey: "k", savePath });
+    await again.load();
+    expect((await call(again, "/api/admin/options")).data.providers.find((p: any) => p.name === "anthropic").prices).toEqual({ "claude-test": { input: 2, output: 8 } });
+    expect((await call(app, "/api/admin/provider", { name: "anthropic", prices: { m: { input: -3, output: 1 } } })).status).toBe(400);
+    await call(app, "/api/admin/provider", { name: "anthropic", prices: {} });
+    expect((await call(app, "/api/admin/options")).data.providers.find((p: any) => p.name === "anthropic").prices).toEqual({});
+  });
+
   test("checks a setup", async () => {
     const app = new AppServer({ adminKey: "k" });
     const ok = await call(app, "/api/admin/check", { roles: { werewolf: 2, villager: 3, seer: 1 } });
@@ -109,9 +128,12 @@ describe("web app", () => {
     await waitFor(async () => (await call(app, "/api/admin/game")).data.savedFile !== null);
     const g = (await call(app, "/api/admin/game")).data;
     expect(g.status).toBe("over");
+    // Bots make no model calls, so the cost counter shows nothing spent.
+    expect(g.cost).toMatchObject({ usd: 0, unpricedTokens: 0 });
     const list = (await call(app, "/api/games")).data;
     expect(list.length).toBe(1);
     expect(list[0].language).toBe("zh");
+    expect(list[0].cost).toEqual({ usd: 0, unpricedTokens: 0 });
     const log = await call(app, `/api/games/${encodeURIComponent(list[0].file)}`);
     expect(log.data.seed).toBe(7);
     expect(log.data.rules.deathReveal).toBe("role");

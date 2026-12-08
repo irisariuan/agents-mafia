@@ -20,6 +20,7 @@ import { basename } from "node:path";
 import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { STAND_IN_BOT, activePool, buildGame, poolTotal, resolveRoles, type PoolEntry, standInAgent, standInModels, type GameConfig, type Overrides } from "./setup.ts";
 import { NAME_CHOICES, isNameChoice } from "./engine/names.ts";
+import { resultCost } from "./providers/pricing.ts";
 
 /** How long a failed model request waits for the host's choice before the seat makes its default move. */
 export const FAILURE_WAIT_MS = 120_000;
@@ -807,8 +808,12 @@ export class Room {
 
   /** The room's own facts: its lobby, plus what the server needs to list and expire it. */
   info(): RoomInfo {
+    const r = this.result ?? this.game?.result();
+    const cost = r ? resultCost(r) : null;
     return {
       ...this.lobby(),
+      // What the game has spent so far (admin only): USD for priced calls, plus tokens with no known price.
+      cost: cost ? { usd: cost.usd, unpricedTokens: cost.unpricedTokens, inputTokens: cost.inputTokens, outputTokens: cost.outputTokens } : null,
       hostKey: this.hostKey,
       savedFile: this.savedFile ?? null,
       createdAt: this.createdAt,
@@ -1072,6 +1077,7 @@ export type RoomInfo = ReturnType<Room["lobby"]> & {
   createdAt: number;
   endedAt: number | null;
   lastActivity: number;
+  cost: { usd: number; unpricedTokens: number; inputTokens: number; outputTokens: number } | null;
 };
 
 /** One request to a room: what a route needs, without the URL. */

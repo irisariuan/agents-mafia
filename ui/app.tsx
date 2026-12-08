@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Header, Icon, MAX_PERSONALITY_CHARS, PersonalityPicker, ROLE_ICONS, Stepper } from "./components/common.tsx";
 import type { IconName } from "./lib/icons.ts";
 import { announce, copyText } from "./lib/a11y.ts";
+import { formatUsd } from "../src/providers/pricing.ts";
 import { formatDate, gameLangName, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
 
 const ADMIN = "werewolf.admin." + location.host;
@@ -30,6 +31,13 @@ function makeApi(key: string | null) {
 type Api = ReturnType<typeof makeApi>;
 
 const focusSoon = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+
+/** A game's API cost from a room or replay summary: "$0.12", "+ N tokens with no known price", or a dash. */
+function costCell(c: { usd: number; unpricedTokens: number } | null | undefined): string {
+  if (!c || (!c.usd && !c.unpricedTokens)) return "—";
+  if (!c.usd) return t("costUnknown");
+  return formatUsd(c.usd) + (c.unpricedTokens ? " " + t("costUnpriced", { n: c.unpricedTokens.toLocaleString() }) : "");
+}
 
 // Secrets arrive in the link (?admin=). Keep the key in this browser and take it out of the address bar.
 function initialKey(): string | null {
@@ -288,7 +296,109 @@ function ProviderCard({ p, api, refresh }: { p: any; api: Api; refresh: () => Pr
           </button>
         ) : null}
       </form>
+      <Prices p={p} save={(prices) => act({ prices }, t("pricesSaved", { name: p.name }))} />
     </div>
+  );
+}
+
+type PriceRow = { model: string; input: string; output: string };
+
+/** Custom prices for this provider's models (USD per million tokens), for the cost counter. */
+function Prices({ p, save }: { p: any; save: (prices: Record<string, { input: number; output: number }>) => Promise<void> }) {
+  const id = "pr-" + p.name;
+  const fromProps = (): PriceRow[] =>
+    Object.entries((p.prices ?? {}) as Record<string, { input: number; output: number }>).map(([model, v]) => ({ model, input: String(v.input), output: String(v.output) }));
+  const [rows, setRows] = useState<PriceRow[]>(fromProps);
+  const [model, setModel] = useState("");
+  const [input, setInput] = useState("");
+  const [output, setOutput] = useState("");
+  useEffect(() => setRows(fromProps()), [JSON.stringify(p.prices ?? {})]);
+  const send = (list: PriceRow[]) => save(Object.fromEntries(list.map((r) => [r.model, { input: Number(r.input), output: Number(r.output) }])));
+  const set = (i: number, k: "input" | "output", v: string) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  return (
+    <details className="mt-2">
+      <summary className="text-muted">
+        {t("pricesTitle")}
+        {rows.length ? ` (${rows.length})` : ""}
+      </summary>
+      <p className="hint" id={`${id}-help`}>
+        {t("pricesHelp")}
+      </p>
+      {rows.length ? (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            await send(rows);
+          }}
+        >
+          <table>
+            <caption className="sr-only">{t("pricesTitle")}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t("priceModel")}</th>
+                <th scope="col">{t("priceInput")}</th>
+                <th scope="col">{t("priceOutput")}</th>
+                <th scope="col">
+                  <span className="sr-only">{t("priceRemove")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.model}>
+                  <td>
+                    <code>{r.model}</code>
+                  </td>
+                  <td>
+                    <input className="w-24" type="number" min="0" step="any" required aria-label={t("priceInputFor", { model: r.model })} value={r.input} onChange={(e) => set(i, "input", e.target.value)} />
+                  </td>
+                  <td>
+                    <input className="w-24" type="number" min="0" step="any" required aria-label={t("priceOutputFor", { model: r.model })} value={r.output} onChange={(e) => set(i, "output", e.target.value)} />
+                  </td>
+                  <td>
+                    <button type="button" aria-label={t("priceRemoveFor", { model: r.model })} onClick={() => send(rows.filter((_, j) => j !== i))}>
+                      {t("priceRemove")}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button type="submit" className="mt-2">
+            {t("pricesSave")}
+          </button>
+        </form>
+      ) : (
+        <p className="text-muted">{t("pricesNone")}</p>
+      )}
+      <form
+        className="mt-2 flex flex-wrap items-end gap-2"
+        aria-describedby={`${id}-help`}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!model.trim()) return;
+          await send([...rows.filter((r) => r.model !== model.trim()), { model: model.trim(), input, output }]);
+          setModel("");
+          setInput("");
+          setOutput("");
+          focusSoon(`${id}-model`);
+        }}
+      >
+        <div className="field min-w-[200px] flex-1">
+          <label htmlFor={`${id}-model`}>{t("priceModel")}</label>
+          <input id={`${id}-model`} spellCheck={false} autoComplete="off" required value={model} onChange={(e) => setModel(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-in`}>{t("priceInput")}</label>
+          <input id={`${id}-in`} className="w-24" type="number" min="0" step="any" required value={input} onChange={(e) => setInput(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-out`}>{t("priceOutput")}</label>
+          <input id={`${id}-out`} className="w-24" type="number" min="0" step="any" required value={output} onChange={(e) => setOutput(e.target.value)} />
+        </div>
+        <button type="submit">{t("priceAdd")}</button>
+      </form>
+    </details>
   );
 }
 
@@ -1163,6 +1273,7 @@ function CurrentGame({ api }: { api: Api }) {
           <b>{statusText(g)}</b>
         </p>
       )}
+      {g && g.cost && (g.cost.usd || g.cost.unpricedTokens) ? <p className="my-1.5">{t(g.status === "over" ? "costTotal" : "costSoFar", { usd: costCell(g.cost) })}</p> : null}
       {g && g.status === "lobby" ? (
         <>
           <p>{t("joinLink")}:</p>
@@ -1242,6 +1353,7 @@ function CurrentGame({ api }: { api: Api }) {
               <th scope="col">{t("roomCode")}</th>
               <th scope="col">{t("colStatus")}</th>
               <th scope="col">{t("colPlayers")}</th>
+              <th scope="col">{t("colCost")}</th>
               <th scope="col">
                 <span className="sr-only">{t("viewRoom")}</span>
               </th>
@@ -1255,6 +1367,7 @@ function CurrentGame({ api }: { api: Api }) {
                 </td>
                 <td>{statusText(r)}</td>
                 <td>{r.totalSeats}</td>
+                <td>{costCell(r.cost)}</td>
                 <td>
                   {r.current ? (
                     <span className="text-muted">{t("showing")}</span>
@@ -1322,7 +1435,7 @@ function Replays({ api }: { api: Api }) {
           <caption className="sr-only">{t("replaysTitle")}</caption>
           <thead>
             <tr>
-              {["colDate", "colWinner", "colDays", "colPlayers", "colLanguage", "colOpen"].map((k) => (
+              {["colDate", "colWinner", "colDays", "colPlayers", "colLanguage", "colCost", "colOpen"].map((k) => (
                 <th key={k} scope="col">
                   {t(k)}
                 </th>
@@ -1337,6 +1450,7 @@ function Replays({ api }: { api: Api }) {
                 <td>{g.days ?? "—"}</td>
                 <td>{g.players ?? "—"}</td>
                 <td>{g.language ?? "—"}</td>
+                <td>{costCell(g.cost)}</td>
                 <td>
                   <a href={`/viewer?file=${encodeURIComponent(g.file)}`} target="_blank" rel="noopener" aria-label={`${t("open")}: ${formatDate(g.modified)}`}>
                     {t("open")}
