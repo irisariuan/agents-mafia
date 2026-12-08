@@ -205,6 +205,8 @@ export type DeathCause = "wolves" | "poison" | "night" | "heartbreak" | "vote" |
  * of the players' current state, so a replay shows each player alive until the line where they die.
  */
 const DeadAsOf = createContext<Map<string, DeathCause> | null>(null);
+/** Who is dead, and how, as of the line being shown (used by EventLine; also lets previews set a cause). */
+export const DeadAsOfProvider = DeadAsOf.Provider;
 
 const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
 
