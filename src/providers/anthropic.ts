@@ -1,0 +1,116 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type { CompletionRequest, CompletionResult, Effort, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
+import { ProviderError } from "./types.ts";
+
+const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** Anthropic Messages API, with model discovery through GET /v1/models. */
+export class AnthropicProvider implements LLMProvider {
+  readonly type = "anthropic" as const;
+  private client: Anthropic;
+  private models = new Map<string, ModelInfo>();
+
+  constructor(readonly name: string, config: ProviderConfig) {
+    const apiKey = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+    // With no key set, the SDK falls back to ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / an `ant auth login` profile.
+    this.client = new Anthropic({
+      ...(apiKey ? { apiKey } : {}),
+      ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+      ...(config.headers ? { defaultHeaders: config.headers } : {}),
+    });
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    const out: ModelInfo[] = [];
+    for await (const m of this.client.models.list({ limit: 1000 })) {
+      const caps = (m as unknown as { capabilities?: Record<string, any> | null }).capabilities ?? null;
+      const info: ModelInfo = {
+        id: m.id,
+        provider: this.name,
+        displayName: m.display_name,
+        createdAt: m.created_at,
+        contextWindow: (m as any).max_input_tokens ?? undefined,
+        maxOutputTokens: (m as any).max_tokens ?? undefined,
+        lifecycle: (m as any).lifecycle ?? undefined,
+        capabilities: caps
+          ? {
+              structuredOutputs: !!caps.structured_outputs?.supported,
+              thinking: !!caps.thinking?.types?.adaptive?.supported,
+              effortLevels: caps.effort?.supported ? EFFORTS.filter((e) => caps.effort?.[e]?.supported) : [],
+            }
+          : undefined,
+      };
+      this.models.set(m.id, info);
+      out.push(info);
+    }
+    return out;
+  }
+
+  private async info(model: string): Promise<ModelInfo | undefined> {
+    if (!this.models.has(model)) {
+      try {
+        const m = await this.client.models.retrieve(model);
+        const caps = (m as any).capabilities ?? null;
+        this.models.set(model, {
+          id: m.id,
+          provider: this.name,
+          maxOutputTokens: (m as any).max_tokens ?? undefined,
+          capabilities: caps
+            ? {
+                structuredOutputs: !!caps.structured_outputs?.supported,
+                thinking: !!caps.thinking?.types?.adaptive?.supported,
+                effortLevels: caps.effort?.supported ? EFFORTS.filter((e) => caps.effort?.[e]?.supported) : [],
+              }
+            : undefined,
+        });
+      } catch {
+        return undefined;
+      }
+    }
+    return this.models.get(model);
+  }
+
+  async complete(req: CompletionRequest): Promise<CompletionResult> {
+    const info = await this.info(req.model);
+    const caps = info?.capabilities;
+    const structured = caps?.structuredOutputs !== false;
+    const effort = req.effort && (!caps?.effortLevels || caps.effortLevels.includes(req.effort)) ? req.effort : undefined;
+    const maxTokens = Math.min(req.maxTokens, info?.maxOutputTokens ?? req.maxTokens);
+
+    const outputConfig: Anthropic.OutputConfig = {};
+    if (structured) outputConfig.format = { type: "json_schema", schema: req.schema };
+    if (effort) outputConfig.effort = effort;
+
+    try {
+      const response = await this.client.messages.create({
+        model: req.model,
+        max_tokens: maxTokens,
+        system: req.system,
+        messages: [{ role: "user", content: req.user }],
+        // Ask for a readable thinking summary so the brain log shows the model's own reasoning.
+        ...(caps?.thinking ? { thinking: { type: "adaptive" as const, display: "summarized" as const } } : {}),
+        ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
+      });
+      if (response.stop_reason === "refusal") {
+        throw new ProviderError(`Model refused: ${response.stop_details?.category ?? "unknown"}`);
+      }
+      let text = "";
+      let reasoning = "";
+      for (const block of response.content) {
+        if (block.type === "text") text += block.text;
+        else if (block.type === "thinking") reasoning += block.thinking;
+      }
+      return {
+        text,
+        reasoning: reasoning || undefined,
+        usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+        model: response.model,
+      };
+    } catch (e) {
+      if (e instanceof ProviderError) throw e;
+      if (e instanceof Anthropic.RateLimitError) throw new ProviderError(`Rate limited: ${e.message}`, true);
+      if (e instanceof Anthropic.APIError) throw new ProviderError(`Anthropic API error ${e.status}: ${e.message}`, (e.status ?? 0) >= 500);
+      throw e;
+    }
+  }
+}

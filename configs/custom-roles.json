@@ -1,0 +1,11 @@
+{
+  "roles": { "werewolf": 3, "villager": 3, "seer": 1, "witch": 1, "hunter": 1, "guard": 1, "idiot": 1 },
+  "rules": {
+    "winCondition": "side",
+    "deathReveal": "none",
+    "witchSelfSave": "never",
+    "speechRounds": 2
+  },
+  "language": "zh",
+  "defaultModel": "anthropic/claude-sonnet-5-5"
+}

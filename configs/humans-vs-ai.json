@@ -1,0 +1,6 @@
+{
+  "preset": "9",
+  "language": "en",
+  "defaultModel": "anthropic/claude-sonnet-5-5",
+  "rules": { "speechRounds": 1, "maxSpeechChars": 600 }
+}

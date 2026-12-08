@@ -1,0 +1,141 @@
+// Turns a config file plus CLI overrides into a ready-to-run Game.
+import { LLMAgent } from "./agents/llm.ts";
+import { ScriptedAgent } from "./agents/scripted.ts";
+import { DEFAULT_PRESET, PRESETS, mergeRoleCounts, presetForPlayerCount, totalPlayers, validateSetup } from "./engine/config.ts";
+import { DEFAULT_NAMES, Game, type Agent } from "./engine/game.ts";
+import type { RoleCounts, Rules } from "./engine/types.ts";
+import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
+import type { Effort, ProviderConfig } from "./providers/types.ts";
+
+export interface PlayerConfig {
+  /** "provider/model", e.g. "anthropic/claude-opus-5-5" or "ollama/llama3.3". */
+  model?: string;
+  /** Use the scripted bot instead of an LLM. */
+  bot?: boolean;
+  name?: string;
+  effort?: Effort;
+  maxTokens?: number;
+}
+
+export interface GameConfig {
+  /** Start from a preset ("6", "8", "9", "10", "12"). */
+  preset?: string;
+  /** Role counts. Merged over the preset; set a role to 0 to remove it. */
+  roles?: RoleCounts;
+  rules?: Partial<Rules>;
+  /** Shorthand for rules.language. */
+  language?: string;
+  providers?: Record<string, ProviderConfig>;
+  /** Model for seats with no model of their own. */
+  defaultModel?: string;
+  /** Seats in order. Missing seats use defaultModel (or a bot). */
+  players?: PlayerConfig[];
+  /** Shuffle which model sits in which seat. Default true. */
+  shuffleSeats?: boolean;
+  seed?: number;
+}
+
+export interface Overrides {
+  preset?: string;
+  players?: number;
+  roles?: RoleCounts;
+  language?: string;
+  models?: string[];
+  bots?: boolean;
+  seed?: number;
+  rules?: Partial<Rules>;
+  /** Seats taken by people (or any custom agent). They get random seats; the rest are filled as usual. */
+  humans?: { agent: Agent; name: string }[];
+}
+
+export function resolveRoles(config: GameConfig, o: Overrides): { roles: RoleCounts; rules: Partial<Rules> } {
+  let presetKey = o.preset ?? config.preset;
+  if (!presetKey && o.players) {
+    if (!presetForPlayerCount(o.players) && !o.roles && !config.roles) {
+      throw new Error(`No preset for ${o.players} players. Presets: ${Object.keys(PRESETS).join(", ")}. Use --roles to set counts.`);
+    }
+    presetKey = presetForPlayerCount(o.players) ? String(o.players) : undefined;
+  }
+  if (!presetKey && !config.roles && !o.roles) presetKey = DEFAULT_PRESET;
+  const preset = presetKey ? PRESETS[presetKey] : undefined;
+  if (presetKey && !preset) throw new Error(`Unknown preset "${presetKey}". Presets: ${Object.keys(PRESETS).join(", ")}`);
+  let roles: RoleCounts = { ...(preset?.roles ?? {}) };
+  if (config.roles) roles = mergeRoleCounts(roles, config.roles);
+  if (o.roles) roles = mergeRoleCounts(roles, o.roles);
+  const errors = validateSetup(roles);
+  if (errors.length) throw new Error(`Invalid role setup: ${errors.join("; ")}`);
+  if (o.players && totalPlayers(roles) !== o.players) {
+    throw new Error(`Role counts add up to ${totalPlayers(roles)} players, but --players is ${o.players}`);
+  }
+  const rules: Partial<Rules> = { ...(preset?.rules ?? {}), ...(config.rules ?? {}), ...(o.rules ?? {}) };
+  const language = o.language ?? config.language;
+  if (language) rules.language = language;
+  return { roles, rules };
+}
+
+export async function loadConfig(path?: string): Promise<GameConfig> {
+  if (!path) return {};
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new Error(`Config file not found: ${path}`);
+  return (await file.json()) as GameConfig;
+}
+
+export function makeRegistry(config: GameConfig): ProviderRegistry {
+  return new ProviderRegistry({ ...DEFAULT_PROVIDERS, ...(config.providers ?? {}) });
+}
+
+export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; registry: ProviderRegistry; seats: string[] } {
+  const { roles, rules } = resolveRoles(config, o);
+  const n = totalPlayers(roles);
+  const registry = makeRegistry(config);
+  const seed = o.seed ?? config.seed ?? Math.floor(Math.random() * 2 ** 31);
+
+  // Seat list: explicit players, then --model flags cycled, then the default model.
+  let seatConfigs: PlayerConfig[] = [...(config.players ?? [])].slice(0, n);
+  const cliModels = o.models ?? [];
+  if (cliModels.length) seatConfigs = Array.from({ length: n }, (_, i) => ({ model: cliModels[i % cliModels.length] }));
+  const fallbackModel = config.defaultModel;
+  while (seatConfigs.length < n) seatConfigs.push(fallbackModel && !o.bots ? { model: fallbackModel } : { bot: true });
+  if (o.bots) seatConfigs = seatConfigs.map(() => ({ bot: true }));
+
+  if (config.shuffleSeats !== false) {
+    // Deterministic shuffle from the seed so replays match.
+    let s = seed ^ 0x9e3779b9;
+    const rand = () => ((s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) | 0) >>> 0) / 4294967296;
+    for (let i = seatConfigs.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [seatConfigs[i], seatConfigs[j]] = [seatConfigs[j]!, seatConfigs[i]!];
+    }
+  }
+
+  const agents: Agent[] = seatConfigs.map((p, i) => {
+    if (p.bot || !p.model) return new ScriptedAgent(seed + i + 1);
+    const { provider, model } = parseModelRef(p.model);
+    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens });
+  });
+  let names: string[] | undefined = seatConfigs.some((p) => p.name) ? seatConfigs.map((p, i) => p.name ?? `Player${i + 1}`) : undefined;
+
+  const humans = o.humans ?? [];
+  if (humans.length > n) throw new Error(`${humans.length} people joined but the game has only ${n} seats`);
+  if (humans.length) {
+    // Put people in random seats (from the seed), and give everyone else neutral names that don't clash.
+    const seatOrder = Array.from({ length: n }, (_, i) => i);
+    let s = seed ^ 0x51ed270b;
+    const rand = () => ((s = (Math.imul(s ^ (s >>> 13), 0x5bd1e995) + 0x6d2b79f5) | 0) >>> 0) / 4294967296;
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [seatOrder[i], seatOrder[j]] = [seatOrder[j]!, seatOrder[i]!];
+    }
+    const taken = new Set(humans.map((h) => h.name.toLowerCase()));
+    const pool = DEFAULT_NAMES.filter((x) => !taken.has(x.toLowerCase()));
+    names = names ?? seatConfigs.map((_, i) => pool[i] ?? `Player${i + 1}`);
+    humans.forEach((h, k) => {
+      const seat = seatOrder[k]!;
+      agents[seat] = h.agent;
+      names![seat] = h.name;
+      seatConfigs[seat] = { name: h.name };
+    });
+  }
+  const game = new Game({ roles, rules, agents, names, seed });
+  return { game, registry, seats: agents.map((a) => a.label) };
+}

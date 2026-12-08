@@ -1,0 +1,63 @@
+export type ProviderType = "anthropic" | "openai";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** One provider entry in the config file. */
+export interface ProviderConfig {
+  type: ProviderType;
+  /** Base URL. Anthropic default: https://api.anthropic.com. OpenAI default: https://api.openai.com/v1. */
+  baseURL?: string;
+  /** Name of the env var holding the API key. Keys are never written in config files. */
+  apiKeyEnv?: string;
+  /** For OpenAI-compatible servers: how to ask for JSON. "auto" tries json_schema, then json_object, then plain text. */
+  jsonMode?: "auto" | "json_schema" | "json_object" | "none";
+  /** Extra headers, e.g. OpenRouter's HTTP-Referer. */
+  headers?: Record<string, string>;
+}
+
+export interface ModelInfo {
+  id: string;
+  provider: string;
+  displayName?: string;
+  createdAt?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  /** What we know the model supports. Undefined means unknown. */
+  capabilities?: {
+    structuredOutputs?: boolean;
+    thinking?: boolean;
+    effortLevels?: Effort[];
+  };
+  lifecycle?: string;
+  ownedBy?: string;
+}
+
+export interface CompletionRequest {
+  model: string;
+  system: string;
+  user: string;
+  /** JSON schema the reply must follow. */
+  schema: Record<string, unknown>;
+  maxTokens: number;
+  effort?: Effort;
+}
+
+export interface CompletionResult {
+  text: string;
+  /** Model-native reasoning (thinking summary, reasoning_content), if returned. Brain log only. */
+  reasoning?: string;
+  usage?: { inputTokens?: number; outputTokens?: number };
+  model: string;
+}
+
+export interface LLMProvider {
+  readonly name: string;
+  readonly type: ProviderType;
+  listModels(): Promise<ModelInfo[]>;
+  complete(req: CompletionRequest): Promise<CompletionResult>;
+}
+
+export class ProviderError extends Error {
+  constructor(message: string, readonly retryable = false) {
+    super(message);
+  }
+}
