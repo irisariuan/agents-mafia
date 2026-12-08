@@ -47,6 +47,8 @@ export interface Rules {
   sayTokens: number;
   /** Safety cap on follow-up rounds per conversation. */
   maxFollowUpRounds: number;
+  /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */
+  longSpeechCost: number;
   /** Say tokens an interrupt costs (speak before everyone else who asked). 0 = no interrupts. Needs sayTokens > 0. */
   interruptCost: number;
   /** Max characters per speech; longer speeches are cut. */
@@ -92,6 +94,7 @@ export type EventType =
   | "vote_result"
   | "idiot_revealed"
   | "hunter_shot"
+  | "interrupted"
   | "hands_raised"
   | "game_over"
   | "note";
@@ -131,6 +134,7 @@ export type DecisionKind =
   | "seer_check"
   | "speak"
   | "raise_hand"
+  | "interrupt"
   | "vote"
   | "hunter_shoot"
   | "last_words";
@@ -149,6 +153,10 @@ export interface DecisionRequest {
   allowNone?: boolean;
   /** Follow-up speeches this player has left in this conversation; null = no limit. */
   tokensLeft?: number | null;
+  /** Speech requests: the normal length limit in characters. */
+  maxChars?: number;
+  /** Speech requests: extra say tokens a long speech (double maxChars) costs, when this player can afford it. */
+  longSpeechCost?: number;
   /** Say tokens an interrupt would cost, when this player can afford one; otherwise absent. */
   interruptCost?: number;
   /** Extra fields for the witch. */
@@ -174,7 +182,10 @@ export interface Decision {
   action?: "save" | "poison" | "none";
   /** raise_hand only: true to ask for another turn to speak. */
   raiseHand?: boolean;
-  /** raise_hand only: spend extra say tokens to speak before everyone else who asked. */
+  /** raise_hand: spend extra say tokens to speak before everyone else who asked.
+   *  interrupt: spend them to speak right after the current speaker. */
+  /** Speech only: spend longSpeechCost tokens for double the length limit. */
+  longSpeech?: boolean;
   interrupt?: boolean;
 }
 

@@ -35,6 +35,7 @@ class FakeProvider implements LLMProvider {
     if (props.lessons) return { text: JSON.stringify({ lessons: "- Alex (P1) bluffed well.\n- Ask P3 for a claim early." }), model: req.model };
     const out: Record<string, string | boolean> = { assessment: "hmm", notes: "note" };
     if (props.raise_hand) out.raise_hand = false;
+    if (props.interrupt) out.interrupt = false;
     if (props.speech) out.speech = "I am a simple villager.";
     if (props.action) out.action = "none";
     if (props.target) out.target = props.target.enum!.find((x) => x !== "none") ?? "none";

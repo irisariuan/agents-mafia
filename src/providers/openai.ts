@@ -89,7 +89,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   /** Stream the reply, passing each piece of content to onText, and collect it into one result. */
-  private async streamed(body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, onText: (chunk: string) => void): Promise<Collected> {
+  private async streamed(body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, onText: (chunk: string) => void, onThinking?: (chunk: string) => void): Promise<Collected> {
     // Usage in the stream is OpenAI's option; OpenRouter sends usage on its own and other servers may reject it.
     const stream = await this.client.chat.completions.create({
       ...body,
@@ -112,7 +112,14 @@ export class OpenAICompatibleProvider implements LLMProvider {
         }
       }
       const r = delta?.reasoning_content ?? delta?.reasoning;
-      if (r) out.reasoning = (out.reasoning ?? "") + r;
+      if (r) {
+        out.reasoning = (out.reasoning ?? "") + r;
+        try {
+          onThinking?.(r);
+        } catch {
+          // A listener error must not break the call.
+        }
+      }
       if (delta?.refusal) out.refusal = (out.refusal ?? "") + delta.refusal;
       if (choice.finish_reason) out.finishReason = choice.finish_reason;
     }
@@ -150,8 +157,17 @@ export class OpenAICompatibleProvider implements LLMProvider {
             } catch {
               // A listener error must not break the call.
             }
-          } else if (ev.type === "response.reasoning_summary_text.delta") summary += ev.delta;
-          else if (ev.type === "response.reasoning_summary_text.done") summary += "\n\n";
+          } else if (ev.type === "response.reasoning_summary_text.delta") {
+            summary += ev.delta;
+            try {
+              req.onThinking?.(ev.delta);
+            } catch {
+              // A listener error must not break the call.
+            }
+          } else if (ev.type === "response.reasoning_summary_text.done") {
+            summary += "\n\n";
+            req.onThinking?.("\n\n");
+          }
           else if (ev.type === "response.refusal.delta") refusal += ev.delta;
           else if (ev.type === "response.completed" || ev.type === "response.incomplete") {
             model = ev.response.model ?? model;
@@ -215,7 +231,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
               ? { response_format: { type: "json_object" as const } }
               : {}),
         } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming;
-        const out = req.onText ? await this.streamed(body, req.onText) : this.fromResponse(await this.client.chat.completions.create(body), req.model);
+        const out = req.onText ? await this.streamed(body, req.onText, req.onThinking) : this.fromResponse(await this.client.chat.completions.create(body), req.model);
         if (this.jsonMode === "auto") this.learned.set(req.model, mode);
         if (out.finishReason === "content_filter") throw new RefusalError("content_filter");
         if (out.refusal) throw new RefusalError(null, out.refusal.slice(0, 200));

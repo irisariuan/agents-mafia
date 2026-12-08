@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { LLMAgent, partialJsonString } from "../src/agents/llm.ts";
 import { PRESETS } from "../src/engine/config.ts";
-import { Game, type Agent, type AgentResult, type DecideHooks, type SpeechStream } from "../src/engine/game.ts";
+import { Game, type Agent, type AgentResult, type DecideHooks, type DraftStream, type SpeechStream } from "../src/engine/game.ts";
 import type { DecisionRequest, PlayerView } from "../src/engine/types.ts";
 import type { CompletionRequest, CompletionResult, LLMProvider } from "../src/providers/types.ts";
 import { RoomServer } from "../src/server.ts";
@@ -203,5 +203,62 @@ describe("server-sent events", () => {
     expect(annEv[0]!.data.members.find((m: any) => m.name === "Ann").connected).toBe(true);
     expect(annEv.at(-1)!.data.error).toContain("Unknown player");
     room.closeStreams();
+  });
+});
+
+describe("decision drafts (moderator view)", () => {
+  test("every decision announces itself; LLM drafts carry the raw reply and thinking", async () => {
+    const reply = JSON.stringify({ assessment: "P2 looks off", notes: "n", speech: "Hello there." });
+    const provider: LLMProvider = {
+      name: "fake",
+      type: "openai",
+      listModels: async () => [],
+      complete: async (req) => {
+        req.onThinking?.("considering ");
+        req.onThinking?.("P2");
+        if (req.onText) for (let i = 0; i < reply.length; i += 5) req.onText(reply.slice(i, i + 5));
+        return { text: reply, model: "m" };
+      },
+    };
+    // Thinking text reaches the draft only when the seat shows thinking (off by default).
+    const agent = new LLMAgent({ provider, model: "m", showThinking: true });
+    const game = new Game({ roles: PRESETS["6"]!.roles, agents: Array.from({ length: 6 }, () => agent), seed: 1 });
+    const seen: { text: string; thinking: string }[] = [];
+    await agent.decide(game.viewFor("P1"), { kind: "vote", day: 1, prompt: "Vote.", options: ["P2"] }, { onDraft: (d) => seen.push(d) });
+    expect(seen.some((d) => d.thinking === "considering P2")).toBe(true);
+    expect(seen.at(-1)!.text).toBe(reply);
+    const quiet: { text: string; thinking: string }[] = [];
+    await new LLMAgent({ provider, model: "m" }).decide(game.viewFor("P1"), { kind: "vote", day: 1, prompt: "Vote.", options: ["P2"] }, { onDraft: (d) => quiet.push(d) });
+    expect(quiet.every((d) => d.thinking === "")).toBe(true);
+    expect(quiet.at(-1)!.text).toBe(reply);
+
+    const g2 = new Game({ roles: PRESETS["6"]!.roles, agents: Array.from({ length: 6 }, () => new TypingAgent()), seed: 2, rules: { maxDays: 1 } });
+    const drafts: DraftStream[] = [];
+    g2.onDraft((d) => drafts.push(d));
+    await g2.run();
+    const starts = drafts.filter((d) => !d.done && !d.text);
+    const ends = drafts.filter((d) => d.done);
+    expect(starts.length).toBeGreaterThan(0);
+    expect(starts.length).toBe(ends.length);
+  });
+
+  test("drafts go only to the moderator stream", async () => {
+    const rooms = new RoomServer();
+    const server = rooms.create({ config: {}, overrides: { bots: true, preset: "6", seed: 5 }, humanSeats: 1, turnSeconds: null });
+    const base = `http://x/api/rooms/${server.code}`;
+    const tok = ((await (await rooms.handle(new Request(`${base}/join`, { method: "POST", body: JSON.stringify({ name: "Ann" }) }))).json()) as any).token;
+    server.start();
+    const mod = server.stream({ kind: "moderator" });
+    const [s, p] = await Promise.all([
+      rooms.handle(new Request(`${base}/stream?spectate`)),
+      rooms.handle(new Request(`${base}/stream`, { headers: { "x-player-token": tok } })),
+    ]);
+    setTimeout(() => (server as any).onDraft({ actor: "P1", speaker: "X", kind: "vote", day: 1, text: '{"assessment":"secret"', thinking: "", done: false }), 20);
+    const [mt, st, pt] = await Promise.all([readFor(mod, 400), readFor(s, 400), readFor(p, 400)]);
+    expect(events(mt).some((e) => e.event === "draft" && e.data.text.includes("secret"))).toBe(true);
+    expect(st).not.toContain("draft");
+    expect(pt).not.toContain("secret");
+    server.shutdown();
+    server.closeStreams();
   });
 });

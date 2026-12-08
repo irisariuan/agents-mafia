@@ -81,6 +81,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
     d.speech = str(r.speech);
     if (!d.speech?.trim()) throw new Error('"speech" must be a non-empty string');
+    const long = r.long_speech ?? r.longSpeech;
+    if (req.longSpeechCost && (long === true || long === "true" || long === "yes")) d.longSpeech = true;
     return d;
   }
   if (req.kind === "raise_hand") {
@@ -91,6 +93,14 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     else throw new Error('"raise_hand" must be true or false');
     const i = r.interrupt;
     if (req.interruptCost && (i === true || i === "true" || i === "yes")) d.interrupt = true;
+    return d;
+  }
+  if (req.kind === "interrupt") {
+    const v = r.interrupt;
+    if (typeof v === "boolean") d.interrupt = v;
+    else if (v === "true" || v === "yes") d.interrupt = true;
+    else if (v === "false" || v === "no") d.interrupt = false;
+    else throw new Error('"interrupt" must be true or false');
     return d;
   }
   if (req.kind === "witch_act") {
@@ -199,19 +209,34 @@ export class LLMAgent implements Agent {
       let raw = "";
       let shown = "";
       if (onSpeech && (attempt > 0 || minimal)) onSpeech("");
-      const onText = onSpeech
-        ? (chunk: string) => {
-            raw += chunk;
-            const speech = partialJsonString(raw, "speech");
-            if (speech !== null && speech !== shown) {
-              shown = speech;
-              onSpeech(speech);
+      // The moderator view also gets the whole reply and the model's own thinking summary as they arrive.
+      // Display only: nothing here asks the model for reasoning.
+      const onDraft = this.hooks?.onDraft;
+      let thinkingSoFar = "";
+      const onText =
+        onSpeech || onDraft
+          ? (chunk: string) => {
+              raw += chunk;
+              onDraft?.({ text: raw, thinking: thinkingSoFar });
+              if (!onSpeech) return;
+              const speech = partialJsonString(raw, "speech");
+              if (speech !== null && speech !== shown) {
+                shown = speech;
+                onSpeech(speech);
+              }
             }
+          : undefined;
+      // The API's thinking text is only passed on (moderator draft view) when this seat shows thinking.
+      const onThinking = onDraft && this.opts.showThinking
+        ? (chunk: string) => {
+            thinkingSoFar += chunk;
+            onDraft({ text: raw, thinking: thinkingSoFar });
           }
         : undefined;
       try {
         const res = await this.opts.provider.complete({
           onText,
+          onThinking,
           model: this.opts.model,
           system,
           user,

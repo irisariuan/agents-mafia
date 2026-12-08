@@ -37,6 +37,11 @@ export class ScriptedAgent implements Agent {
           const interrupt = raiseHand && !!req.interruptCost && seer && this.rng.next() < 0.5;
           return { decision: { raiseHand, ...(interrupt ? { interrupt } : {}) } };
         }
+      case "interrupt": {
+        // A seer with a result now and then cuts in after someone else speaks.
+        const seer = view.me.role === "seer" && checks.length > 0;
+        return { decision: { interrupt: seer && this.rng.next() < 0.2 } };
+      }
       case "last_words":
         return { decision: { speech: "Good luck, everyone." } };
       case "wolf_chat":

@@ -64,6 +64,7 @@ let state = null;
 let server = null;
 let lastTurnId = null;
 let draftSpeech = "";
+let draftLong = false;
 let notesDraft = null;
 let settingsDraft = null;
 let errorMsg = "";
@@ -199,6 +200,7 @@ function renderPage() {
   const app = document.getElementById("app");
   // Keep text the person is typing across re-renders.
   const sp = document.getElementById("speech"); if (sp) draftSpeech = sp.value;
+  const lb = document.getElementById("longSpeech"); if (lb) draftLong = lb.checked;
   const nt = document.getElementById("notes"); if (nt) notesDraft = nt.value;
   if (!state) { setHTML(app, `<p class="muted">…</p>`); return; }
   const err = errorMsg ? `<p class="error" role="alert">${esc(errorMsg)}</p>` : "";
@@ -433,8 +435,8 @@ function bindHost() {
   });
 }
 
-function renderLog(events, view) {
-  return events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("");
+function renderLog(events, players, meId) {
+  return events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e, players, meId)}${esc(e.text)}</div>`).join("");
 }
 
 function renderGame() {
@@ -452,7 +454,7 @@ function renderGame() {
     </div>
     <div class="side">
       ${renderTurn()}
-      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section>
+      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v.players, v.me.id)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section>
     </div>
   </div>`;
 }
@@ -460,17 +462,25 @@ function renderGame() {
 function renderTurn() {
   const turn = state.turn;
   if (!turn) return `<div class="panel"><p class="muted">${me_alive() ? t("waitTurn") : t("dead")}</p></div>`;
-  if (turn.id !== lastTurnId) { lastTurnId = turn.id; draftSpeech = ""; }
+  if (turn.id !== lastTurnId) { lastTurnId = turn.id; draftSpeech = ""; draftLong = false; }
   const r = turn.request;
   const left = turn.deadline ? `<span class="muted" id="timer" aria-hidden="true"></span>` : "";
   let body = "";
   if (["speak", "last_words", "wolf_chat"].includes(r.kind)) {
-    body = `<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
+    const limit = r.maxChars ? `<p class="muted">${esc(t("speechLimit", { n: r.maxChars }))}</p>` : "";
+    const longBox = r.longSpeechCost
+      ? `<div class="field inline"><input type="checkbox" id="longSpeech"${draftLong ? " checked" : ""}><label for="longSpeech">${esc(t("longSpeech", { n: r.longSpeechCost, left: r.tokensLeft, chars: r.maxChars * 2 }))}</label></div>`
+      : "";
+    body = `${limit}<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea>${longBox}<div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
   } else if (r.kind === "raise_hand") {
     body = `<p>${t("raiseHandHelp")}${r.tokensLeft != null ? " " + esc(t("tokensLeft", { n: r.tokensLeft })) : ""}${r.interruptCost ? " " + esc(t("interruptHelp", { n: r.interruptCost })) : ""}</p><div class="choices">
       <button class="primary" data-act="hand" data-raise="true" data-key="hand-yes">${t("raiseHand")}</button>
       ${r.interruptCost ? `<button data-act="hand" data-raise="true" data-interrupt="true" data-key="hand-interrupt">${t("interrupt")}</button>` : ""}
       <button data-act="hand" data-raise="false" data-key="hand-no">${t("passTurn")}</button></div>`;
+  } else if (r.kind === "interrupt") {
+    body = `<p>${esc(t("interruptNowHelp", { n: r.interruptCost, left: r.tokensLeft }))}</p><div class="choices">
+      <button data-act="cut" data-interrupt="true" data-key="cut-yes">${t("interrupt")}</button>
+      <button class="primary" data-act="cut" data-interrupt="false" data-key="cut-no">${t("letContinue")}</button></div>`;
   } else if (r.kind === "witch_act") {
     const w = r.witch;
     body = `<p>${w.victim ? t("victimTonight", { name: esc(playerName(state.view, w.victim)) }) : t("victimUnknown")}</p><div class="choices">
@@ -493,9 +503,14 @@ function bindGame(changed) {
       const act = b.dataset.act;
       const notes = document.getElementById("notes").value;
       let decision = { notes };
-      if (act === "speech") decision.speech = document.getElementById("speech").value;
+      if (act === "speech") {
+        decision.speech = document.getElementById("speech").value;
+        const lb = document.getElementById("longSpeech");
+        if (lb && lb.checked) decision.long_speech = true;
+      }
       if (act === "target") decision.target = b.dataset.target;
       if (act === "hand") { decision.raise_hand = b.dataset.raise === "true"; if (b.dataset.interrupt === "true") decision.interrupt = true; }
+      if (act === "cut") decision.interrupt = b.dataset.interrupt === "true";
       if (act === "save") decision.action = "save";
       if (act === "poison") { decision.action = "poison"; decision.target = b.dataset.target; }
       if (act === "nothing") decision.action = "none";
@@ -514,14 +529,14 @@ function renderOver(result, mySeat) {
   return `<div class="grid">
     <div class="side"><div class="panel"><h2>${t("gameOver")}</h2><p><b>${winnerText(result.winner)}</b></p><p><a href="/viewer" target="_blank">${t("replay")}</a></p></div>
     <div class="panel"><h2>${t("roles")}</h2><ul class="players">${roles}</ul></div></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(mine)}</div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(mine, result.players, mySeat)}</div></section></div>`;
 }
 
 function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
   const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [])}</div><div id="streams" class="streams"${gameLangAttr()}></div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [], state.players)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section></div>`;
 }
 
 function typing() {

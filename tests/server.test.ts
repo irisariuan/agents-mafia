@@ -30,6 +30,7 @@ async function autoPlay(server: RoomServer, code: string, token: string, stop: (
       if (["speak", "last_words", "wolf_chat"].includes(r.kind)) decision.speech = "hello from a person";
       else if (r.kind === "witch_act") decision.action = "none";
       else if (r.kind === "raise_hand") decision.raise_hand = false;
+      else if (r.kind === "interrupt") decision.interrupt = false;
       else decision.target = r.options[0];
       await call(server, `/api/rooms/${code}/act`, { turnId: data.turn.id, decision }, { token });
     }

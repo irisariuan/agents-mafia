@@ -23,6 +23,7 @@ class FakeProvider implements LLMProvider {
     const props = req.schema.properties as Record<string, { enum?: string[] }>;
     const out: Record<string, string | boolean> = { assessment: "hmm", notes: "note" };
     if (props.raise_hand) out.raise_hand = false;
+    if (props.interrupt) out.interrupt = false;
     if (props.speech) out.speech = "I am a simple villager.";
     if (props.action) out.action = "none";
     if (props.target) out.target = props.target.enum!.find((x) => x !== "none") ?? "none";

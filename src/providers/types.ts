@@ -54,6 +54,8 @@ export interface CompletionRequest {
   showThinking?: boolean;
   /** If given, the reply is streamed and this is called with each new piece of text as it arrives. */
   onText?: (chunk: string) => void;
+  /** With onText: called with each piece of the model's own thinking summary, when the model returns one. */
+  onThinking?: (chunk: string) => void;
 }
 
 export interface CompletionResult {
