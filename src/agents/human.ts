@@ -2,6 +2,9 @@ import type { Agent, AgentResult } from "../engine/game.ts";
 import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
 import { toDecision } from "./llm.ts";
 
+/** Longest a person gets to decide whether to interrupt after a speech. */
+export const INTERRUPT_SECONDS = 20;
+
 export interface PendingTurn {
   id: number;
   request: DecisionRequest;
@@ -29,16 +32,19 @@ export class HumanAgent implements Agent {
   }
 
   decide(_view: PlayerView, request: DecisionRequest): Promise<AgentResult> {
+    // The after-speech interrupt check comes after every speech, so it gets a short clock;
+    // letting it run out simply means "don't interrupt".
+    const seconds = request.kind === "interrupt" ? Math.min(this.turnSeconds ?? INTERRUPT_SECONDS, INTERRUPT_SECONDS) : this.turnSeconds;
     return new Promise((resolve) => {
       const id = ++this.turnCounter;
-      const deadline = this.turnSeconds ? Date.now() + this.turnSeconds * 1000 : null;
-      const timer = this.turnSeconds
+      const deadline = seconds ? Date.now() + seconds * 1000 : null;
+      const timer = seconds
         ? setTimeout(() => {
             if (this.pending?.id !== id) return;
             this.pending = null;
             resolve({ decision: {}, meta: { error: "turn timed out", fallback: true } });
             this.onChange?.();
-          }, this.turnSeconds * 1000)
+          }, seconds * 1000)
         : undefined;
       this.pending = { id, request, deadline, resolve, timer };
       this.onChange?.();

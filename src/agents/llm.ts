@@ -79,6 +79,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
     d.speech = str(r.speech);
     if (!d.speech?.trim()) throw new Error('"speech" must be a non-empty string');
+    const long = r.long_speech ?? r.longSpeech;
+    if (req.longSpeechCost && (long === true || long === "true" || long === "yes")) d.longSpeech = true;
     return d;
   }
   if (req.kind === "raise_hand") {
@@ -89,6 +91,14 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     else throw new Error('"raise_hand" must be true or false');
     const i = r.interrupt;
     if (req.interruptCost && (i === true || i === "true" || i === "yes")) d.interrupt = true;
+    return d;
+  }
+  if (req.kind === "interrupt") {
+    const v = r.interrupt;
+    if (typeof v === "boolean") d.interrupt = v;
+    else if (v === "true" || v === "yes") d.interrupt = true;
+    else if (v === "false" || v === "no") d.interrupt = false;
+    else throw new Error('"interrupt" must be true or false');
     return d;
   }
   if (req.kind === "witch_act") {

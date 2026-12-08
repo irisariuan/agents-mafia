@@ -94,10 +94,13 @@ Roles: werewolf, villager, seer, witch, hunter, guard, idiot. Rule switches (als
 | `followUps` | `true` | After the speeches (and the wolf chat), ask every player who can speak whether they want to say more. Those who raise a hand speak in seat order, then everyone is asked again, until nobody raises a hand. Also `--no-follow-ups`. |
 | `sayTokens` | `0` | Extra speeches each player may make per conversation. Each follow-up speech costs one; they reset every day and every night. `0` means no limit. Also `--say-tokens <n>`. |
 | `maxFollowUpRounds` | `5` | Safety cap on ask-again rounds per conversation. |
-| `interruptCost` | `2` | With a say-token limit on, a player may spend this many tokens instead of 1 to interrupt: they skip the queue and speak before everyone who only raised a hand (several interrupters go in seat order). Offered only to players who can afford it. `0` turns interrupts off. |
-| `maxSpeechChars` | `800` | Longer speeches are cut. |
+| `interruptCost` | `2` | With a say-token limit on, interrupting costs this many tokens (a normal follow-up costs 1). Two places to interrupt: **after every speech**, every other player in that conversation who can afford it is asked whether to interrupt and speak next; and in the end-of-round "say more" ask, an interrupter goes before everyone who only raised a hand. Several interrupters go in seat order. `0` turns interrupts off. See the cost note below. |
+| `longSpeechCost` | `1` | With a say-token limit on, a player may spend this many extra tokens on any speech in a conversation to double its length limit (`2 × maxSpeechChars`). This adds to what the turn already costs: a long follow-up costs 1 + 1, and a long interrupt costs 2 + 1. A long speech in a player's regular turn costs only this. It is offered only to players who can afford it. `0` turns it off. |
+| `maxSpeechChars` | `800` | Length limit for a speech, in characters (works the same for every language). Agents are told the limit, and longer speeches are cut. |
 | `maxDays` | `20` | Draw after this many days. |
 | `language` | `en` | What the agents speak. See `werewolf languages`. |
+
+**Cost of interrupt checks.** With `sayTokens > 0` and `interruptCost > 0`, every speech is followed by one extra model call for each other player in that conversation who can still afford an interrupt (wolves only, at night). The calls go out at the same time, so each speech adds one round-trip of waiting, not one per player, but the token cost does grow with the table: a 12-player day with one speech round makes up to about 11 × 11 = 121 extra calls before tokens run out. In that check the agent also refreshes its assessment and notes (suspicions, planned vote or night action) with what it just heard; it is never asked to write out reasoning. Humans get 20 seconds to choose Interrupt or "Let them go on"; running out means no interrupt. To save calls, set `interruptCost` to `0` or keep `sayTokens` at `0`.
 
 ## Playing with people
 

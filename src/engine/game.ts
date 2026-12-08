@@ -22,6 +22,15 @@ import type {
 } from "./types.ts";
 
 /** Anything that can play a seat: an LLM agent, a scripted bot, a test double. */
+
+/** One conversation: a day's discussion or a night's wolf chat. Say tokens live here. */
+interface Conversation {
+  order: PlayerState[];
+  channel: "day" | "wolves";
+  limited: boolean;
+  tokens: Map<PlayerId, number>;
+}
+
 export interface Agent {
   /** Label for logs, e.g. "anthropic/claude-opus-5-5". Never shown to other players. */
   readonly label: string;
@@ -124,6 +133,8 @@ export class Game {
   private phase: Phase = "setup";
   private t: ReturnType<typeof translator>;
   private brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }> = {};
+  /** The conversation in progress (day discussion or wolf chat), for say tokens; null between them. */
+  private currentConv: Conversation | null = null;
   // Private role state
   private witch: Record<PlayerId, { save: boolean; poison: boolean }> = {};
   private guardLast: Record<PlayerId, PlayerId | null> = {};
@@ -254,6 +265,12 @@ export class Game {
     return undefined;
   }
 
+  /** Longest a speech may be: doubled when the request offers a long speech and the player takes it. */
+  private speechLimit(req: DecisionRequest, long: boolean): number {
+    const max = req.maxChars ?? this.rules.maxSpeechChars;
+    return req.longSpeechCost && long ? max * 2 : max;
+  }
+
   /** Ask one player for a decision, validate it, record the brain entry. */
   private async ask(id: PlayerId, req: DecisionRequest): Promise<Decision> {
     if (this.stopped) throw new Error("The game was stopped.");
@@ -266,7 +283,7 @@ export class Game {
     let streamed = false;
     const visibility = req.kind === "wolf_chat" ? WOLVES : PUBLIC;
     const stream = (text: string, done: boolean) => {
-      const s: SpeechStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, visibility, text: text.slice(0, this.rules.maxSpeechChars), done };
+      const s: SpeechStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, visibility, text: text.slice(0, this.speechLimit(req, true)), done };
       for (const l of this.streamListeners) l(s);
     };
     const draft = (text: string, thinking: string, done: boolean) => {
@@ -298,7 +315,7 @@ export class Game {
       fallback = true;
     }
     if (decision.speech !== undefined) {
-      decision.speech = String(decision.speech).slice(0, this.rules.maxSpeechChars).trim();
+      decision.speech = String(decision.speech).slice(0, this.speechLimit(req, decision.longSpeech === true)).trim();
     }
     const brain = this.brains[id]!;
     if (typeof decision.notes === "string" && decision.notes.trim()) brain.notebook = decision.notes.slice(0, 4000);
@@ -308,7 +325,7 @@ export class Game {
       kind: req.kind,
       thinking: decision.thinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt },
+      output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -326,6 +343,9 @@ export class Game {
     }
     if (req.kind === "raise_hand") {
       return typeof d.raiseHand === "boolean" ? null : "missing raise_hand";
+    }
+    if (req.kind === "interrupt") {
+      return typeof d.interrupt === "boolean" ? null : "missing interrupt";
     }
     if (req.kind === "witch_act") {
       const w = req.witch!;
@@ -353,6 +373,8 @@ export class Game {
         return { action: "none" };
       case "raise_hand":
         return { raiseHand: false };
+      case "interrupt":
+        return { interrupt: false };
       default:
         return { target: req.allowNone ? null : this.rng.pick(req.options ?? []) };
     }
@@ -448,14 +470,18 @@ export class Game {
     // 2. Wolves: private chat, then each wolf votes
     const wolves = this.alive().filter((p) => p.team === "wolves");
     if (wolves.length > 1) {
+      const conv = this.conversation(wolves, "wolves");
       for (let round = 0; round < this.rules.wolfChatRounds; round++) {
-        for (const w of wolves) await this.wolfSpeech(w.id, "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.", "prompt_wolf_chat");
+        for (const w of wolves) {
+          await this.say(conv, w.id, () => this.wolfSpeech(w.id, "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.", "prompt_wolf_chat"));
+        }
       }
       if (this.rules.wolfChatRounds > 0) {
-        await this.followUps(wolves, "wolves", (id) =>
+        await this.followUps(conv, (id) =>
           this.wolfSpeech(id, "You asked to add something in the wolves' private chat. Say it now. Only wolves see this.", "prompt_wolf_followup"),
         );
       }
+      this.currentConv = null;
     }
     const killOptions = this.alive().filter((p) => p.team !== "wolves").map((p) => p.id);
     const wolfVotes = await Promise.all(
@@ -629,19 +655,46 @@ export class Game {
   }
 
   private async daySpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}) {
-    const d = await this.ask(id, { kind: "speak", day: this.day, prompt, promptKey });
-    this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), {
+    const { speech, long } = await this.speech("speak", id, prompt, promptKey);
+    this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: speech }), {
       actor: id,
-      data: { speech: d.speech, ...extra },
+      data: { speech, ...(long ? { long: true } : {}), ...extra },
     });
   }
 
-  private async wolfSpeech(id: PlayerId, prompt: string, promptKey: string) {
-    const d = await this.ask(id, { kind: "wolf_chat", day: this.day, prompt, promptKey });
-    this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(id), text: d.speech ?? "" }), {
+  private async wolfSpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}) {
+    const { speech, long } = await this.speech("wolf_chat", id, prompt, promptKey);
+    this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(id), text: speech }), {
       actor: id,
-      data: { speech: d.speech },
+      data: { speech, ...(long ? { long: true } : {}), ...extra },
     });
+  }
+
+  /**
+   * Ask for one speech in the current conversation. With say tokens limited, a player who can
+   * afford `longSpeechCost` more tokens may make this a long speech: double the length limit.
+   * The cost is on top of whatever this turn already cost (a follow-up or an interrupt).
+   */
+  private async speech(kind: "speak" | "wolf_chat", id: PlayerId, prompt: string, promptKey: string): Promise<{ speech: string; long: boolean }> {
+    const conv = this.currentConv;
+    const cost = this.rules.longSpeechCost;
+    const max = this.rules.maxSpeechChars;
+    const left = conv?.limited ? (conv.tokens.get(id) ?? 0) : null;
+    const canLong = conv !== null && left !== null && cost > 0 && left >= cost;
+    const d = await this.ask(id, {
+      kind,
+      day: this.day,
+      prompt:
+        prompt +
+        ` Keep it under ${max} characters.` +
+        (canLong ? ` Or set "long_speech" to true to spend ${cost} of your ${left} say token${left === 1 ? "" : "s"} and use up to ${max * 2} characters.` : ""),
+      promptKey,
+      maxChars: max,
+      ...(canLong ? { longSpeechCost: cost, tokensLeft: left } : {}),
+    });
+    const long = canLong && d.longSpeech === true;
+    if (long) conv!.tokens.set(id, left! - cost);
+    return { speech: d.speech ?? "", long };
   }
 
   /**
@@ -650,12 +703,11 @@ export class Game {
    * raise a hand speak in seat order, each spending one say-round token when tokens
    * are limited. A player who can afford it may interrupt instead: they pay
    * `interruptCost` tokens and speak before everyone who only raised a hand. Repeats until nobody raises a hand or the round cap is reached.
-   * Tokens are per conversation: a new Map is made for each call.
+   * Tokens are per conversation (see conversation()); interrupts after speeches draw on the same tokens.
    */
-  private async followUps(order: PlayerState[], channel: "day" | "wolves", speak: (id: PlayerId) => Promise<void>) {
+  private async followUps(conv: Conversation, speak: (id: PlayerId) => Promise<void>) {
     if (!this.rules.followUps) return;
-    const limited = this.rules.sayTokens > 0;
-    const tokens = new Map(order.map((p) => [p.id, this.rules.sayTokens]));
+    const { order, channel, tokens, limited } = conv;
     const visibility = channel === "wolves" ? WOLVES : PUBLIC;
     for (let round = 0; round < this.rules.maxFollowUpRounds; round++) {
       const eligible = order.filter((p) => p.alive && (!limited || (tokens.get(p.id) ?? 0) > 0));
@@ -700,7 +752,65 @@ export class Game {
       for (const id of hands) {
         if (!this.get(id).alive) continue;
         if (limited) tokens.set(id, (tokens.get(id) ?? 0) - (interrupters.includes(id) ? this.rules.interruptCost : 1));
-        await speak(id);
+        await this.say(conv, id, () => speak(id));
+      }
+    }
+  }
+
+  /** Start a conversation (one day's discussion or one night's wolf chat). Say tokens reset here. */
+  private conversation(order: PlayerState[], channel: "day" | "wolves"): Conversation {
+    return (this.currentConv = { order, channel, limited: this.rules.sayTokens > 0, tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])) });
+  }
+
+  /**
+   * One speech, then the chance to interrupt. After every speech, each other player in the
+   * conversation who can afford `interruptCost` tokens is asked (all at once, so it adds one
+   * round-trip of latency, not one per player) whether they want to speak next. Those who do
+   * pay the cost and speak in seat order; after them, the others get the same chance again.
+   * Only runs when say tokens are limited and interruptCost > 0, so it always ends.
+   */
+  private async say(conv: Conversation, id: PlayerId, speech: () => Promise<void>) {
+    await speech();
+    const cost = this.rules.interruptCost;
+    if (!conv.limited || cost <= 0) return;
+    let last = id;
+    for (;;) {
+      if (this.checkWin()) return;
+      const eligible = conv.order.filter((p) => p.alive && p.id !== last && (conv.tokens.get(p.id) ?? 0) >= cost);
+      if (!eligible.length) return;
+      const lastName = this.label(last);
+      const answers = await Promise.all(
+        eligible.map(async (p) => {
+          const left = conv.tokens.get(p.id)!;
+          const d = await this.ask(p.id, {
+            kind: "interrupt",
+            day: this.day,
+            prompt:
+              `${lastName} just finished speaking${conv.channel === "wolves" ? " in the wolves' private chat" : ""}. ` +
+              "Bring your plan up to date with what was just said: refresh your assessment and notes (claims, suspicions, who you now intend to vote for, your next night action if you have one). " +
+              `Then choose whether to interrupt and speak next, before anyone else. It costs ${cost} of your ${left} remaining say tokens for this conversation. ` +
+              "Only interrupt if it cannot wait; otherwise set interrupt to false.",
+            promptKey: conv.channel === "wolves" ? "prompt_interrupt_wolves" : "prompt_interrupt_day",
+            tokensLeft: left,
+            interruptCost: cost,
+          });
+          return d.interrupt === true ? p.id : null;
+        }),
+      );
+      const ids = answers.filter((x): x is PlayerId => x !== null);
+      if (!ids.length) return;
+      this.emit("interrupted", conv.channel === "wolves" ? WOLVES : PUBLIC, this.t("interrupting", { names: ids.map((x) => this.label(x)).join(", ") }), {
+        data: { ids, after: last, channel: conv.channel },
+      });
+      for (const x of ids) {
+        if (!this.get(x).alive) continue;
+        conv.tokens.set(x, (conv.tokens.get(x) ?? 0) - cost);
+        if (conv.channel === "wolves") {
+          await this.wolfSpeech(x, "You interrupted in the wolves' private chat. Say it now. Only wolves see this.", "prompt_interrupt_speak_wolves", { interrupt: true });
+        } else {
+          await this.daySpeech(x, "You interrupted the day discussion. Say it now. Everyone alive will hear you.", "prompt_interrupt_speak_day", { interrupt: true });
+        }
+        last = x;
       }
     }
   }
@@ -711,23 +821,27 @@ export class Game {
     const living = this.alive();
     const start = this.rng.int(living.length);
     const order = [...living.slice(start), ...living.slice(0, start)];
+    const conv = this.conversation(order, "day");
     for (let round = 0; round < this.rules.speechRounds; round++) {
       for (const p of order) {
         if (!p.alive) continue;
-        await this.daySpeech(
-          p.id,
-          round === 0
-            ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
-            : "Another round of discussion. Respond to what others said.",
-          round === 0 ? "prompt_speak" : "prompt_speak_again",
+        await this.say(conv, p.id, () =>
+          this.daySpeech(
+            p.id,
+            round === 0
+              ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
+              : "Another round of discussion. Respond to what others said.",
+            round === 0 ? "prompt_speak" : "prompt_speak_again",
+          ),
         );
       }
     }
     if (this.rules.speechRounds > 0) {
-      await this.followUps(order, "day", (id) =>
+      await this.followUps(conv, (id) =>
         this.daySpeech(id, "You asked to add something to the day discussion. Say it now. Everyone alive will hear you.", "prompt_day_followup"),
       );
     }
+    this.currentConv = null;
 
     this.phase = "vote";
     this.emit("phase", PUBLIC, this.t("vote_begins"));
