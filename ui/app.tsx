@@ -1,7 +1,8 @@
 // The admin app: providers and keys, game setup, the games running, replays and memories.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Header, MAX_PERSONALITY_CHARS, PersonalityPicker } from "./components/common.tsx";
+import { Header, Icon, MAX_PERSONALITY_CHARS, PersonalityPicker, ROLE_ICONS } from "./components/common.tsx";
+import type { IconName } from "./lib/icons.ts";
 import { announce, copyText } from "./lib/a11y.ts";
 import { formatDate, gameLangName, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
 
@@ -1363,6 +1364,87 @@ function FromReplay({ api, onDone }: { api: Api; onDone: () => Promise<void> }) 
   );
 }
 
+/** The start of a lesson on one line, for the list: CSS cuts it at the row's width, and this keeps a
+ *  screen reader's name for the row short too. The dialog shows the whole lesson. */
+const oneLine = (s: string, max = 140) => {
+  const line = s.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max).trimEnd()}…` : line;
+};
+
+const roleTone = (team: string) => (team === "wolves" ? "wolf" : team === "neutral" ? "other" : "good");
+
+/** Who wrote a lesson and how their game went: role and side, result, date, model. */
+function MemoryMeta({ m }: { m: any }) {
+  return (
+    <span className="memory-meta">
+      <span className={`sm-role ${roleTone(m.team)}`}>
+        {ROLE_ICONS[m.role] || m.role === "villager" ? <Icon name={(ROLE_ICONS[m.role] ?? "role-villager") as IconName} /> : null}
+        {roleName(m.role)}
+        <span className="sr-only">, </span>
+        <span className="font-normal">· {teamName(m.team)}</span>
+      </span>
+      <span className={m.won ? "text-ok" : "text-muted"}>
+        {t(m.won ? "won" : "lost")}
+        {m.pickedAs === "winner" ? ` (${t("winnersPick")})` : ""}
+      </span>
+      <span>{formatDate(m.createdAt)}</span>
+      <span className="memory-model">{m.model}</span>
+    </span>
+  );
+}
+
+/**
+ * One lesson in full, in a modal dialog. The native <dialog> opened with showModal() keeps focus inside it
+ * (the rest of the page is inert), closes on Escape and is announced as a dialog by its heading.
+ */
+function MemoryDialog({ m, onClose, onDelete }: { m: any; onClose: () => void; onDelete: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => d?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="memory-dialog"
+      aria-labelledby="memoryDialogTitle"
+      aria-describedby="memoryDialogMeta"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="memory-dialog-body">
+        <div className="flex items-start justify-between gap-3">
+          <h3 id="memoryDialogTitle" className="text-lg">
+            {t("memoryDialogTitle")}
+          </h3>
+          <button type="button" className="memory-x" aria-label={t("closeDialog")} onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <p id="memoryDialogMeta" className="memory-dialog-meta">
+          <MemoryMeta m={m} />
+          <span className="block mt-1">{t("memoryGame", { players: m.players, days: m.days, lang: gameLangName(m.language) })}</span>
+        </p>
+        <div className="memory-lesson" lang={m.language} tabIndex={0} role="region" aria-label={t("colLesson")}>
+          {m.lesson}
+        </div>
+        <div className="mt-3 flex flex-wrap justify-end gap-2.5">
+          <button type="button" className="btn-danger" onClick={onDelete}>
+            {t("deleteMemory")}
+          </button>
+          <button type="button" className="btn-primary" onClick={onClose}>
+            {t("closeDialog")}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 function Memories({ api, opts }: { api: Api; opts: any }) {
   const [list, setList] = useState<any[] | null>(null);
   const [error, setError] = useState("");
@@ -1389,6 +1471,27 @@ function Memories({ api, opts }: { api: Api; opts: any }) {
       announce(e.message, true);
     }
   };
+  const [open, setOpen] = useState<any | null>(null);
+  // Deleting takes focus to the row that moves into the deleted one's place (or the one before it), so
+  // keyboard users stay in the list; with no rows left it goes to Refresh.
+  const remove = async (m: any, i: number) => {
+    const rest = (list ?? []).filter((x) => x.id !== m.id);
+    const next = rest[Math.min(Math.max(i, 0), rest.length - 1)];
+    setOpen(null);
+    try {
+      await api("/api/admin/memories/delete", { id: m.id });
+      await load();
+      announce(t("memoryDeleted"));
+      focusSoon(next ? `mem-${next.id}` : "refreshMemories");
+    } catch (e: any) {
+      announce(e.message, true);
+    }
+  };
+  // Closing the dialog puts focus back on the row that opened it.
+  const closeDialog = (m: any) => {
+    setOpen(null);
+    focusSoon(`mem-${m.id}`);
+  };
   const n = list ? list.length : opts.memoryCount || 0;
   // Tell the setup form how many memories there are, so its counters stay within them.
   useEffect(() => {
@@ -1411,46 +1514,29 @@ function Memories({ api, opts }: { api: Api; opts: any }) {
       ) : list && !list.length ? (
         <p className="text-muted">{t("noMemories")}</p>
       ) : list ? (
-        <table>
-          <caption className="sr-only">{t("memoriesTitle")}</caption>
-          <thead>
-            <tr>
-              {["colDate", "colModel", "colRole", "colResult", "colLesson"].map((k) => (
-                <th key={k} scope="col">
-                  {t(k)}
-                </th>
-              ))}
-              <th scope="col">
-                <span className="sr-only">{t("deleteMemory")}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((m) => (
-              <tr key={m.id}>
-                <td>{formatDate(m.createdAt)}</td>
-                <td>{m.model}</td>
-                <td>{roleName(m.role)}</td>
-                <td>
-                  {t(m.won ? "won" : "lost")}
-                  {m.pickedAs === "winner" ? ` (${t("winnersPick")})` : ""}
-                </td>
-                <td className="whitespace-pre-wrap">{m.lesson}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    aria-label={t("deleteMemoryLabel", { date: formatDate(m.createdAt) })}
-                    onClick={() => act("/api/admin/memories/delete", { id: m.id }, t("memoryDeleted"))}
-                  >
-                    {t("deleteMemory")}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul className="memory-list" aria-label={t("memoriesTitle")}>
+          {list.map((m, i) => (
+            <li key={m.id} className="memory-row">
+              <button type="button" id={`mem-${m.id}`} className="memory-open" aria-haspopup="dialog" onClick={() => setOpen(m)}>
+                <MemoryMeta m={m} />
+                <span className="memory-preview">
+                  <span className="sr-only">{t("colLesson")}: </span>
+                  {oneLine(m.lesson)}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn-danger memory-delete"
+                aria-label={t("deleteMemoryLabel", { date: formatDate(m.createdAt) })}
+                onClick={() => remove(m, i)}
+              >
+                {t("deleteMemory")}
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : null}
+      {open ? <MemoryDialog m={open} onClose={() => closeDialog(open)} onDelete={() => remove(open, list?.findIndex((x) => x.id === open.id) ?? -1)} /> : null}
     </Section>
   );
 }
