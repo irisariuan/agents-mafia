@@ -31,4 +31,8 @@ describe("partial JSON from a streaming reply", () => {
     expect(r.fields).toEqual({ thinking: "a", raiseHand: true, longSpeech: false, speech: "hi" });
     expect([...r.open]).toEqual(["speech"]);
   });
+
+  test("Cupid's second pick uses the brain log's name", () => {
+    expect(replyFields('{"target":"P2","second_target":"P5"}').fields).toEqual({ target: "P2", target2: "P5" });
+  });
 });
