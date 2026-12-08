@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, EventLine, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, EventLine, MarkWithCross, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
@@ -192,10 +192,21 @@ function Replay(props: {
   const gl = langTag(result.rules.language);
   const events = result.events.filter((e) => visibleTo(result, e, seeAs));
   const dead = deadOf(result.events);
-  const sheriffId = sheriffOf(result.events);
-  // Seats an AI plays for a person who left; in a replay, as the game ended.
-  const standIns = standInsOf(result.events);
-  const players = result.players.map((p) => (p.id === sheriffId ? { ...p, sheriff: true } : p));
+  // A replay follows the log: the line being read sets who is alive, who holds the badge, who an AI
+  // plays for, and which day the brain panel shows. Live games (and the end of a replay) show now.
+  const [cursor, setCursor] = useState<number | null>(null);
+  const at = !live && cursor !== null && cursor < events.length - 1 ? events[cursor] : undefined;
+  const upTo = at ? result.events.filter((e) => e.seq <= at.seq) : result.events;
+  const deadNow = at ? dead.get(at.seq) : undefined;
+  const sheriffId = sheriffOf(upTo);
+  // Seats an AI plays for a person who left.
+  const standIns = standInsOf(upTo);
+  const players = result.players.map((p) => ({
+    ...p,
+    ...(p.id === sheriffId ? { sheriff: true } : {}),
+    ...(deadNow ? { alive: !deadNow.has(p.id) } : {}),
+  }));
+  const shownAt = !live && cursor !== null ? events[Math.min(cursor, events.length - 1)] : undefined;
   const brain = brainOf ? result.brains[brainOf] : undefined;
   const bp = result.players.find((p) => p.id === brainOf);
   // Show a speech in progress only to the view that would see the finished speech.
@@ -243,6 +254,17 @@ function Replay(props: {
               <p className="font-bold text-wolf">{t("day", { n: result.days })}</p>
             </>
           )}
+          {shownAt ? (
+            <>
+              <p className="mb-0">
+                {t("replayAt")}:{" "}
+                <b aria-live="polite">
+                  {t("day", { n: shownAt.day })} · {t("ph_" + shownAt.phase)}
+                </b>
+              </p>
+              <p className="hint">{t("replayAtHint")}</p>
+            </>
+          ) : null}
           <p className="text-muted">
             {t("seedLabel", { seed: result.seed })} · {t("gameLanguageShort", { lang: result.rules.language })}
           </p>
@@ -277,7 +299,7 @@ function Replay(props: {
                     aria-pressed={p.id === brainOf}
                     onClick={() => setBrainOf(p.id)}
                   >
-                    <PlayerMark id={p.id} role={p.role} />
+                    <MarkWithCross id={p.id} role={p.role} dead={!p.alive} />
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
                       {p.name} ({p.id}) · <span title={roleDesc(p.role)}>{roleName(p.role)}</span>
                     </span>
@@ -289,7 +311,7 @@ function Replay(props: {
                     <span className="text-muted">
                       {p.agent}
                       {u.in || u.out ? ` · ${t("tokensUsed", { in: u.in, out: u.out })}` : ""}
-                      {st && st.left[p.id] !== undefined
+                      {st && !at && st.left[p.id] !== undefined
                         ? ` · ${t("sayTokensLeft", { n: st.left[p.id], max: st.max })}${st.channel === "wolves" ? ` (${t("wolfChatShort")})` : ""}`
                         : ""}
                     </span>{" "}
@@ -306,20 +328,20 @@ function Replay(props: {
         <h2 id="logTitle" className="panel-title">
           {t("log")}
         </h2>
-        <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live} live={live && shown.length ? <StreamLines lines={shown} lang={gl} /> : null}>
+        <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live} onCursor={live ? undefined : setCursor} live={live && shown.length ? <StreamLines lines={shown} lang={gl} /> : null}>
           {events.map((e) => (
             <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} />
           ))}
         </LogBox>
       </section>
-      <BrainPanel brainOf={brainOf}>
+      <BrainPanel brainOf={brainOf} at={shownAt ? { day: shownAt.day, phase: shownAt.phase } : null}>
         {brain && bp ? (
           <>
             <h2 id="brainTitle" className="panel-title">
               {t("brain")}: <PlayerMark id={bp.id} role={bp.role} />
               {bp.name} ({bp.id})
             </h2>
-            <BrainBody brain={brain} gl={gl} />
+            <BrainBody brain={brain} gl={gl} day={shownAt?.day} />
             {live ? <Draft d={drafts.get(bp.id)} gl={gl} /> : null}
           </>
         ) : null}
@@ -329,8 +351,23 @@ function Replay(props: {
 }
 
 /** The brain panel scrolls on its own instead of growing past the screen, and follows a live decision at its end. */
-function BrainPanel({ brainOf, children }: { brainOf: string | null; children: React.ReactNode }) {
+function BrainPanel({ brainOf, at, children }: { brainOf: string | null; at: { day: number; phase: string } | null; children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null);
+  // In a replay, bring the decisions for the day (and phase) the log shows to the top of the panel.
+  const key = at ? `${brainOf}:${at.day}:${at.phase}` : "";
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !at) return;
+    const entries = [...el.querySelectorAll<HTMLElement>("[data-day]")];
+    const day = (x: HTMLElement) => Number(x.dataset.day);
+    const target =
+      entries.find((x) => day(x) === at.day && x.dataset.phase === at.phase) ??
+      entries.find((x) => day(x) === at.day) ??
+      entries.filter((x) => day(x) < at.day).pop() ??
+      null;
+    const top = target ? el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 8 : 0;
+    el.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [key]);
   const atEnd = useRef(false);
   const last = useRef(brainOf);
   useLayoutEffect(() => {
@@ -347,7 +384,7 @@ function BrainPanel({ brainOf, children }: { brainOf: string | null; children: R
       id="brain"
       tabIndex={0}
       aria-labelledby="brainTitle"
-      className="panel self-start overscroll-contain overflow-auto max-lg:max-h-[75vh] lg:sticky lg:top-3 lg:max-h-[calc(100vh-110px)]"
+      className="panel relative self-start overscroll-contain overflow-auto max-lg:max-h-[75vh] lg:sticky lg:top-3 lg:max-h-[calc(100vh-110px)]"
       onScroll={(e) => {
         const el = e.currentTarget;
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
@@ -368,7 +405,7 @@ function Pre({ text, gl, caret }: { text: string; gl: string; caret?: boolean })
     <pre
       lang={gl || undefined}
       tabIndex={long ? 0 : undefined}
-      className={`mt-1 mb-0 whitespace-pre-wrap font-sans text-sm leading-relaxed wrap-anywhere text-text ${long ? "max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
+      className={`mt-1 mb-0 whitespace-pre-wrap font-sans text-sm leading-relaxed wrap-anywhere text-text ${long ? "relative max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
     >
       <Mentioned text={text} />
       {caret ? (
@@ -380,7 +417,7 @@ function Pre({ text, gl, caret }: { text: string; gl: string; caret?: boolean })
   );
 }
 
-function BrainBody({ brain, gl }: { brain: { notebook: string; entries: BrainEntry[] }; gl: string }) {
+function BrainBody({ brain, gl, day }: { brain: { notebook: string; entries: BrainEntry[] }; gl: string; day?: number }) {
   const u = sumUsage(brain.entries);
   return (
     <>
@@ -390,20 +427,20 @@ function BrainBody({ brain, gl }: { brain: { notebook: string; entries: BrainEnt
         <Pre text={brain.notebook || "—"} gl={gl} />
       </details>
       {brain.entries.map((b, i) => (
-        <Entry key={i} b={b} gl={gl} />
+        <Entry key={i} b={b} gl={gl} now={day !== undefined && b.day === day} />
       ))}
     </>
   );
 }
 
 /** One decision, with every detail the log keeps: the move, tokens, model, problems, thinking and notes. */
-function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
+function Entry({ b, gl, now }: { b: BrainEntry; gl: string; now?: boolean }) {
   const o: Record<string, unknown> = { ...(b.output || {}) };
   if (b.thinking) o.thinking = b.thinking;
   if (b.notes) o.notes = b.notes;
   if (b.nativeThinking) o.nativeThinking = b.nativeThinking;
   return (
-    <div className="border-b border-line py-4">
+    <div className={`brain-entry border-b border-line py-4 ${now ? "brain-now" : ""}`} data-day={b.day} data-phase={b.phase}>
       <h3 className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-base">
         <span>
           {t("day", { n: b.day })} · {t("kind_" + b.kind)}
@@ -527,7 +564,7 @@ function Raw({ text, live }: { text: string; live?: boolean }) {
       <summary className="text-muted">{t("rawJson")}</summary>
       <pre
         tabIndex={0}
-        className={`mt-1 mb-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-line px-2 py-1.5 font-mono text-xs wrap-anywhere ${live ? "" : "text-muted"}`}
+        className={`relative mt-1 mb-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-line px-2 py-1.5 font-mono text-xs wrap-anywhere ${live ? "" : "text-muted"}`}
       >
         {text}
       </pre>

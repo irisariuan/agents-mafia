@@ -152,6 +152,21 @@ export function PlayerMark({ id, role }: { id: string; role?: string | null }) {
   );
 }
 
+/** A seat's icon, with a red cross over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
+export function MarkWithCross({ id, role, dead }: { id: string; role?: string | null; dead: boolean }) {
+  return (
+    <span className="chip-mark">
+      <PlayerMark id={id} role={role} />
+      {dead ? (
+        <svg className="chip-x" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+          <path className="halo" d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
+          <path d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
+        </svg>
+      ) : null}
+    </span>
+  );
+}
+
 // ---------- mentions ----------
 
 export interface MentionCtx {
@@ -276,15 +291,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
           🔒
         </span>
       ) : null}
-      <span className="chip-mark">
-        <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
-        {dead ? (
-          <svg className="chip-x" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-            <path className="halo" d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
-            <path d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
-          </svg>
-        ) : null}
-      </span>
+      <MarkWithCross id={p.id} role={ctx.showRoles ? p.role : null} dead={dead} />
       {you ? t("you") : p.name}
       {p.sheriff ? <Badge /> : null}
       {ctx.standIns?.has(p.id) ? (
@@ -565,6 +572,7 @@ export function LogBox({
   count,
   className = "log",
   follow = true,
+  onCursor,
   live,
 }: {
   id?: string;
@@ -576,9 +584,37 @@ export function LogBox({
   follow?: boolean;
   /** Speeches being written now. Held at the bottom of the log; kept out of the log region so screen readers don't read every word as it arrives. */
   live?: ReactNode;
+  /**
+   * Told which line is being read as the log scrolls (its index among the children): the top line
+   * in view, or the last line once the log is scrolled to the end. At most once per frame.
+   */
+  onCursor?: (index: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(follow);
+  const frame = useRef(0);
+  const report = () => {
+    if (!onCursor || frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const el = ref.current;
+      const lines = el?.querySelector("[role=log]")?.children;
+      if (!el || !lines?.length) return;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 4) return onCursor(lines.length - 1);
+      // The reading line sits a little below the top edge, so a line counts once it is properly in view.
+      const y = el.getBoundingClientRect().top + 24;
+      let lo = 0;
+      let hi = lines.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if ((lines[mid] as HTMLElement).getBoundingClientRect().top <= y) lo = mid;
+        else hi = mid - 1;
+      }
+      onCursor(lo);
+    });
+  };
+  useEffect(() => report(), [count]);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   // New lines, and speeches growing at the bottom, keep a reader who was at the end there.
   useEffect(() => {
     const el = ref.current;
@@ -596,6 +632,7 @@ export function LogBox({
       onScroll={(e) => {
         const el = e.currentTarget;
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        report();
       }}
     >
       <div id={id} role="log" aria-labelledby={`${id}Title`}>
