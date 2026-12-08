@@ -5,6 +5,7 @@ import type { GameEvent } from "../src/engine/types.ts";
 import {
   ConnStatus,
   deadOf,
+  speechOrderOf,
   EventLine,
   FailurePrompts,
   Header,
@@ -1134,7 +1135,7 @@ function Game(props: Ctx) {
             </h2>
             <LogBox lang={gl} count={v.events.length} live={lines.length ? <StreamLines lines={lines} lang={gl} /> : null}>
               {v.events.map((e: GameEvent, _i: number, all: GameEvent[]) => (
-                <EventLine key={e.seq} e={e} players={v.players} meId={me.id} dead={deadOf(all).get(e.seq)} />
+                <EventLine key={e.seq} e={e} players={v.players} meId={me.id} dead={deadOf(all).get(e.seq)} order={speechOrderOf(all).get(e.seq)} />
               ))}
             </LogBox>
           </section>
@@ -1412,7 +1413,7 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
           </h2>
           <LogBox lang={gameLang(state)} count={mine.length}>
             {mine.map((e: GameEvent) => (
-              <EventLine key={e.seq} e={e} players={result.players} meId={mySeat} dead={deadOf(result.events).get(e.seq)} />
+              <EventLine key={e.seq} e={e} players={result.players} meId={mySeat} dead={deadOf(result.events).get(e.seq)} order={speechOrderOf(result.events).get(e.seq)} />
             ))}
           </LogBox>
         </section>
@@ -1462,7 +1463,7 @@ function Spectate(props: Ctx) {
           </h2>
           <LogBox lang={gl} count={events.length} live={lines.length ? <StreamLines lines={lines} lang={gl} /> : null}>
             {events.map((e, _i, all) => (
-              <EventLine key={e.seq} e={e} players={state.players} dead={deadOf(all).get(e.seq)} />
+              <EventLine key={e.seq} e={e} players={state.players} dead={deadOf(all).get(e.seq)} order={speechOrderOf(all).get(e.seq)} />
             ))}
           </LogBox>
         </section>

@@ -7,6 +7,7 @@ import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc, teamName } 
 import type { SpeechChunk } from "../lib/live.ts";
 import { prefersReducedMotion, useSmoothText } from "../lib/smooth.ts";
 import { ICON_PATHS, type IconName } from "../lib/icons.ts";
+import { shortModel } from "../lib/model-name.ts";
 
 export interface Player {
   id: string;
@@ -17,6 +18,8 @@ export interface Player {
   alive?: boolean;
   /** Holds the sheriff's badge now. */
   sheriff?: boolean;
+  /** The model playing this seat, where the viewer may see it (moderator view, finished games). */
+  agent?: string;
 }
 
 /**
@@ -413,7 +416,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       ) : null}
       <MarkWithCross id={p.id} role={markRole} dead={dead} />
       {you ? t("you") : p.name}
-      {k ? <KnownMarks k={k} /> : null}
+      {k && !title ? <KnownMarks k={k} /> : null}
       <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={ctx.exSheriffs} />
       {ctx.standIns?.has(p.id) ? (
         <span className="chip-ai" title={t("aiPlayingFor", { name: p.name })}>
@@ -428,12 +431,14 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       ) : null}
       {/* A title chip shows its details in line. Other chips sit inside running text, where growing
           could push them onto the next line and away from the pointer, so theirs float above the text. */}
-      <span className="chip-more">
-        <span className="chip-more-in">
-          {"\u00a0"}
-          {details}
+      {title ? null : (
+        <span className="chip-more">
+          <span className="chip-more-in">
+            {"\u00a0"}
+            {details}
+          </span>
         </span>
-      </span>
+      )}
       {dead ? <span className="sr-only">, {t("dead")}</span> : null}
       {tip && !title ? <ChipTip at={tip} lang={lang} hint={t(ctx.chipHint ?? "chipShow", { name: p.name })}>{details}</ChipTip> : null}
     </button>
@@ -718,6 +723,88 @@ export function EventTag({ e, players, meId }: { e: GameEvent; players?: Player[
 
 const SPEECH_TYPES = ["speech", "last_words", "wolf_chat"];
 
+/** A speech's place in that day's speaking order. */
+export interface SpeechOrder {
+  n: number;
+  total: number;
+  direction: "clockwise" | "counterclockwise";
+}
+
+const orderCache = new WeakMap<GameEvent[], Map<number, SpeechOrder>>();
+/** For each speech in these events that follows the day's speaking order: its place in it (by event seq). */
+export function speechOrderOf(events: GameEvent[]): Map<number, SpeechOrder> {
+  let m = orderCache.get(events);
+  if (m) return m;
+  m = new Map();
+  let so: SpeakOrder | null = null;
+  let day = -1;
+  for (const e of events) {
+    if (e.type === "sheriff_order" || e.type === "speaking_order") {
+      const order = Array.isArray(e.data?.order) ? (e.data!.order as unknown[]).filter((x): x is string => typeof x === "string") : [];
+      so = order.length ? { order, direction: e.data?.direction === "counterclockwise" ? "counterclockwise" : "clockwise", current: null } : null;
+      day = e.day;
+    } else if (so && (e.phase === "night" || e.day !== day)) so = null;
+    else if (so && e.type === "speech" && e.actor) {
+      const i = so.order.indexOf(e.actor);
+      if (i >= 0) m.set(e.seq, { n: i + 1, total: so.order.length, direction: so.direction });
+    }
+  }
+  orderCache.set(events, m);
+  return m;
+}
+
+/**
+ * What a speech heading shows beside the speaker's chip, as far as this viewer knows it: the seat, the
+ * role or side, check results, a lover, the place in today's speaking order, and the model (moderator view).
+ */
+export function SpeakerMeta({ p, order, note }: { p: Player; order?: SpeechOrder; note?: string }) {
+  const ctx = useContext(MentionContext);
+  const full = ctx.players.find((x) => x.id === p.id) ?? p;
+  const k = ctx.showRoles ? undefined : ctx.knows?.get(p.id);
+  const role = ctx.showRoles ? full.role : k?.role;
+  const team = ctx.showRoles ? full.team : (k?.team ?? (role && WOLF_ROLES.has(role) ? "wolves" : undefined));
+  const side = team === "wolves" ? "wolf" : team === "village" ? "good" : team ? "other" : "";
+  return (
+    <span className="speaker-meta" style={pcStyle(p.id)}>
+      <span className="sm-seat">{p.id}</span>
+      {role ? (
+        <span className={`sm-role ${side}`} title={roleDesc(role)}>
+          {ROLE_ICONS[role] ? <Icon name={ROLE_ICONS[role]} /> : null}
+          {roleName(role)}
+        </span>
+      ) : team ? (
+        <span className={`sm-role ${side}`}>{t("knownSide", { team: teamName(team) })}</span>
+      ) : null}
+      {k?.check ? (
+        <span className={`sm-check ${k.check}`}>
+          <Icon name={k.check === "bad" ? "check-bad" : "check-good"} />
+          {t(k.check === "bad" ? "checkedBad" : "checkedGood")}
+        </span>
+      ) : null}
+      {k?.lover ? (
+        <span className="sm-check">
+          <Icon name="term-lovers" className="text-wolf" />
+          {t("lover")}
+        </span>
+      ) : null}
+      {order ? (
+        <span className="sm-order">
+          <Icon name="arrow-down" className={order.direction === "clockwise" ? "order-dir" : "order-dir flip"} />
+          {t("speaksN", { n: order.n, total: order.total })}
+          <span className="sr-only">, {t(order.direction === "clockwise" ? "dirCw" : "dirCcw")}</span>
+        </span>
+      ) : null}
+      {note ? <span className="sm-note">{note}</span> : null}
+      {full.agent ? (
+        <span className="sm-model" title={full.agent}>
+          <Icon name="ai" />
+          {shortModel(full.agent)}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 /**
  * A speech in the log, split into its speaker and what they said, so it can be shown as a title (the
  * speaker's chip, plus "(last words)" and the like) above the words. Null for any other line.
@@ -734,11 +821,11 @@ function speechParts(e: GameEvent, players: Player[] | undefined) {
 }
 
 /** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a wolf scratch for them. */
-export function EventLine({ e, players, meId, dead }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Set<string> }) {
+export function EventLine({ e, players, meId, dead, order }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Set<string>; order?: SpeechOrder }) {
   if (dead)
     return (
       <DeadAsOf.Provider value={dead}>
-        <EventLine e={e} players={players} meId={meId} />
+        <EventLine e={e} players={players} meId={meId} order={order} />
       </DeadAsOf.Provider>
     );
   const sp = speechParts(e, players);
@@ -749,7 +836,7 @@ export function EventLine({ e, players, meId, dead }: { e: GameEvent; players?: 
           <EventTag e={e} players={players} meId={meId} />
           <Chip p={sp.p} variant="title" />
           {/* Wolf chat already has its wolves-only chip, so its "(to the wolves)" note would repeat it. */}
-          {sp.note && e.type !== "wolf_chat" ? <span className="text-muted">{sp.note}</span> : null}
+          <SpeakerMeta p={sp.p} order={order} note={sp.note && e.type !== "wolf_chat" ? sp.note.replace(/^[(（]|[)）]$/g, "") : undefined} />
         </div>
         <div className="speech-body">
           <Mentioned text={sp.speech} />
@@ -833,7 +920,10 @@ export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: stri
                 </span>
               ) : null}
               {s.done ? (
-                chip
+                <>
+                  {chip}
+                  <SpeakerMeta p={p} />
+                </>
               ) : (
                 <span className="text-muted">
                   {before.trim() ? <span>{before}</span> : null}

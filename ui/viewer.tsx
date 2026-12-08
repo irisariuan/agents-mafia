@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
@@ -334,7 +334,7 @@ function Replay(props: {
         </h2>
         <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live} onCursor={live ? undefined : setCursor} live={live && shown.length ? <StreamLines lines={shown} lang={gl} /> : null}>
           {events.map((e) => (
-            <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} />
+            <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} order={speechOrderOf(result.events).get(e.seq)} />
           ))}
         </LogBox>
       </section>
