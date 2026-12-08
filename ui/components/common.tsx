@@ -1,8 +1,9 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { GameEvent } from "../../src/engine/types.ts";
+import type { Known } from "../../src/engine/knowledge.ts";
 import { GLOSSARY, GLOSSARY_BY_ID } from "../../src/engine/glossary.ts";
-import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc } from "../lib/i18n.ts";
+import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc, teamName } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
 import { prefersReducedMotion, useSmoothText } from "../lib/smooth.ts";
 
@@ -227,6 +228,30 @@ export function PlayerMark({ id, role }: { id: string; role?: string | null }) {
   );
 }
 
+/** Roles that play for the wolves: a chip whose role is known to be one of these is tinted. */
+const WOLF_ROLES = new Set(["werewolf", "wolf_king", "white_wolf_king", "hidden_wolf"]);
+
+/** On a chip: what a check found (a magnifier with a tick or a cross) and a known lover. Labels for screen readers. */
+export function KnownMarks({ k }: { k: Known }) {
+  const label = k.check ? t(k.check === "bad" ? "checkedBad" : "checkedGood") : "";
+  return (
+    <>
+      {k.check ? (
+        <span className={`chip-check ${k.check}`} title={label}>
+          <span aria-hidden="true">{k.check === "bad" ? "🔍✗" : "🔍✓"}</span>
+          <span className="sr-only">, {label}</span>
+        </span>
+      ) : null}
+      {k.lover ? (
+        <span className="chip-check" title={t("lover")}>
+          <span aria-hidden="true">💘</span>
+          <span className="sr-only">, {t("lover")}</span>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** A seat's icon, with a red cross over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
 export function MarkWithCross({ id, role, dead }: { id: string; role?: string | null; dead: boolean }) {
   return (
@@ -248,6 +273,8 @@ export interface MentionCtx {
   players: Player[];
   /** Roles beside names: only in the moderator view and after the game. */
   showRoles?: boolean;
+  /** What the reader has learned about each player from the events they saw (see knowledgeOf). */
+  knows?: Map<string, Known>;
   /** The chip's tooltip string key: "chipShow" (highlight in the table) or "chipBrain". */
   chipHint?: string;
   onPick?: (id: string) => void;
@@ -281,7 +308,9 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const [grown, setGrown] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const pointer = useRef("");
-  const showRole = ctx.showRoles && p.role;
+  const k = ctx.showRoles ? undefined : ctx.knows?.get(p.id);
+  const shownRole = ctx.showRoles ? p.role : k?.role;
+  const wolfTint = ctx.showRoles ? p.team === "wolves" : k?.team === "wolves" || k?.check === "bad" || (!!k?.role && WOLF_ROLES.has(k.role));
   const active = !!ctx.activeId && ctx.activeId === p.id;
   const asOf = useContext(DeadAsOf);
   const known = ctx.players.find((x) => x.id === p.id);
@@ -320,14 +349,14 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
     <>
       {you ? <>{p.name} </> : null}
       <span className="chip-sub">{p.id}</span>
-      {showRole ? <span className="chip-sub chip-role" title={roleDesc(p.role!)}> · {roleName(p.role!)}</span> : null}
+      {shownRole ? <span className="chip-sub chip-role" title={roleDesc(shownRole)}> · {roleName(shownRole)}</span> : k?.team ? <span className="chip-sub chip-role"> · {t("knownSide", { team: teamName(k.team) })}</span> : null}
     </>
   );
   return (
     <button
       ref={ref}
       type="button"
-      className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${title ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
+      className={`chip${wolfTint ? " wolf" : ""}${priv ? " chip-private" : ""}${title ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
       style={pcStyle(p.id)}
       data-open={tapped || active || undefined}
       data-grow={grown || active || undefined}
@@ -336,7 +365,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
         priv
           ? you
             ? t("privateYou") + (dead ? `, ${t("dead")}` : "")
-            : t("privateFor", { who: `${p.name}, ${p.id}${showRole ? `, ${roleName(p.role!)}` : ""}${dead ? `, ${t("dead")}` : ""}` })
+            : t("privateFor", { who: `${p.name}, ${p.id}${shownRole ? `, ${roleName(shownRole)}` : ""}${k?.check ? `, ${t(k.check === "bad" ? "checkedBad" : "checkedGood")}` : ""}${dead ? `, ${t("dead")}` : ""}` })
           : undefined
       }
       title={title ? t(ctx.chipHint ?? "chipShow", { name: p.name }) : undefined}
@@ -368,8 +397,9 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
           🔒
         </span>
       ) : null}
-      <MarkWithCross id={p.id} role={ctx.showRoles ? p.role : null} dead={dead} />
+      <MarkWithCross id={p.id} role={shownRole ?? (k?.team === "wolves" ? "werewolf" : null)} dead={dead} />
       {you ? t("you") : p.name}
+      {k ? <KnownMarks k={k} /> : null}
       <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={ctx.exSheriffs} />
       {ctx.standIns?.has(p.id) ? (
         <span className="chip-ai" title={t("aiPlayingFor", { name: p.name })}>

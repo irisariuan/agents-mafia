@@ -5,6 +5,7 @@ import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
 import { Badge, deadOf, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
+import { knowledgeOf } from "../src/engine/knowledge.ts";
 import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
 import { replyFields } from "./lib/partial-json.ts";
@@ -201,6 +202,8 @@ function Replay(props: {
   const deadNow = at ? dead.get(at.seq) : undefined;
   const sheriffId = sheriffOf(upTo);
   const exSheriffs = exSheriffsOf(upTo);
+  // Seen as a player, chips show only what that player had learned by this point of the log.
+  const knows = seeAs === "all" ? undefined : knowledgeOf(upTo.filter((e) => visibleTo(result, e, seeAs)));
   // Seats an AI plays for a person who left.
   const standIns = standInsOf(upTo);
   const players = result.players.map((p) => ({
@@ -241,7 +244,7 @@ function Replay(props: {
 
   return (
     // Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
-    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf, standIns, exSheriffs }}>
+    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf, standIns, exSheriffs, knows }}>
       <div className="flex flex-col gap-3.5">
         <section className="panel" aria-label={t("gameOver")}>
           {over ? (
