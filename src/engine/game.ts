@@ -537,6 +537,7 @@ export class Game {
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
       usage: meta.usage,
+      ...(meta.standIn ? { standIn: true } : {}),
     });
     return decision;
   }
@@ -613,6 +614,7 @@ export class Game {
 
   private stopped = false;
   private streamListeners: ((s: SpeechStream) => void)[] = [];
+  private roundEndHandlers: (() => void | Promise<void>)[] = [];
   private draftListeners: ((d: DraftStream) => void)[] = [];
 
   /** Listen to every decision as it is made, including private replies. Moderator view only. */
@@ -633,6 +635,41 @@ export class Game {
     this.streamListeners.push(listener);
   }
 
+  /**
+   * Tell the table that an AI now plays a person's seat (they left or lost their connection),
+   * or that the person is back. Public: everyone sees who is playing, never anything private.
+   */
+  noteStandIn(id: PlayerId, on: boolean): void {
+    if (this.winner) return;
+    const p = this.get(id);
+    this.emit("stand_in", PUBLIC, this.t(on ? "stand_in_start" : "stand_in_end", { name: this.label(id) }), { actor: id, data: { standIn: on, name: p.name } });
+  }
+
+  /**
+   * Called between rounds (before each night and each day), when no move is pending: the only safe
+   * moment to change who plays a seat.
+   */
+  onRoundEnd(handler: () => void | Promise<void>): void {
+    this.roundEndHandlers.push(handler);
+  }
+
+  private async roundEnd() {
+    for (const h of this.roundEndHandlers) await h();
+  }
+
+  /** Is this seat still in the game (alive, or killed last night but not yet announced)? */
+  inGame(id: PlayerId): boolean {
+    const p = this.players.find((x) => x.id === id);
+    return !!p && this.present(p);
+  }
+
+  /** Hand a seat to a new player (a person taking over an AI seat). Only between rounds: see onRoundEnd. */
+  replaceAgent(id: PlayerId, agent: Agent, byName: string): void {
+    const p = this.get(id);
+    p.agent = agent;
+    this.emit("seat_handover", PUBLIC, this.t("seat_handover", { name: this.label(id), by: byName }), { actor: id, data: { by: byName } });
+  }
+
   /** Stop the game before its next move. run() then rejects. */
   stop(): void {
     this.stopped = true;
@@ -642,7 +679,9 @@ export class Game {
     this.setup();
     while (!this.winner) {
       this.day += 1;
+      await this.roundEnd();
       await this.night();
+      await this.roundEnd();
       await this.dayPhase();
       if (this.checkWin()) break;
       if (this.day >= this.rules.maxDays) {

@@ -78,6 +78,10 @@ Options for serve (plus the play options above):
   --turn-seconds <n>     Time limit per move for people (default 300, 0 for none)
   --auto-start           Start as soon as all human seats are filled
   --open                 Let anyone who can reach the server create rooms (their AI seats use your API keys)
+  --no-ai-takeover       Don't let an AI play the seat of someone who leaves or disconnects mid-game
+  --no-seat-takeover     Don't let people without a seat take over AI seats between rounds
+  --takeover-seconds <n> How long someone may be disconnected before an AI plays for them (default 60)
+  --takeover-model <ref> Model for those stand-ins (default: the model most AI seats use; "bot" for the scripted bot)
   --max-rooms <n>        Rooms open at once (default 50)
   --dev                  Serve the pages with hot reload while you edit ui/ (also for ui)
   --prebuilt[=dir]       Serve the pages from a production build (bun run build; default dist/web) (also for ui)
@@ -113,7 +117,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-reflect", "clear", "reset", "native-thinking", "open", "dev", "prebuilt", "in-process"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-reflect", "clear", "reset", "native-thinking", "open", "dev", "prebuilt", "in-process", "no-ai-takeover", "no-seat-takeover"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -386,10 +390,17 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
   const { preset: _p, players: _n, roles: _r, language: _l, seed: _s, ...roomOverrides } = overrides;
   // Every room on this server hands out and collects memories the same way.
   const memory = { store: await memoryStore(args), settings: memorySettings(args), writers: memoryWriters(args) };
+  const standIn = {
+    enabled: !args.has("no-ai-takeover"),
+    ...(args.one("takeover-seconds") !== undefined ? { seconds: Number(args.one("takeover-seconds")) } : {}),
+    ...(args.one("takeover-model") ? { model: args.one("takeover-model") } : {}),
+  };
   const server = new RoomServer({
     config,
     overrides: roomOverrides,
     memory,
+    standIn,
+    seatTakeover: !args.has("no-seat-takeover"),
     workers: workerSettings(args, "serve", port),
     createKey: process.env.WEREWOLF_CREATE_KEY || undefined,
     open: args.has("open"),
@@ -404,7 +415,7 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
   // A restarted server picks up its running rooms instead of opening another.
   const rooms = attached
     ? server.handles()
-    : [await server.open({ config, overrides, humanSeats: Number(args.one("humans") ?? 1), turnSeconds, autoStart: args.has("auto-start"), memory })];
+    : [await server.open({ config, overrides, humanSeats: Number(args.one("humans") ?? 1), turnSeconds, autoStart: args.has("auto-start"), memory, standIn, seatTakeover: !args.has("no-seat-takeover") })];
   await servePages(args, { hostname, port, home: "play", fetch: (req) => server.handle(req) });
   const base = (publicUrl ?? lan[0] ?? `http://localhost:${port}`).replace(/\/+$/, "");
   console.log(`${COLORS.bold}Werewolf rooms on ${base}/${COLORS.reset}`);

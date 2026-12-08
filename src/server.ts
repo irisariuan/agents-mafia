@@ -18,7 +18,7 @@ import { channelTeam } from "./engine/roles.ts";
 import type { Team } from "./engine/types.ts";
 import { basename } from "node:path";
 import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
-import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
+import { STAND_IN_BOT, buildGame, resolveRoles, standInAgent, standInModels, type GameConfig, type Overrides } from "./setup.ts";
 
 /** How long a failed model request waits for the host's choice before the seat makes its default move. */
 export const FAILURE_WAIT_MS = 120_000;
@@ -64,6 +64,25 @@ export interface RoomSettings {
   memoryWriters: number;
   /** Personality per AI player, in AI-player order ("" = a random preset). Only the first (seats - humanSeats) are used. */
   personalities: string[];
+  /** When a person leaves or loses their connection mid-game, an AI plays their seat until they come back. */
+  aiTakeover: boolean;
+  /** Seconds a person may be disconnected before the AI takes over (leaving takes effect at once). */
+  takeoverSeconds: number;
+  /** Model for the stand-in ("provider/model", or "bot"); "" picks the model most AI seats use. */
+  takeoverModel: string;
+  /** People without a seat may take over a seat an AI is playing; the handover happens when the round ends. */
+  seatTakeover: boolean;
+}
+
+/** Defaults for AI stand-ins. */
+export const DEFAULT_TAKEOVER_SECONDS = 60;
+export const MAX_TAKEOVER_SECONDS = 600;
+const PRESENCE_CHECK_MS = 1000;
+
+export interface StandInOptions {
+  enabled?: boolean;
+  seconds?: number;
+  model?: string;
 }
 
 export interface RoomOptions {
@@ -81,6 +100,10 @@ export interface RoomOptions {
   code?: string;
   /** Experience memories: hand saved lessons to some AI players, and ask for new ones when the game ends. */
   memory?: RoomMemory;
+  /** AI stand-ins for people who leave mid-game. On by default. */
+  standIn?: StandInOptions;
+  /** Let people without a seat take over AI seats between rounds. On by default. */
+  seatTakeover?: boolean;
 }
 
 export interface RoomMemory {
@@ -102,6 +125,14 @@ interface Member {
   /** Seat id in the running game (P1, P2, ...). */
   seatId?: string;
   lastSeen: number;
+  /** Why an AI plays this seat now: they left ("quit") or their connection dropped. Null while they play. */
+  away: null | "quit" | "disconnected";
+  /** An AI seat this person asked to take over; theirs when the round ends. */
+  pendingSeat: string | null;
+  /** Ever had a seat in this game. Such a person has seen that seat's secrets, so may not take another. */
+  seated: boolean;
+  /** Their seat went to someone else while an AI was playing it. */
+  lostSeat: boolean;
 }
 
 /** Someone counts as connected if their page polled within this many ms. */
@@ -110,6 +141,10 @@ const MAX_MEMBERS_NAME = 20;
 // No 0/O, 1/I/L: codes are read aloud and typed on phones.
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 export const CODE_LENGTH = 6;
+
+function clampTakeover(n: number): number {
+  return Number.isFinite(n) ? Math.min(MAX_TAKEOVER_SECONDS, Math.max(0, Math.trunc(n))) : DEFAULT_TAKEOVER_SECONDS;
+}
 
 export function newRoomCode(): string {
   let s = "";
@@ -164,7 +199,27 @@ export class Room {
       sheriff: opts.sheriff ?? rules.sheriff ?? false,
       memoryWriters: opts.memory ? Math.min(opts.memory.writers ?? DEFAULT_MEMORY_WRITERS, ALL_WRITERS) : 0,
       personalities: Array.from({ length: this.totalSeats }, (_, i) => cleanStyle(opts.overrides.personalities?.[i] ?? opts.config.players?.[i]?.personality ?? "")),
+      aiTakeover: opts.standIn?.enabled !== false,
+      takeoverSeconds: clampTakeover(opts.standIn?.seconds ?? DEFAULT_TAKEOVER_SECONDS),
+      takeoverModel: "",
+      seatTakeover: opts.seatTakeover !== false,
     };
+    // The server's own choice (CLI flag or admin setup) is trusted and joins the list.
+    if (opts.standIn?.model) this.settings.takeoverModel = opts.standIn.model.trim();
+  }
+
+  /** Models the host can pick for stand-ins, most used first; the scripted bot is always last. */
+  takeoverModels(): string[] {
+    const list = standInModels(this.opts.config, this.opts.overrides);
+    const own = this.opts.standIn?.model?.trim();
+    return own && !list.includes(own) ? [own, ...list] : list;
+  }
+
+  private checkTakeoverModel(raw: unknown): string {
+    const m = String(raw ?? "").trim();
+    if (!m) return "";
+    if (!this.takeoverModels().includes(m)) throw new HttpError(400, "Pick a stand-in model from this room's AI models, or the scripted bot.");
+    return m;
   }
 
   // Kept for callers that think of a room as one game.
@@ -199,17 +254,24 @@ export class Room {
     if (this.members.some((m) => m !== except && m.seat === seat)) throw new HttpError(409, `Seat ${seat + 1} is taken.`);
   }
 
-  join(rawName: unknown, rawSeat?: unknown): { token: string; id: string; name: string } {
-    this.requireLobby();
-    if (this.members.length >= this.settings.humanSeats) throw new HttpError(409, "All seats for people are taken.");
+  private checkName(rawName: unknown): string {
     const name = String(rawName ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_MEMBERS_NAME);
     if (!name || !/^[\p{L}\p{N} _.-]+$/u.test(name)) throw new HttpError(400, "Pick a name of letters, numbers, spaces, dots or dashes.");
     if (this.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, "That name is taken.");
+    // Mid-game a newcomer may not take the name of a seat at the table either.
+    if (this.game && this.game.result().players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, "That name is taken.");
+    return name;
+  }
+
+  join(rawName: unknown, rawSeat?: unknown): { token: string; id: string; name: string } {
+    this.requireLobby();
+    if (this.members.length >= this.settings.humanSeats) throw new HttpError(409, "All seats for people are taken.");
+    const name = this.checkName(rawName);
     const seat = this.parseSeat(rawSeat);
     this.ensureSeatFree(seat);
     const token = randomBytes(16).toString("hex");
     const id = `m${++this.memberCounter}`;
-    this.members.push({ id, token, name, seat, agent: this.newAgent(name), lastSeen: Date.now() });
+    this.members.push({ id, token, name, seat, agent: this.newAgent(name), lastSeen: Date.now(), away: null, pendingSeat: null, seated: false, lostSeat: false });
     this.touch();
     if (this.settings.autoStart && this.members.length === this.settings.humanSeats) this.start();
     return { token, id, name };
@@ -219,7 +281,160 @@ export class Room {
     const m = typeof token === "string" && token ? this.members.find((x) => x.token === token) : undefined;
     if (!m) throw new HttpError(401, "Unknown player. Join the room first.");
     m.lastSeen = Date.now();
+    // Back after a dropped connection: the seat is theirs again. Someone who chose to leave presses "take my seat back".
+    if (m.away === "disconnected") this.handBack(m);
     return m;
+  }
+
+  // ---------- AI stand-ins for people who leave ----------
+
+  private presenceTimer?: ReturnType<typeof setInterval>;
+
+  private connected(m: Member, now = Date.now()): boolean {
+    return now - m.lastSeen < CONNECTED_MS || this.streaming(m.token);
+  }
+
+  /** Every second while a game runs: hand the seats of people gone too long to an AI. */
+  private checkPresence() {
+    if (this.status !== "running" || !this.game) return;
+    const now = Date.now();
+    for (const m of this.members) {
+      if (!m.seatId || m.away || this.connected(m, now)) continue;
+      if (now - m.lastSeen >= Math.max(this.settings.takeoverSeconds * 1000, CONNECTED_MS)) this.takeOver(m, "disconnected");
+    }
+  }
+
+  private takeOver(m: Member, why: "quit" | "disconnected") {
+    if (!this.game || !m.seatId || this.status !== "running") return;
+    if (m.away) {
+      m.away = why === "quit" ? "quit" : m.away;
+      return;
+    }
+    if (!this.settings.aiTakeover) {
+      // No stand-in: the seat's moves time out to the safe default, as before.
+      if (why === "quit") m.away = "quit";
+      return;
+    }
+    const models = this.takeoverModels();
+    const model = this.settings.takeoverModel || models[0] || STAND_IN_BOT;
+    const seed = (this.game.result().seed ?? 0) + Number(m.seatId.slice(1)) * 7919;
+    m.away = why;
+    m.agent.takeOver(standInAgent(this.opts.config, this.opts.overrides, model, seed));
+    this.game.noteStandIn(m.seatId, true);
+    this.touch();
+  }
+
+  private handBack(m: Member) {
+    const wasPlaying = m.agent.away;
+    m.away = null;
+    if (!wasPlaying) return;
+    m.agent.handBack();
+    if (this.status === "running" && this.game && m.seatId) this.game.noteStandIn(m.seatId, false);
+    this.touch();
+  }
+
+  // ---------- people taking over AI seats ----------
+
+  /** Seats an AI plays that a person could take over now: original AI seats and stand-ins, still in the game, not yet asked for. */
+  openSeats(): { id: string; name: string }[] {
+    if (this.status !== "running" || !this.game || !this.settings.seatTakeover) return [];
+    const requested = new Set(this.members.map((m) => m.pendingSeat).filter(Boolean));
+    const ai = this.aiSeats();
+    return this.game
+      .result()
+      .players.filter((p) => ai.has(p.id) && !requested.has(p.id))
+      .map((p) => ({ id: p.id, name: p.name }));
+  }
+
+  /** Seats in the game that an AI plays right now. */
+  private aiSeats(): Set<string> {
+    const game = this.game;
+    if (!game) return new Set();
+    const owners = new Map(this.members.filter((m) => m.seatId).map((m) => [m.seatId!, m]));
+    return new Set(
+      game
+        .result()
+        .players.filter((p) => game.inGame(p.id))
+        .filter((p) => {
+          const owner = owners.get(p.id);
+          return !owner || owner.agent.away;
+        })
+        .map((p) => p.id),
+    );
+  }
+
+  /**
+   * Ask to take over an AI seat. Someone new gives a name and gets a player token; nobody who has had a
+   * seat in this game may (they know that seat's secrets). The seat changes hands when the round ends.
+   */
+  requestSeat(token: unknown, body: Record<string, unknown>) {
+    if (this.status !== "running" || !this.game) throw new HttpError(409, "Seats can only be taken over while a game runs.");
+    let m = typeof token === "string" && token ? this.member(token) : undefined;
+    if (m && body.cancel) {
+      m.pendingSeat = null;
+      this.touch();
+      return { ok: true, id: m.id, seat: null };
+    }
+    if (!this.settings.seatTakeover) throw new HttpError(403, "The host has not allowed taking over AI seats in this room.");
+    if (m && (m.seated || m.seatId)) throw new HttpError(409, "You have already played a seat in this game, so you can't take over another.");
+    const seat = String(body.seat ?? "");
+    const open = this.openSeats();
+    if (!open.some((x) => x.id === seat) && m?.pendingSeat !== seat) throw new HttpError(409, "That seat can't be taken over now. Pick another.");
+    let out: { token?: string; id: string; seat: string } ;
+    if (!m) {
+      if (this.members.length >= 100) throw new HttpError(409, "This room is full.");
+      const name = this.checkName(body.name);
+      const newToken = randomBytes(16).toString("hex");
+      m = { id: `m${++this.memberCounter}`, token: newToken, name, seat: null, agent: this.newAgent(name), lastSeen: Date.now(), away: null, pendingSeat: seat, seated: false, lostSeat: false };
+      this.members.push(m);
+      out = { token: newToken, id: m.id, seat };
+    } else {
+      m.pendingSeat = seat;
+      out = { id: m.id, seat };
+    }
+    this.touch();
+    return { ok: true, ...out };
+  }
+
+  /** Between rounds: hand requested AI seats to the people who asked for them. */
+  private handOverSeats() {
+    const game = this.game;
+    if (!game || this.status !== "running") return;
+    const ai = this.aiSeats();
+    let changed = false;
+    for (const m of this.members) {
+      const seat = m.pendingSeat;
+      if (!seat) continue;
+      m.pendingSeat = null;
+      changed = true;
+      // The seat left the game meanwhile, or its person came back: no handover; they may ask for another.
+      if (!ai.has(seat) || !this.settings.seatTakeover) continue;
+      const prev = this.members.find((x) => x.seatId === seat);
+      if (prev) {
+        // Its person was away; the seat is no longer theirs. They keep watching the public table.
+        prev.agent.cancel();
+        prev.agent = this.newAgent(prev.name);
+        prev.seatId = undefined;
+        prev.away = null;
+        prev.lostSeat = true;
+      }
+      const agent = this.newAgent(m.name);
+      // The seat's notebook comes with it, so the new player starts from what the AI knew and noted.
+      agent.notes = game.viewFor(seat).notebook;
+      m.agent = agent;
+      m.seatId = seat;
+      m.seated = true;
+      game.replaceAgent(seat, agent, m.name);
+    }
+    if (changed) this.touch();
+  }
+
+  /** A person who left the game takes their seat back. */
+  reclaim(token: unknown) {
+    const m = this.member(token);
+    if (this.status !== "running") throw new HttpError(409, "The game is not running.");
+    this.handBack(m);
+    return { ok: true };
   }
 
   claimSeat(token: unknown, rawSeat: unknown) {
@@ -234,6 +449,17 @@ export class Room {
 
   leave(token: unknown) {
     const m = this.member(token);
+    if (this.status === "running" && !m.seatId) {
+      // Waiting for an AI seat (or watching after losing one): stop waiting.
+      m.pendingSeat = null;
+      this.touch();
+      return { ok: true };
+    }
+    if (this.status === "running" && m.seatId) {
+      // Mid-game the seat stays in play: an AI takes it over (if the host allows), and the person may come back.
+      this.takeOver(m, "quit");
+      return { ok: true, standIn: m.agent.away };
+    }
     this.requireLobby();
     this.remove(m);
     return { ok: true };
@@ -289,6 +515,14 @@ export class Room {
       });
       s.personalities = Array.from({ length: this.totalSeats }, (_, i) => list[i] ?? "");
     }
+    if (patch.aiTakeover !== undefined) s.aiTakeover = !!patch.aiTakeover;
+    if (patch.seatTakeover !== undefined) s.seatTakeover = !!patch.seatTakeover;
+    if (patch.takeoverSeconds !== undefined) {
+      const n = Math.trunc(Number(patch.takeoverSeconds));
+      if (!Number.isFinite(n) || n < 0 || n > MAX_TAKEOVER_SECONDS) throw new HttpError(400, `Seconds before an AI takes over must be from 0 to ${MAX_TAKEOVER_SECONDS}.`);
+      s.takeoverSeconds = n;
+    }
+    if (patch.takeoverModel !== undefined) s.takeoverModel = this.checkTakeoverModel(patch.takeoverModel);
     this.settings = s;
     for (const m of this.members) m.agent = this.newAgent(m.name);
     this.touch();
@@ -309,7 +543,10 @@ export class Room {
     });
     this.game = game;
     const view = game.result();
-    for (const m of this.members) m.seatId = view.players.find((p) => p.agent === m.agent.label)?.id;
+    for (const m of this.members) {
+      m.seatId = view.players.find((p) => p.agent === m.agent.label)?.id;
+      m.seated = !!m.seatId;
+    }
     for (const p of view.players) this.teams.set(p.id, channelTeam(p.role));
     game.log.onEvent(() => this.changed());
     game.onStream((st) => this.onSpeech(st));
@@ -326,6 +563,9 @@ export class Room {
     );
     this.status = "running";
     this.touch();
+    game.onRoundEnd(() => this.handOverSeats());
+    this.presenceTimer = setInterval(() => this.checkPresence(), PRESENCE_CHECK_MS);
+    this.presenceTimer.unref?.();
     game
       .run()
       .then(async (result) => {
@@ -362,6 +602,8 @@ export class Room {
   }
 
   private finish() {
+    if (this.presenceTimer) clearInterval(this.presenceTimer);
+    this.presenceTimer = undefined;
     this.status = "over";
     this.endedAt = Date.now();
     this.touch();
@@ -386,8 +628,17 @@ export class Room {
         id: m.id,
         name: m.name,
         seat: m.seat === null ? null : m.seat + 1,
-        connected: now - m.lastSeen < CONNECTED_MS || this.streaming(m.token),
+        connected: this.connected(m, now),
+        /** An AI is playing this person's seat right now. */
+        standIn: m.agent.away,
+        seatId: m.seatId ?? null,
+        /** The AI seat this person takes over when the round ends. */
+        pendingSeat: m.pendingSeat,
       })),
+      /** Seats an AI plays for a person who is away, so every view can say so. */
+      standIns: this.members.filter((m) => m.seatId && m.agent.away).map((m) => m.seatId!),
+      /** AI seats a person without a seat may ask to take over; they change hands when the round ends. */
+      openSeats: this.openSeats(),
       joined: this.members.map((m) => m.name),
       spectators: this.spectators.size,
       language: this.settings.language,
@@ -400,8 +651,25 @@ export class Room {
   /** What one person may see: exactly the view their seat's agent would get. */
   state(token: unknown) {
     const m = this.member(token);
-    const base = { ...this.lobby(), you: { id: m.id, name: m.name, seat: m.seatId ?? null, claimedSeat: m.seat === null ? null : m.seat + 1 } };
-    if (this.status === "lobby" || !this.game || !m.seatId) return base;
+    const base = {
+      ...this.lobby(),
+      you: {
+        id: m.id,
+        name: m.name,
+        seat: m.seatId ?? null,
+        claimedSeat: m.seat === null ? null : m.seat + 1,
+        away: m.agent.away ? m.away : null,
+        pendingSeat: m.pendingSeat,
+        lostSeat: m.lostSeat,
+        canTakeOver: !m.seated,
+      },
+    };
+    if (this.status === "lobby" || !this.game) return base;
+    if (!m.seatId) {
+      // No seat (waiting to take over an AI seat, or theirs went to someone else): the public table only.
+      if (this.status === "over" && this.result) return { ...base, result: this.result };
+      return { ...base, ...this.publicTable() };
+    }
     if (this.status === "over" && this.result) return { ...base, view: this.game.viewFor(m.seatId), result: this.result };
     return { ...base, view: this.game.viewFor(m.seatId), turn: m.agent.currentTurn(), notes: m.agent.notes };
   }
@@ -427,12 +695,15 @@ export class Room {
     }
     if (!this.game) return { ...this.lobby(), events: [] };
     if (this.status === "over" && this.result) return { ...this.lobby(), result: this.result };
-    const r = this.game.result();
+    return { ...this.lobby(), ...this.publicTable() };
+  }
+
+  private publicTable() {
+    const r = this.game!.result();
     return {
-      ...this.lobby(),
       players: r.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, alive: p.alive })),
       events: r.events.filter((e) => e.visibility.kind === "public"),
-      sayTokens: this.game.sayTokensFor("public"),
+      sayTokens: this.game!.sayTokensFor("public"),
     };
   }
 
@@ -513,7 +784,8 @@ export class Room {
 
   /** What only the room's host gets on top of their normal view: requests waiting for their choice. */
   hostExtras(isHost: boolean) {
-    return isHost && this.failures.size ? { failures: this.failureList() } : {};
+    if (!isHost) return {};
+    return { takeoverModels: this.takeoverModels(), ...(this.failures.size ? { failures: this.failureList() } : {}) };
   }
 
   private snapshot(w: Watcher): unknown {
@@ -565,7 +837,8 @@ export class Room {
     if (mode.kind === "spectator") return this.settings.allowSpectators && st.visibility.kind === "public";
     if (mode.kind !== "player") return false;
     const m = this.members.find((x) => x.token === mode.token);
-    if (!m?.seatId) return false;
+    if (!m) return false;
+    if (!m.seatId) return st.visibility.kind === "public";
     return canSee(st.visibility, m.seatId, this.teams.get(m.seatId) ?? "village");
   }
 
@@ -739,6 +1012,10 @@ export function roomCall(room: Room, c: RoomCall): Response {
         return json(room.claimSeat(token, body.seat));
       case "POST leave":
         return json(room.leave(token));
+      case "POST takeover":
+        return json(room.requestSeat(token, body));
+      case "POST reclaim":
+        return json(room.reclaim(token));
       case "GET state":
         return json({ ...room.state(token), isHost, ...room.hostExtras(isHost) });
       case "POST act":
@@ -875,6 +1152,10 @@ export interface RoomServerOptions {
   lanUrls?: string[];
   /** Memory settings for rooms people create from the start page. */
   memory?: RoomMemory;
+  /** AI stand-in defaults for rooms people create from the start page. */
+  standIn?: StandInOptions;
+  /** Let people without a seat take over AI seats between rounds. On by default. */
+  seatTakeover?: boolean;
   /**
    * Run each room's game in its own process. Games then keep running when this server restarts,
    * and a new server on the same runDir picks them up again (see attach()).
@@ -999,6 +1280,8 @@ export class RoomServer {
       ...(typeof body.anonymousVotes === "boolean" ? { anonymousVotes: body.anonymousVotes } : {}),
       ...(typeof body.sheriff === "boolean" ? { sheriff: body.sheriff } : {}),
       memory: this.opts.memory,
+      standIn: { ...this.opts.standIn, ...(typeof body.aiTakeover === "boolean" ? { enabled: body.aiTakeover } : {}) },
+      seatTakeover: typeof body.seatTakeover === "boolean" ? body.seatTakeover : this.opts.seatTakeover,
     });
     const out: { code: string; hostKey: string; token?: string; id?: string } = { code: room.code, hostKey: room.hostKey };
     if (typeof body.name === "string" && body.name.trim()) {
@@ -1046,7 +1329,7 @@ export class RoomServer {
     return {
       open: !!this.opts.open,
       inviteBase: this.inviteBase(req),
-      presets: Object.entries(PRESETS).map(([key, p]) => ({ key, name: p.name, players: totalPlayers(p.roles) })),
+      presets: Object.entries(PRESETS).map(([key, p]) => ({ key, name: p.name, players: totalPlayers(p.roles), roles: p.roles })),
       languages: LANGUAGES,
     };
   }
