@@ -186,7 +186,7 @@
      icons in the disc's foreground color, so special roles stand out from villagers at a glance. */
   .chip.chip-known { background: var(--pc); border-color: var(--pc); color: var(--pmfg); }
   /* Hover and selection keep the frame in the seat color: a ring of the same color, set off by a gap. */
-  .chip.chip-known:hover { border-color: var(--pc); outline: 2px solid var(--pc); outline-offset: 1px; }
+  .chip.chip-known:hover { border-color: var(--pc); outline: 1px solid var(--pc); outline-offset: 1px; }
   .chip.chip-known .pmark.role,
   .chip.chip-known .chip-sub,
   .chip.chip-known.wolf .chip-role,
@@ -235,7 +235,7 @@
   .chip-tip .chip-sub { @apply text-[1em]; }
   .chip-tip-hint { @apply text-muted text-xs; }
   .chip[data-open] { @apply bg-sel; }
-  .chip.chip-known[data-open] { background: var(--pc); border-color: var(--pc); outline: 2px solid var(--pc); outline-offset: 1px; }
+  .chip.chip-known[data-open] { background: var(--pc); border-color: var(--pc); outline: 1px solid var(--pc); outline-offset: 1px; }
   .chip.chip-known:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   /* A player who is out: a wolf scratch over their icon (the words "dead" are in the chip's text for screen readers). */
   .chip-ai { margin-inline-start: .2em; }
