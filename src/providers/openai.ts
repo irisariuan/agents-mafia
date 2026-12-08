@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import type { CompletionRequest, CompletionResult, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
-import { ProviderError } from "./types.ts";
+import { ProviderError, RefusalError } from "./types.ts";
 
 /** Ids that are clearly not chat models on OpenAI-style servers. */
 const NON_CHAT = /(embed|whisper|tts|dall-e|gpt-image|image|moderation|audio|realtime|transcribe|sora|davinci|babbage|rerank)/i;
@@ -83,7 +83,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
         if (this.jsonMode === "auto") this.learned.set(req.model, mode);
         const choice = res.choices[0];
         const message = choice?.message as (OpenAI.Chat.ChatCompletionMessage & { reasoning_content?: string; reasoning?: string }) | undefined;
-        if (message?.refusal) throw new ProviderError(`Model refused: ${message.refusal}`);
+        if (choice?.finish_reason === "content_filter") throw new RefusalError("content_filter");
+        if (message?.refusal) throw new RefusalError(null, message.refusal.slice(0, 200));
         return {
           text: message?.content ?? "",
           reasoning: message?.reasoning_content ?? message?.reasoning ?? undefined,

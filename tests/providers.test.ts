@@ -30,6 +30,16 @@ beforeAll(() => {
         return Response.json({ type: "model", id: "claude-test", display_name: "Claude Test", created_at: "2026-01-01T00:00:00Z", max_tokens: 128000,
           capabilities: { structured_outputs: { supported: true }, thinking: { supported: true, types: { adaptive: { supported: true } } }, effort: { supported: true, low: { supported: true } } } });
       }
+      if (url.pathname === "/v1/messages" && body.model === "claude-refuses") {
+        return Response.json({
+          id: "msg_r", type: "message", role: "assistant", model: body.model, stop_reason: "refusal", stop_sequence: null,
+          stop_details: { type: "refusal", category: "reasoning_extraction", explanation: null },
+          content: [], usage: { input_tokens: 10, output_tokens: 0 },
+        });
+      }
+      if (url.pathname === "/v1/messages" && body.fallbacks && body.model === "claude-old-account") {
+        return Response.json({ type: "error", error: { type: "invalid_request_error", message: "fallbacks not supported" } }, { status: 400 });
+      }
       if (url.pathname === "/v1/messages") {
         return Response.json({
           id: "msg_1", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_sequence: null,
@@ -78,6 +88,21 @@ describe("Anthropic adapter", () => {
     expect(sent.output_config).toEqual({ format: { type: "json_schema", schema: { type: "object" } }, effort: "low" });
     expect(sent.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(sent.temperature).toBeUndefined();
+  });
+});
+
+describe("Anthropic refusals", () => {
+  const p = () => new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
+  test("a refusal becomes a RefusalError with its category", async () => {
+    await expect(p().complete({ ...req, model: "claude-refuses" })).rejects.toThrow(/Model refused: reasoning_extraction/);
+  });
+  test("current models ask for the server-side fallback; others don't", async () => {
+    await p().complete({ ...req, model: "claude-sonnet-5-5" });
+    const sent = seen.filter((s) => s.path === "/v1/messages").at(-1)!;
+    expect(sent.body.fallbacks).toBe("default");
+    expect(sent.headers.get("anthropic-beta")).toContain("server-side-fallback-2026-07-01");
+    await p().complete({ ...req, model: "claude-test" });
+    expect(seen.filter((s) => s.path === "/v1/messages").at(-1)!.body.fallbacks).toBeUndefined();
   });
 });
 

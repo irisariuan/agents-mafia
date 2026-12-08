@@ -1,14 +1,21 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { CompletionRequest, CompletionResult, Effort, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
-import { ProviderError } from "./types.ts";
+import { ProviderError, RefusalError } from "./types.ts";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+const SERVER_FALLBACK_MODELS = /^claude-(fable-5(-[12])?|opus-5(-5)?|sonnet-5-5)$/;
 
 /** Anthropic Messages API, with model discovery through GET /v1/models. */
 export class AnthropicProvider implements LLMProvider {
   readonly type = "anthropic" as const;
   private client: Anthropic;
   private models = new Map<string, ModelInfo>();
+  private noServerFallback = new Set<string>();
+
+  /** Models that take the server-side refusal fallback (beta). Others would reject the parameter. */
+  private useServerFallback(model: string): boolean {
+    return SERVER_FALLBACK_MODELS.test(model) && !this.noServerFallback.has(model);
+  }
 
   constructor(readonly name: string, config: ProviderConfig) {
     const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined);
@@ -81,24 +88,41 @@ export class AnthropicProvider implements LLMProvider {
     if (structured) outputConfig.format = { type: "json_schema", schema: req.schema };
     if (effort) outputConfig.effort = effort;
 
+    const params = {
+      model: req.model,
+      max_tokens: maxTokens,
+      system: req.system,
+      messages: [{ role: "user" as const, content: req.user }],
+      // A readable summary of the model's thinking, for the replay's brain panel.
+      ...(caps?.thinking ? { thinking: { type: "adaptive" as const, display: "summarized" as const } } : {}),
+      ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
+    };
+
     try {
-      const response = await this.client.messages.create({
-        model: req.model,
-        max_tokens: maxTokens,
-        system: req.system,
-        messages: [{ role: "user", content: req.user }],
-        // Ask for a readable thinking summary so the brain log shows the model's own reasoning.
-        ...(caps?.thinking ? { thinking: { type: "adaptive" as const, display: "summarized" as const } } : {}),
-        ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
-      });
-      if (response.stop_reason === "refusal") {
-        throw new ProviderError(`Model refused: ${response.stop_details?.category ?? "unknown"}`);
+      let response: { stop_reason: string | null; stop_details?: { category?: string | null } | null; content: { type: string; text?: string; thinking?: string }[]; usage: { input_tokens: number; output_tokens: number }; model: string };
+      if (this.useServerFallback(req.model)) {
+        // On a policy decline the API re-runs the request on a fallback model inside the same call.
+        try {
+          response = (await this.client.beta.messages.create({
+            ...params,
+            betas: ["server-side-fallback-2026-07-01"],
+            fallbacks: "default",
+          })) as unknown as typeof response;
+        } catch (e) {
+          if (!(e instanceof Anthropic.BadRequestError)) throw e;
+          // This model or account doesn't take server-side fallbacks: remember and send a plain request.
+          this.noServerFallback.add(req.model);
+          response = (await this.client.messages.create(params)) as unknown as typeof response;
+        }
+      } else {
+        response = (await this.client.messages.create(params)) as unknown as typeof response;
       }
+      if (response.stop_reason === "refusal") throw new RefusalError(response.stop_details?.category ?? null);
       let text = "";
       let reasoning = "";
       for (const block of response.content) {
-        if (block.type === "text") text += block.text;
-        else if (block.type === "thinking") reasoning += block.thinking;
+        if (block.type === "text") text += block.text ?? "";
+        else if (block.type === "thinking") reasoning += block.thinking ?? "";
       }
       return {
         text,

@@ -4,7 +4,7 @@ A Werewolf (Mafia) game where the players are LLM agents, with seats open to rea
 
 - **Any model:** Anthropic (Messages API) and anything that speaks the OpenAI Chat Completions API: OpenAI, OpenRouter, Ollama, LM Studio, vLLM, Groq, DeepSeek and more. Mix models across seats.
 - **Model discovery:** `werewolf models` lists models from every provider through its `/v1/models` endpoint, including Anthropic's context sizes and capabilities.
-- **Two sides per agent:** a private brain (`thinking`, a `notes` notebook, native model reasoning) and a public voice (`speech`). Nobody else ever sees the brain.
+- **Two sides per agent:** a private brain (a short `assessment`, a `notes` notebook, and the model's own thinking summary where the API offers one) and a public voice (`speech`). Nobody else ever sees the brain.
 - **Strict information isolation:** every event in the log is tagged public, wolves only, one player only, or moderator only. Each decision gets a view rebuilt from those tags, so a player only knows what their role should know.
 - **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
 - **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines are translated for English and Chinese.
@@ -143,8 +143,8 @@ tests/         rules, isolation, LLM agent, providers (against a local mock), se
 
 - The **moderator** is plain code, never an LLM. It owns the true state, asks each player for decisions, checks they are legal, resolves the night (guard, wolves, witch, seer), runs speeches and votes, and checks win conditions.
 - Every outcome is appended to an **event log**. Each event has a `visibility`: `public`, `team: wolves`, `players: [id]`, or `moderator`. `Game.viewFor(id)` builds a player's view from the log on every call and returns copies, so agents cannot see or change anything else.
-- An **LLM agent** makes one stateless call per decision: system prompt (rules + its role card + language) and a user prompt (table, its private knowledge, its own notebook, the events it can see, the choices). It replies with JSON `{thinking, notes, speech | target | action}`, enforced with structured outputs where the model supports them. Invalid replies are retried twice with the error, then the engine plays a safe default and logs it.
-- **Brains** (thinking, notes, native reasoning, token use, fallbacks) are stored per player in the game result and shown only in replays.
+- An **LLM agent** makes one stateless call per decision: system prompt (rules + its role card + language) and a user prompt (table, its private knowledge, its own notebook, the events it can see, the choices). It replies with JSON `{assessment, notes, speech | target | action}`, enforced with structured outputs where the model supports them. `assessment` is a one-to-three sentence game note; the prompts never ask a model to write out its reasoning, which some providers decline. Invalid replies are retried twice with the error. If a model declines (for example `Model refused: reasoning_extraction`), the agent retries once with a minimal prompt that asks only for the move; if that is declined too, the engine plays a safe default and logs it. Current Claude models also get Anthropic's server-side refusal fallback.
+- **Brains** (assessments, notes, thinking summaries, token use, refusals and fallbacks) are stored per player in the game result and shown only in replays.
 - Agents never see other players' model names; players get neutral names.
 
 ## Tests

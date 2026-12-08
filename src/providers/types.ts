@@ -65,3 +65,10 @@ export class ProviderError extends Error {
     super(message);
   }
 }
+
+/** The model declined the request (a safety classifier or the model itself). Retrying the same prompt won't help. */
+export class RefusalError extends ProviderError {
+  constructor(readonly category: string | null, detail?: string) {
+    super(`Model refused${category ? `: ${category}` : ""}${detail ? ` (${detail})` : ""}`, false);
+  }
+}
