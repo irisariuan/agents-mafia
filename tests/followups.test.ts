@@ -128,14 +128,24 @@ describe("follow-up speaking rounds", () => {
     expect((h.data?.ids as string[]).slice(0, 2)).toEqual(seatOrder);
   });
 
-  test("no interrupts without a token limit or with interruptCost 0", async () => {
-    for (const rules of [{ sayTokens: 0, maxFollowUpRounds: 2 }, { sayTokens: 3, interruptCost: 0 }]) {
-      const move = (v: PlayerView, r: DecisionRequest): Decision => (r.kind === "raise_hand" ? { raiseHand: true, interrupt: true } : alwaysRaise(v, r));
-      const { agents, run: p } = run({ ...rules, maxDays: 1 }, move);
-      const r = await p;
-      expect(agents.every((a) => a.views.every((x) => x.req.interruptCost === undefined))).toBe(true);
-      expect(r.events.filter((e) => e.type === "hands_raised").every((e) => (e.data?.interrupters as string[]).length === 0)).toBe(true);
-    }
+  test("no interrupts with interruptCost 0", async () => {
+    const move = (v: PlayerView, r: DecisionRequest): Decision => (r.kind === "raise_hand" ? { raiseHand: true, interrupt: true } : alwaysRaise(v, r));
+    const { agents, run: p } = run({ sayTokens: 3, interruptCost: 0, maxDays: 1 }, move);
+    const r = await p;
+    expect(agents.every((a) => a.views.every((x) => x.req.interruptCost === undefined && !x.req.canInterrupt))).toBe(true);
+    expect(r.events.filter((e) => e.type === "hands_raised").every((e) => (e.data?.interrupters as string[]).length === 0)).toBe(true);
+  });
+
+  test("without a token limit, interrupting a follow-up round is free and skips the queue", async () => {
+    const move = (v: PlayerView, r: DecisionRequest): Decision =>
+      r.kind === "raise_hand" ? { raiseHand: true, interrupt: v.me.id === "P5" } : r.kind === "interrupt" ? { interrupt: false } : alwaysRaise(v, r);
+    const { agents, run: p } = run({ sayTokens: 0, maxFollowUpRounds: 2, maxDays: 1 }, move);
+    const r = await p;
+    const h = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
+    expect(h.data?.interrupters).toEqual(["P5"]);
+    expect((h.data?.ids as string[])[0]).toBe("P5");
+    const offers = agents[4]!.views.filter((x) => x.req.kind === "raise_hand").map((x) => x.req);
+    expect(offers.every((q) => q.canInterrupt === true && q.interruptCost === undefined && q.tokensLeft === null)).toBe(true);
   });
 });
 
@@ -197,12 +207,32 @@ describe("interrupts after every speech", () => {
     for (let i = 2; i < 7; i++) expect(ask(agents, i).some((q) => q.promptKey === "prompt_interrupt_wolves")).toBe(false);
   });
 
-  test("no interrupt checks without a token limit or with interruptCost 0", async () => {
-    for (const rules of [{ sayTokens: 0 }, { sayTokens: 3, interruptCost: 0 }]) {
-      const { agents, run: p } = run({ ...rules, maxDays: 1 }, alwaysRaise);
+  test("no interrupt checks with interruptCost 0", async () => {
+    for (const rules of [{ sayTokens: 0 }, { sayTokens: 3 }]) {
+      const { agents, run: p } = run({ ...rules, interruptCost: 0, maxDays: 1 }, alwaysRaise);
       await p;
       expect(agents.every((a) => a.views.every((x) => x.req.kind !== "interrupt"))).toBe(true);
     }
+  });
+
+  test("without a token limit, nobody is asked during the first round; in follow-ups each player may interrupt once per round", async () => {
+    // Everyone always wants to interrupt; it still ends because each player gets one interrupt per follow-up round.
+    const move = (v: PlayerView, r: DecisionRequest): Decision =>
+      r.kind === "interrupt" ? { interrupt: true } : r.kind === "raise_hand" ? { raiseHand: v.me.id === "P3" } : alwaysRaise(v, r);
+    const { agents, run: p } = run({ sayTokens: 0, maxFollowUpRounds: 2, maxDays: 1 }, move);
+    const r = await p;
+    const firstHands = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
+    // No interrupt checks before the follow-up rounds begin.
+    const dayChecks = r.events.filter((e) => e.type === "interrupted" && e.data?.channel === "day");
+    expect(dayChecks.length).toBeGreaterThan(0);
+    expect(dayChecks.every((e) => e.seq > firstHands.seq)).toBe(true);
+    // Free: no cost in the request, and nobody interrupts twice in one round.
+    const reqs = agents.flatMap((a) => a.views.filter((x) => x.req.kind === "interrupt").map((x) => x.req));
+    expect(reqs.every((q) => q.canInterrupt === true && q.interruptCost === undefined)).toBe(true);
+    const round1 = r.events.filter((e) => e.type === "interrupted" && e.data?.channel === "day" && e.day === 1).flatMap((e) => e.data?.ids as string[]);
+    const nextHands = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day" && e.seq > firstHands.seq);
+    const inFirst = nextHands ? r.events.filter((e) => e.type === "interrupted" && e.data?.channel === "day" && e.seq < nextHands.seq).flatMap((e) => e.data?.ids as string[]) : round1;
+    expect(new Set(inFirst).size).toBe(inFirst.length);
   });
 
   test("the check asks the agent to update its notes and plan, and never for reasoning", async () => {

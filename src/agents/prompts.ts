@@ -330,7 +330,7 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
     case "wolf_chat":
       return `{${base}${req.canPass ? '"pass": true | false, ' : ""}"speech": "..."${req.longSpeechCost ? ', "long_speech": true | false' : ""}}`;
     case "raise_hand":
-      return req.interruptCost ? `{${base}"raise_hand": true | false, "interrupt": true | false}` : `{${base}"raise_hand": true | false}`;
+      return req.canInterrupt || req.interruptCost ? `{${base}"raise_hand": true | false, "interrupt": true | false}` : `{${base}"raise_hand": true | false}`;
     case "interrupt":
       return `{${base}"interrupt": true | false}`;
     case "witch_act":
@@ -378,12 +378,14 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   } else if (req.kind === "raise_hand") {
     props.raise_hand = { type: "boolean", description: "true to ask for another turn to speak, false to pass." };
     required.push("raise_hand");
-    if (req.interruptCost) {
-      props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost} say tokens and speak before everyone else who asks; false for a normal turn.` };
+    if (req.canInterrupt || req.interruptCost) {
+      const spend = req.interruptCost ? `spend ${req.interruptCost} say tokens and ` : "";
+      props.interrupt = { type: "boolean", description: `true to ${spend}speak before everyone else who asks; false for a normal turn.` };
       required.push("interrupt");
     }
   } else if (req.kind === "interrupt") {
-    props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost ?? 2} say tokens and speak next, right now; false to let the conversation go on.` };
+    const spend = req.interruptCost ? `spend ${req.interruptCost} say tokens and ` : "";
+    props.interrupt = { type: "boolean", description: `true to ${spend}speak next, right now; false to let the conversation go on.` };
     required.push("interrupt");
   } else if (req.kind === "wolf_self_destruct") {
     props.destruct = { type: "boolean", description: "true to self-destruct now, false to wait." };
