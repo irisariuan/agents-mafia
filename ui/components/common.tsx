@@ -55,9 +55,10 @@ export const MentionProvider = MentionContext.Provider;
  * shown) slide out on hover, keyboard focus, a tap, or while that player is selected. The details stay in
  * the button's text, so screen readers always hear them.
  */
-export function Chip({ p }: { p: Player }) {
+export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "title"; you?: boolean }) {
   const ctx = useContext(MentionContext);
   const lang = langTag(useLang());
+  const priv = variant === "private";
   const [tapped, setTapped] = useState(false);
   const pointer = useRef("");
   const showRole = ctx.showRoles && p.role;
@@ -65,9 +66,17 @@ export function Chip({ p }: { p: Player }) {
   return (
     <button
       type="button"
-      className={ctx.showRoles && p.team === "wolves" ? "chip wolf" : "chip"}
+      className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${variant === "title" ? " chip-title" : ""}`}
       style={pcStyle(p.id)}
       data-open={open || undefined}
+      // The private variant marks a log line only this player sees; its name says so in words.
+      aria-label={
+        priv
+          ? you
+            ? t("privateYou")
+            : t("privateFor", { who: `${p.name}, ${p.id}${showRole ? `, ${roleName(p.role!)}` : ""}` })
+          : undefined
+      }
       title={t(ctx.chipHint ?? "chipShow", { name: p.name })}
       lang={lang}
       onPointerDown={(e) => (pointer.current = e.pointerType)}
@@ -78,11 +87,17 @@ export function Chip({ p }: { p: Player }) {
         ctx.onPick?.(p.id);
       }}
     >
+      {priv ? (
+        <span className="chip-lock" aria-hidden="true">
+          🔒
+        </span>
+      ) : null}
       <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
-      {p.name}
+      {you ? t("you") : p.name}
       <span className="chip-more">
         <span className="chip-more-in">
           {"\u00a0"}
+          {you ? <>{p.name} </> : null}
           <span className="chip-sub">{p.id}</span>
           {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
         </span>
@@ -125,26 +140,77 @@ export function Mentioned({ text }: { text: string | null | undefined }) {
 // ---------- log lines ----------
 
 /** The chip in front of a log line that isn't public. A private line says whose it is; meId reads as "you". */
+/**
+ * What marks a log line that isn't public. A line only some players see starts with their name chips
+ * in the private style (a lock and a dashed outline; "You" on your own page); wolf chat starts with a
+ * wolves-only chip in the same style.
+ */
 export function EventTag({ e, players, meId }: { e: GameEvent; players?: Player[]; meId?: string | null }) {
   const lang = langTag(useLang());
   const v = e.visibility;
   // Tags are interface text inside a log that is in the game's language.
-  if (v.kind === "team") return <span className="tag text-wolf" lang={lang}>{t("wolvesOnly")}</span>;
-  if (v.kind === "players") {
-    const who = v.ids
-      .map((id) => {
-        if (id === meId) return t("you");
-        const p = players?.find((x) => x.id === id);
-        return p ? `${p.name} (${p.id})` : id;
-      })
-      .join(", ");
-    return <span className="tag text-priv" lang={lang}>{t("privateTo", { who })}</span>;
-  }
+  if (v.kind === "team")
+    return (
+      <span className="chip chip-private chip-team mr-2" lang={lang}>
+        <span className="chip-lock" aria-hidden="true">
+          🔒
+        </span>
+        <span aria-hidden="true">{ROLE_ICONS.werewolf} </span>
+        {t("wolvesOnly")}
+      </span>
+    );
+  if (v.kind === "players")
+    return (
+      <span className="mr-2 inline">
+        {v.ids.map((id) => {
+          const p = players?.find((x) => x.id === id);
+          return p ? (
+            <Chip key={id} p={p} variant="private" you={id === meId} />
+          ) : (
+            <span key={id} className="tag text-priv" lang={lang}>
+              {t("privateTo", { who: id === meId ? t("you") : id })}
+            </span>
+          );
+        })}
+      </span>
+    );
   if (v.kind === "moderator") return <span className="tag text-muted" lang={lang}>{t("moderator")}</span>;
   return null;
 }
 
+const SPEECH_TYPES = ["speech", "last_words", "wolf_chat"];
+
+/**
+ * A speech in the log, split into its speaker and what they said, so it can be shown as a title (the
+ * speaker's chip, plus "(last words)" and the like) above the words. Null for any other line.
+ */
+function speechParts(e: GameEvent, players: Player[] | undefined) {
+  const speech = e.data?.speech;
+  if (!e.actor || !SPEECH_TYPES.includes(e.type) || typeof speech !== "string" || !speech || !e.text.endsWith(speech)) return null;
+  const p = players?.find((x) => x.id === e.actor);
+  if (!p) return null;
+  const head = e.text.slice(0, e.text.length - speech.length);
+  const label = `${p.name} (${p.id})`;
+  if (!head.startsWith(label)) return null;
+  return { p, note: head.slice(label.length).replace(/[:：]\s*$/, "").trim(), speech };
+}
+
 export function EventLine({ e, players, meId }: { e: GameEvent; players?: Player[]; meId?: string | null }) {
+  const sp = speechParts(e, players);
+  if (sp)
+    return (
+      <div className="ev ev-speech">
+        <div className="speech-head">
+          <EventTag e={e} players={players} meId={meId} />
+          <Chip p={sp.p} variant="title" />
+          {/* Wolf chat already has its wolves-only chip, so its "(to the wolves)" note would repeat it. */}
+          {sp.note && e.type !== "wolf_chat" ? <span className="text-muted">{sp.note}</span> : null}
+        </div>
+        <div className="speech-body">
+          <Mentioned text={sp.speech} />
+        </div>
+      </div>
+    );
   return (
     <div className={e.type === "phase" ? "ev ev-phase" : "ev"}>
       <EventTag e={e} players={players} meId={meId} />
@@ -153,24 +219,66 @@ export function EventLine({ e, players, meId }: { e: GameEvent; players?: Player
   );
 }
 
-/** Speeches being written right now. */
+/** Three dots that pulse in turn while someone is speaking (still under reduced motion). */
+function SpeakingDots() {
+  return (
+    <span className="speaking-dots" aria-hidden="true">
+      <span>.</span>
+      <span>.</span>
+      <span>.</span>
+    </span>
+  );
+}
+
+/**
+ * Speeches being written right now, in the same title layout as the log: "NAME is speaking…" above the
+ * words; once the speech is finished the title is just the speaker's chip, as it will be in the log.
+ */
 export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: string }) {
+  const { players } = useContext(MentionContext);
   return (
     <div lang={lang || undefined}>
-      {lines.map((s) => (
-        <div key={`${s.actor}:${s.channel}`} className="ev ev-streaming" aria-busy={s.done ? undefined : true}>
-          {s.channel === "wolves" ? <span className="tag text-wolf">{t("wolvesOnly")}</span> : null}
-          <span className="text-muted">
-            <Mentioned text={t(s.channel === "wolves" ? "wolvesSpeaking" : "speakingNow", { name: s.speaker })} />
-          </span>{" "}
-          <Mentioned text={s.text} />
-          {s.done ? null : (
-            <span className="caret" aria-hidden="true">
-              ▍
-            </span>
-          )}
-        </div>
-      ))}
+      {lines.map((s) => {
+        const p = players.find((x) => x.id === s.actor) ?? { id: s.actor, name: s.speaker.replace(/\s*\(P\d+\)$/, "") };
+        const chip = <Chip p={p} variant="title" />;
+        // The sentence around the name comes from the interface language, so the chip goes where {name} is.
+        const [before = "", after = ""] = t(s.channel === "wolves" ? "wolvesSpeaking" : "speakingNow", { name: "\u0000" })
+          .replace(/[….。]+$/u, "")
+          .split("\u0000");
+        return (
+          <div key={`${s.actor}:${s.channel}`} className="ev ev-speech ev-streaming" aria-busy={s.done ? undefined : true}>
+            <div className="speech-head">
+              {s.channel === "wolves" ? (
+                <span className="chip chip-private chip-team">
+                  <span className="chip-lock" aria-hidden="true">
+                    🔒
+                  </span>
+                  <span aria-hidden="true">{ROLE_ICONS.werewolf} </span>
+                  {t("wolvesOnly")}
+                </span>
+              ) : null}
+              {s.done ? (
+                chip
+              ) : (
+                <span className="text-muted">
+                  {before.trim() ? <span>{before}</span> : null}
+                  {chip}
+                  {after}
+                  <SpeakingDots />
+                </span>
+              )}
+            </div>
+            <div className="speech-body">
+              <Mentioned text={s.text} />
+              {s.done ? null : (
+                <span className="caret" aria-hidden="true">
+                  ▍
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
