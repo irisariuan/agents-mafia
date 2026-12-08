@@ -3,7 +3,7 @@
 // player pages (join, play, spectate) and the room API are served by its RoomServer.
 import { randomBytes } from "node:crypto";
 import { chmod, readdir, stat } from "node:fs/promises";
-import { DEFAULT_RULES, LANGUAGES, PRESETS, balanceWarnings, totalPlayers, validateSetup } from "./engine/config.ts";
+import { DEFAULT_RULES, LANGUAGES, SHERIFF_VOTE_SECRECY, PRESETS, balanceWarnings, totalPlayers, validateSetup } from "./engine/config.ts";
 import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES, isRoleName } from "./engine/roles.ts";
 import type { GameResult } from "./engine/game.ts";
@@ -601,6 +601,7 @@ export const RULE_CHOICES: Record<string, string[]> = {
   deathReveal: ["none", "team", "role"],
   witchSelfSave: ["never", "first_night", "always"],
   nightLastWords: ["never", "first_night", "always"],
+  anonymousSheriffVotes: [...SHERIFF_VOTE_SECRECY],
   playerNames: [...NAME_CHOICES],
 };
 
@@ -614,6 +615,7 @@ function parseRules(raw: unknown): Partial<Rules> {
       const n = Number(v);
       if (Number.isFinite(n) && n >= 0) out[k] = n;
     } else if (typeof def === "boolean") out[k] = v === true || v === "true";
+    else if (k === "anonymousSheriffVotes" && typeof v === "boolean") out[k] = v ? "on" : "off";
     else if (typeof v === "string" && RULE_CHOICES[k]?.includes(v)) out[k] = v;
   }
   return out as Partial<Rules>;

@@ -1,4 +1,4 @@
-import { DEFAULT_RULES, languageName, totalPlayers, validateSetup } from "./config.ts";
+import { DEFAULT_RULES, languageName, sheriffVotesAnonymous, totalPlayers, validateSetup } from "./config.ts";
 import { translator } from "./i18n.ts";
 import { normalizeMentions } from "./mentions.ts";
 import { normalizeGlossary } from "./glossary.ts";
@@ -1454,7 +1454,7 @@ export class Game {
     return false;
   }
 
-  /** One round of sheriff voting (one vote each). Follows the anonymous-votes rule. Returns the leaders. */
+  /** One round of sheriff voting (one vote each). Secret when sheriffVotesAnonymous (the anonymous-votes rule unless overridden). Returns the leaders. */
   private async sheriffVote(voters: PlayerState[], candidates: PlayerId[]): Promise<PlayerId[]> {
     const ballots = await Promise.all(
       voters.map(async (v) => {
@@ -1469,7 +1469,7 @@ export class Game {
         return { voter: v.id, target: d.target ?? null };
       }),
     );
-    const anonymous = this.rules.anonymousVotes;
+    const anonymous = sheriffVotesAnonymous(this.rules);
     for (const b of ballots) {
       const text = b.target
         ? this.t("sheriff_vote_cast", { voter: this.label(b.voter), target: this.label(b.target) })

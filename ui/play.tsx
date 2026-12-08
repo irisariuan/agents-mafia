@@ -318,10 +318,26 @@ const gameLang = (state: any) => (state && state.language ? langTag(state.langua
 
 // ---------- start page: join with a code, or create a room ----------
 
+/** Whether sheriff election votes are secret: follow the anonymous-votes setting (its current value shown), or on / off. */
+function SheriffAnonField({ id, value, anonymousVotes, onChange }: { id: string; value: string; anonymousVotes: boolean; onChange: (v: string) => void }) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{t("rule_anonymousSheriffVotes")}</label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="follow">
+          {t("choice_follow")} ({t(anonymousVotes ? "choice_on" : "choice_off")})
+        </option>
+        <option value="on">{t("choice_on")}</option>
+        <option value="off">{t("choice_off")}</option>
+      </select>
+    </div>
+  );
+}
+
 function Home({ server, setError }: { server: any; setError: (e: string) => void }) {
   const canCreate = server && (server.open || createKey);
   const [roomCode, setRoomCode] = useState("");
-  const [f, setF] = useState({ name: "", preset: "9", humans: "2", language: getLang(), turn: "300", spectators: true, anonymous: false, sheriff: false });
+  const [f, setF] = useState({ name: "", preset: "9", humans: "2", language: getLang(), turn: "300", spectators: true, anonymous: false, sheriff: false, sheriffAnon: "follow" });
   const set = (k: keyof typeof f, v: any) => setF((x) => ({ ...x, [k]: v }));
   return (
     <Center>
@@ -371,6 +387,7 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
               allowSpectators: f.spectators,
               anonymousVotes: f.anonymous,
               sheriff: f.sheriff,
+              anonymousSheriffVotes: f.sheriffAnon,
             });
             saveAuth(r.code, { token: r.token, hostKey: r.hostKey });
             location.href = "/r/" + r.code;
@@ -430,6 +447,7 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
                 <input type="checkbox" id="newSheriff" checked={f.sheriff} onChange={(e) => set("sheriff", e.target.checked)} /> {t("rule_sheriff")}
               </label>
             </div>
+            {f.sheriff ? <SheriffAnonField id="newSheriffAnon" value={f.sheriffAnon} anonymousVotes={f.anonymous} onChange={(v) => set("sheriffAnon", v)} /> : null}
             <button className="btn-primary" type="submit">
               {t("createRoom")}
             </button>
@@ -806,7 +824,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, playerNames: s.playerNames || "auto", humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, modelPool: s.modelPool ? fitPool(s.modelPool, Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0))) : null, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, playerNames: s.playerNames || "auto", humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, anonymousSheriffVotes: s.anonymousSheriffVotes || "follow", wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, modelPool: s.modelPool ? fitPool(s.modelPool, Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0))) : null, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const personalities: string[] = Array.from({ length: aiSeats }, (_, i) => s.personalities?.[i] ?? "");
   // Model pool: every model the room may use, with the host's count (0 if not set).
@@ -900,6 +918,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
           <input type="checkbox" id="setSheriff" checked={!!s.sheriff} onChange={(e) => set("sheriff", e.target.checked)} /> {t("rule_sheriff")}
         </label>
       </div>
+      {s.sheriff ? <SheriffAnonField id="setSheriffAnon" value={s.anonymousSheriffVotes || "follow"} anonymousVotes={!!s.anonymousVotes} onChange={(v) => set("anonymousSheriffVotes", v)} /> : null}
       <div className="field">
         <label>
           <input type="checkbox" id="setWolfSkip" checked={s.wolfSkipKill !== false} onChange={(e) => set("wolfSkipKill", e.target.checked)} /> {t("rule_wolfSkipKill")}

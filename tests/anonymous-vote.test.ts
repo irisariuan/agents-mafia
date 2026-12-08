@@ -85,4 +85,16 @@ describe("anonymous votes in rooms", () => {
     expect(res.status).toBe(200);
     expect(room.lobby().settings.anonymousVotes).toBe(true);
   });
+
+  test("the host can set anonymous sheriff votes separately, and it reaches the game rules", async () => {
+    const { RoomServer } = await import("../src/server.ts");
+    const rooms = new RoomServer();
+    const room = rooms.create({ config: {}, overrides: { bots: true, preset: "6", seed: 5 }, humanSeats: 1, turnSeconds: null });
+    expect(room.lobby().settings.anonymousSheriffVotes).toBe("follow");
+    const post = (body: unknown) => rooms.handle(new Request(`http://x/api/rooms/${room.code}/settings`, { method: "POST", headers: { "x-host-key": room.hostKey }, body: JSON.stringify(body) }));
+    expect((await post({ anonymousSheriffVotes: "on" })).status).toBe(200);
+    expect(room.lobby().settings.anonymousSheriffVotes).toBe("on");
+    expect((await post({ anonymousSheriffVotes: "maybe" })).status).toBe(400);
+    expect(room.lobby().settings.anonymousSheriffVotes).toBe("on");
+  });
 });
