@@ -422,7 +422,7 @@ function Pre({ text, gl, caret }: { text: string; gl: string; caret?: boolean })
       tabIndex={long ? 0 : undefined}
       className={`mt-1 mb-0 whitespace-pre-wrap font-sans text-sm leading-relaxed wrap-anywhere text-text ${long ? "relative max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
     >
-      <Mentioned text={text} />
+      <Mentioned text={text} loose />
       {caret ? (
         <span className="caret" aria-hidden="true">
           ▍

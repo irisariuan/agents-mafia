@@ -675,35 +675,64 @@ export function TermPicker({ id, onPick }: { id: string; onPick: (token: string)
  * Text with player mentions turned into chips and glossary terms into Terms. Mentions are @P3 (what
  * players write) and "Alex (P3)" (how the moderator names players); terms are [[id]].
  */
-export function Mentioned({ text, swap = false }: { text: string | null | undefined; swap?: boolean }) {
+export function Mentioned({ text, swap = false, loose = false }: { text: string | null | undefined; swap?: boolean; loose?: boolean }) {
   const { players } = useContext(MentionContext);
   const s = String(text ?? "");
   if (!s || (!players.length && !s.includes("[["))) return <>{s}</>;
+  const re = mentionRegex(players, loose);
   const byId = new Map(players.map((p) => [p.id.toUpperCase(), p]));
-  const labels = players.map((p) => `${reEsc(p.name)} \\(${reEsc(p.id)}\\)`).sort((a, b) => b.length - a.length);
-  const re = new RegExp(`${labels.length ? `(${labels.join("|")})|` : "()"}@(P\\d+)(?!\\d)|\\[\\[([a-z_]+)\\]\\]`, "gi");
   const out: ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
-    if (m[3]) {
-      if (!GLOSSARY_BY_ID.has(m[3])) continue;
-      out.push(s.slice(last, m.index), swap ? <SwapIn key={m.index} raw={m[0]}><Term id={m[3]} /></SwapIn> : <Term key={m.index} id={m[3]} />);
+    const g = m.groups ?? {};
+    if (g.term) {
+      if (!GLOSSARY_BY_ID.has(g.term)) continue;
+      out.push(s.slice(last, m.index), swap ? <SwapIn key={m.index} raw={m[0]}><Term id={g.term} /></SwapIn> : <Term key={m.index} id={g.term} />);
       last = m.index + m[0].length;
       continue;
     }
     let p: Player | undefined;
-    if (m[2]) p = byId.get(m[2].toUpperCase());
-    else {
-      const id = /\((P\d+)\)$/i.exec(m[1]!);
+    if (g.at) p = byId.get(`P${g.at}`);
+    else if (g.label) {
+      const id = /[(（]\s*(P\d+)\s*[)）]$/i.exec(g.label);
       p = id ? byId.get(id[1]!.toUpperCase()) : undefined;
-    }
+    } else if (g.bare) p = byId.get(`P${g.bare}`);
+    else if (g.num) p = byId.get(`P${g.num}`);
+    else if (g.name) p = players.find((x) => x.name === g.name);
     if (!p) continue;
     out.push(s.slice(last, m.index), swap ? <SwapIn key={m.index} raw={m[0]}><Chip p={p} /></SwapIn> : <Chip key={m.index} p={p} />);
     last = m.index + m[0].length;
   }
   out.push(s.slice(last));
   return <>{out}</>;
+}
+
+/**
+ * What becomes a chip or a term in game text. Always: "Name (P3)", @P3 and [[term]]. Loose (private
+ * notes and assessments, which models write freely): also a bare seat id (P3), a seat number with its
+ * counter word (3号, 3號, 3番, 3번) and a player's name on its own. Latin-script names must stand as a
+ * whole word; names in Chinese, Japanese or Korean have no spaces around them, so they match anywhere.
+ */
+function mentionRegex(players: Player[], loose: boolean): RegExp {
+  const byLength = (a: string, b: string) => b.length - a.length;
+  const labels = players.map((p) => `${reEsc(p.name)}\\s*[(（]\\s*${reEsc(p.id)}\\s*[)）]`).sort(byLength);
+  const alts = [
+    labels.length ? `(?<label>${labels.join("|")})` : "",
+    "@[Pp](?<at>\\d+)(?!\\d)",
+    "\\[\\[(?<term>[a-z_]+)\\]\\]",
+  ];
+  if (loose) {
+    alts.push("(?<![\\p{L}\\p{N}_])[Pp](?<bare>\\d{1,2})(?![\\p{L}\\p{N}_])");
+    alts.push("(?<![\\p{N}])(?<num>\\d{1,2})(?:号|號|番|번)");
+    const names = players
+      .map((p) => p.name)
+      .filter((n) => n.trim().length > 0)
+      .sort(byLength)
+      .map((n) => (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(n) ? reEsc(n) : `(?<![\\p{L}\\p{N}_])${reEsc(n)}(?![\\p{L}\\p{N}_])`));
+    if (names.length) alts.push(`(?<name>${names.join("|")})`);
+  }
+  return new RegExp(alts.filter(Boolean).join("|"), "gu");
 }
 
 const SWAP_MS = 380;
