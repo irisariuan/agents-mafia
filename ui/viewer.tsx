@@ -287,7 +287,7 @@ function Replay(props: {
           <h2 id="rolesTitle" className="panel-title">
             {t("roles")}
           </h2>
-          <ul className="players-list m-0 list-none p-0" tabIndex={0} aria-labelledby="rolesTitle">
+          <ul className="players-list -mx-1.5 my-0 list-none p-1.5" tabIndex={0} aria-labelledby="rolesTitle">
             {players.map((p) => {
               const u = result.brains[p.id] ? sumUsage(result.brains[p.id]!.entries) : { in: 0, out: 0 };
               const st = result.sayTokens;
