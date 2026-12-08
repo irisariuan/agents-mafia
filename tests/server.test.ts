@@ -17,6 +17,7 @@ async function autoPlay(server: GameServer, token: string, stop: () => boolean) 
       const decision: Record<string, unknown> = { notes: "my notes" };
       if (["speak", "last_words", "wolf_chat"].includes(r.kind)) decision.speech = "hello from a person";
       else if (r.kind === "witch_act") decision.action = "none";
+      else if (r.kind === "raise_hand") decision.raise_hand = false;
       else decision.target = r.options[0];
       await call(server, "/api/act", { token, turnId: data.turn.id, decision });
     }

@@ -234,7 +234,7 @@ export class Game {
       kind: req.kind,
       thinking: decision.thinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, action: decision.action },
+      output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -249,6 +249,9 @@ export class Game {
     if (needsSpeech.includes(req.kind)) {
       if (typeof d.speech !== "string" || !d.speech.trim()) return "missing speech";
       return null;
+    }
+    if (req.kind === "raise_hand") {
+      return typeof d.raiseHand === "boolean" ? null : "missing raise_hand";
     }
     if (req.kind === "witch_act") {
       const w = req.witch!;
@@ -274,6 +277,8 @@ export class Game {
         return { speech: "..." };
       case "witch_act":
         return { action: "none" };
+      case "raise_hand":
+        return { raiseHand: false };
       default:
         return { target: req.allowNone ? null : this.rng.pick(req.options ?? []) };
     }
@@ -355,17 +360,14 @@ export class Game {
 
     // 2. Wolves: private chat, then each wolf votes
     const wolves = this.alive().filter((p) => p.team === "wolves");
-    for (let round = 0; round < this.rules.wolfChatRounds && wolves.length > 1; round++) {
-      for (const w of wolves) {
-        const d = await this.ask(w.id, {
-          kind: "wolf_chat",
-          day: this.day,
-          prompt: "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.",
-        });
-        this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(w.id), text: d.speech ?? "" }), {
-          actor: w.id,
-          data: { speech: d.speech },
-        });
+    if (wolves.length > 1) {
+      for (let round = 0; round < this.rules.wolfChatRounds; round++) {
+        for (const w of wolves) await this.wolfSpeech(w.id, "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.");
+      }
+      if (this.rules.wolfChatRounds > 0) {
+        await this.followUps(wolves, "wolves", (id) =>
+          this.wolfSpeech(id, "You asked to add something in the wolves' private chat. Say it now. Only wolves see this."),
+        );
       }
     }
     const killOptions = this.alive().filter((p) => p.team !== "wolves").map((p) => p.id);
@@ -534,6 +536,70 @@ export class Game {
     if (this.get(d.target).role === "hunter" && !this.checkWin()) await this.hunterShot(d.target);
   }
 
+  private async daySpeech(id: PlayerId, prompt: string, extra: Record<string, unknown> = {}) {
+    const d = await this.ask(id, { kind: "speak", day: this.day, prompt });
+    this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), {
+      actor: id,
+      data: { speech: d.speech, ...extra },
+    });
+  }
+
+  private async wolfSpeech(id: PlayerId, prompt: string) {
+    const d = await this.ask(id, { kind: "wolf_chat", day: this.day, prompt });
+    this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(id), text: d.speech ?? "" }), {
+      actor: id,
+      data: { speech: d.speech },
+    });
+  }
+
+  /**
+   * Follow-up rounds for one conversation. After the set rounds, every player who can
+   * speak here is asked (all at once) whether they want to add something. Those who
+   * raise a hand speak in seat order, each spending one say-round token when tokens
+   * are limited. Repeats until nobody raises a hand or the round cap is reached.
+   * Tokens are per conversation: a new Map is made for each call.
+   */
+  private async followUps(order: PlayerState[], channel: "day" | "wolves", speak: (id: PlayerId) => Promise<void>) {
+    if (!this.rules.followUps) return;
+    const limited = this.rules.sayTokens > 0;
+    const tokens = new Map(order.map((p) => [p.id, this.rules.sayTokens]));
+    const visibility = channel === "wolves" ? WOLVES : PUBLIC;
+    for (let round = 0; round < this.rules.maxFollowUpRounds; round++) {
+      const eligible = order.filter((p) => p.alive && (!limited || (tokens.get(p.id) ?? 0) > 0));
+      if (!eligible.length) break;
+      const answers = await Promise.all(
+        eligible.map(async (p) => {
+          const left = limited ? tokens.get(p.id)! : null;
+          const d = await this.ask(p.id, {
+            kind: "raise_hand",
+            day: this.day,
+            prompt:
+              (channel === "wolves"
+                ? "The wolves' chat round is over. Do you want to add something before the wolves vote?"
+                : "The discussion round is over. Do you want to add something before the vote?") +
+              " Only ask if you have something new to say." +
+              (left !== null ? ` You can speak ${left} more time${left === 1 ? "" : "s"} in this conversation.` : ""),
+            tokensLeft: left,
+          });
+          return { id: p.id, raise: d.raiseHand === true };
+        }),
+      );
+      const hands = answers.filter((a) => a.raise).map((a) => a.id);
+      this.emit(
+        "hands_raised",
+        visibility,
+        hands.length ? this.t("hands_raised", { names: hands.map((id) => this.label(id)).join(", ") }) : this.t("no_hands"),
+        { data: { ids: hands, channel, round: round + 1 } },
+      );
+      if (!hands.length) break;
+      for (const id of hands) {
+        if (!this.get(id).alive) continue;
+        if (limited) tokens.set(id, (tokens.get(id) ?? 0) - 1);
+        await speak(id);
+      }
+    }
+  }
+
   private async dayPhase() {
     this.phase = "day";
     // Speaking order: start at a random living seat, go clockwise.
@@ -543,19 +609,18 @@ export class Game {
     for (let round = 0; round < this.rules.speechRounds; round++) {
       for (const p of order) {
         if (!p.alive) continue;
-        const d = await this.ask(p.id, {
-          kind: "speak",
-          day: this.day,
-          prompt:
-            round === 0
-              ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
-              : "Second round of discussion. Respond to what others said.",
-        });
-        this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(p.id), text: d.speech ?? "" }), {
-          actor: p.id,
-          data: { speech: d.speech },
-        });
+        await this.daySpeech(
+          p.id,
+          round === 0
+            ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
+            : "Another round of discussion. Respond to what others said.",
+        );
       }
+    }
+    if (this.rules.speechRounds > 0) {
+      await this.followUps(order, "day", (id) =>
+        this.daySpeech(id, "You asked to add something to the day discussion. Say it now. Everyone alive will hear you."),
+      );
     }
 
     this.phase = "vote";

@@ -21,6 +21,8 @@ export function defaultMove(_view: PlayerView, req: DecisionRequest): Decision {
       return { speech: "..." };
     case "witch_act":
       return { action: "none" };
+    case "raise_hand":
+      return { raiseHand: false };
     case "wolf_kill":
     case "seer_check":
       return { target: req.options![0]! };

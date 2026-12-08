@@ -28,6 +28,9 @@ export class ScriptedAgent implements Agent {
           return { decision: { speech: `I am the Seer. ${last.target} is ${last.wolf ? "a wolf" : "good"}.`, thinking: "Share my check." } };
         }
         return { decision: { speech: `I am ${view.me.name}. I have nothing certain yet.`, thinking: "Stay quiet." } };
+      case "raise_hand":
+        // Speak up again now and then; the seer more often once they have a result.
+        return { decision: { raiseHand: this.rng.next() < (view.me.role === "seer" && checks.length ? 0.4 : 0.15) } };
       case "last_words":
         return { decision: { speech: "Good luck, everyone." } };
       case "wolf_chat":

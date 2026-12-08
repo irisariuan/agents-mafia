@@ -33,6 +33,8 @@ Options for play and batch:
   --bots                 Use scripted bots for every seat (no API keys needed)
   --seed <n>             Random seed, for replays
   --rule <key=value>     Override a rule, e.g. --rule winCondition=parity --rule deathReveal=role
+  --say-tokens <n>       Extra speeches each player may make per conversation (0 = no limit)
+  --no-follow-ups        Don't ask players if they want to say more after each round
   --out <dir>            Where to save the game log (default games/)
   --show-private         Also print wolf chat, night actions and private results
   --show-brains          Also print each player's private reasoning
@@ -66,7 +68,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -100,7 +102,11 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
     models: args.flags.model,
     bots: args.has("bots"),
     seed: args.one("seed") ? Number(args.one("seed")) : undefined,
-    rules: parseRuleOverrides(args.flags.rule),
+    rules: {
+      ...parseRuleOverrides(args.flags.rule),
+      ...(args.one("say-tokens") !== undefined ? { sayTokens: Number(args.one("say-tokens")) } : {}),
+      ...(args.has("no-follow-ups") ? { followUps: false } : {}),
+    },
   };
 }
 
