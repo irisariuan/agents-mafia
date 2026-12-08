@@ -973,6 +973,8 @@ export function LogBox({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(follow);
+  /** The scroll position at the last scroll event: only a move up can take the reader off the end. */
+  const lastTop = useRef(0);
   const frame = useRef(0);
   // The speaking block slides up when it appears (none of it with reduced motion). When a speech ends,
   // its finished line in the log flies from where the speech was being written to where it lands.
@@ -1062,8 +1064,8 @@ export function LogBox({
   };
   useEffect(() => report(), [count]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  // New lines, and speeches growing at the bottom, keep a reader who was at the end there.
-  useEffect(() => {
+  // New lines, and speeches growing at the bottom, keep a reader who was at the end there (before paint).
+  useLayoutEffect(() => {
     const el = ref.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
   });
@@ -1078,7 +1080,11 @@ export function LogBox({
       data-count={count}
       onScroll={(e) => {
         const el = e.currentTarget;
-        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        // A scroll event can arrive after more text has grown the log (the reader is then short of the
+        // new end without having moved), so moving down or staying put keeps a following reader following.
+        const near = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        atEnd.current = near || (atEnd.current && el.scrollTop >= lastTop.current - 1);
+        lastTop.current = el.scrollTop;
         report();
       }}
     >
