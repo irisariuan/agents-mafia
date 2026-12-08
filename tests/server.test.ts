@@ -223,7 +223,7 @@ describe("rooms", () => {
 describe("memories in rooms", () => {
   test("each room collects end-of-game lessons with the server's memory settings", async () => {
     const store = new MemoryStore(null);
-    const server = new RoomServer({ overrides: { bots: true }, open: true, memory: { store, settings: { agents: 2, each: 1 }, reflect: true } });
+    const server = new RoomServer({ overrides: { bots: true }, open: true, memory: { store, settings: { agents: 2, each: 1 }, writers: 3 } });
     const made = (await call(server, "/api/rooms", { preset: "6", humanSeats: 1, name: "Ann" })).data;
     const room = server.get(made.code)!;
     await call(server, `/api/rooms/${made.code}/settings`, { turnSeconds: 0 }, { host: made.hostKey });
@@ -234,6 +234,24 @@ describe("memories in rooms", () => {
     expect(final.reflecting).toBe(false);
     // Scripted bots can't write lessons, so none are saved, but the room asked for them.
     expect(Array.isArray(final.result.reflections)).toBe(true);
+  });
+});
+
+describe("memory writers setting", () => {
+  test("defaults to the server's count; the host can change it from 0 to all", async () => {
+    const store = new MemoryStore(null);
+    const server = new RoomServer({ overrides: { bots: true }, open: true, memory: { store, settings: { agents: 0, each: 1 }, writers: 2 } });
+    const made = (await call(server, "/api/rooms", { preset: "6", humanSeats: 1, name: "Ann" })).data;
+    const room = server.get(made.code)!;
+    expect(room.settings.memoryWriters).toBe(2);
+    expect((await call(server, `/api/rooms/${made.code}/settings`, { memoryWriters: 999 }, { host: made.hostKey })).status).toBe(200);
+    expect(room.settings.memoryWriters).toBe(999);
+    expect((await call(server, `/api/rooms/${made.code}/settings`, { memoryWriters: -1 }, { host: made.hostKey })).status).toBe(400);
+    expect((await call(server, `/api/rooms/${made.code}/settings`, { memoryWriters: 0, turnSeconds: 0 }, { host: made.hostKey })).status).toBe(200);
+    room.start();
+    await autoPlay(server, made.code, made.token, () => room.status === "over");
+    const final = (await call(server, `/api/rooms/${made.code}/state`, undefined, { token: made.token })).data;
+    expect(final.result.reflections).toBeUndefined();
   });
 });
 

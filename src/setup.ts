@@ -173,3 +173,18 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
   const game = new Game({ roles, rules, agents, names, seed, memories });
   return { game, registry, seats: agents.map((a) => a.label) };
 }
+
+/**
+ * An LLM agent for a seat label from a saved game ("provider/model"), to ask it for lessons afterwards.
+ * Null when the provider isn't configured here or has no key.
+ */
+export function agentFromLabel(registry: ProviderRegistry, label: string): LLMAgent | null {
+  let ref: { provider: string; model: string };
+  try {
+    ref = parseModelRef(label);
+  } catch {
+    return null;
+  }
+  if (!registry.configs[ref.provider] || !registry.hasCredentials(ref.provider)) return null;
+  return new LLMAgent({ provider: registry.get(ref.provider), model: ref.model });
+}

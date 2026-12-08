@@ -9,8 +9,10 @@ import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES } from "./engine/roles.ts";
 import type { GameEvent, Rules } from "./engine/types.ts";
 import { parseModelRef } from "./providers/registry.ts";
-import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, type MemorySettings } from "./memory.ts";
-import { buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
+import { basename } from "node:path";
+import type { GameResult } from "./engine/game.ts";
+import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, parseWriters, reflectOnReplay, replaySeats, type MemorySettings, type Reflection } from "./memory.ts";
+import { agentFromLabel, buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
 
 const HELP = `werewolf - a Werewolf (Mafia) game played by LLM agents
 
@@ -27,6 +29,7 @@ Commands:
   roles       Show all roles
   languages   Show language codes for --language
   memories    List saved experience memories (--clear to delete them all, --delete <id> for one)
+  reflect     Write lessons from a finished game's log: reflect <file> [--memory-writers <n|all>] [--player P3]
 
 Options for play and batch:
   --config <file>        Game config (JSON). See configs/
@@ -53,8 +56,9 @@ Options for play and batch:
   --quiet                Print only the result
   --memories <n>         Give saved lessons from past games to n randomly chosen AI players (default 0)
   --memories-each <n>    How many lessons each of them gets (default 3)
-  --no-reflect           Don't ask agents for lessons when the game ends (by default the winners'
-                         MVP and two random AI players each write one, saved to the memory file)
+  --memory-writers <n|all>  How many AI players write lessons when the game ends (default 3; 0 for none).
+                         The winners' MVP comes first, the rest are random. Saved to the memory file.
+  --no-reflect           Same as --memory-writers 0
   --memory-file <file>   Where memories are kept (default memories.local.json)
   -n <count>             Games to play (batch only, default 100)
 
@@ -179,6 +183,20 @@ function terminalFailureHandler(): ((f: HostFailure) => Promise<FailureChoice>) 
   };
 }
 
+function memoryWriters(args: ReturnType<typeof parseArgs>): number {
+  if (args.has("no-reflect")) return 0;
+  return parseWriters(args.one("memory-writers"));
+}
+
+function printReflections(result: GameResult, reflections: Reflection[], path: string | null) {
+  if (!reflections.length) return;
+  console.log(`\n${COLORS.bold}Lessons saved to ${path}${COLORS.reset}`);
+  for (const r of reflections) {
+    const p = result.players.find((x) => x.id === r.player)!;
+    console.log(`${COLORS.bold}${p.name} (${p.id}) ${p.role}${r.pickedAs === "winner" ? ", winners' pick" : ""}${COLORS.reset}: ${r.lesson ?? `${COLORS.red}no lesson (${r.error})`}${COLORS.reset}`);
+  }
+}
+
 function memorySettings(args: ReturnType<typeof parseArgs>): MemorySettings {
   const n = (k: string, def: number) => {
     const v = args.one(k);
@@ -208,8 +226,8 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   const config = await loadConfig(args.one("config"));
   const o = overridesFrom(args);
   const settings = memorySettings(args);
-  const reflect = !args.has("no-reflect");
-  const store = settings.agents > 0 || reflect ? await memoryStore(args) : undefined;
+  const writers = memoryWriters(args);
+  const store = settings.agents > 0 || writers > 0 ? await memoryStore(args) : undefined;
   if (store && settings.agents > 0) o.memories = { pool: store.list(), settings };
   const { game, registry, seats } = buildGame(config, o);
   const quiet = args.has("quiet");
@@ -240,15 +258,11 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
     const given = Object.entries(result.memoriesGiven);
     console.log(`${COLORS.dim}Memories handed out: ${given.map(([id, m]) => `${id} got ${m.length}`).join(", ")}${COLORS.reset}`);
   }
-  if (reflect && store) {
-    result.reflections = await collectReflections(game, result, store);
-    if (!quiet && result.reflections.length) {
-      console.log(`\n${COLORS.bold}Lessons saved to ${store.path}${COLORS.reset}`);
-      for (const r of result.reflections) {
-        const p = result.players.find((x) => x.id === r.player)!;
-        console.log(`${COLORS.bold}${p.name} (${p.id}) ${p.role}${r.pickedAs === "winner" ? ", winners' pick" : ""}${COLORS.reset}: ${r.lesson ?? `${COLORS.red}no lesson (${r.error})`}${COLORS.reset}`);
-      }
-    }
+  const outDir = args.one("out") ?? "games";
+  const file = `${outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
+  if (writers > 0 && store) {
+    result.reflections = await collectReflections(game, result, store, { writers, source: basename(file) });
+    if (!quiet) printReflections(result, result.reflections, store.path);
   }
 
   if (args.has("show-brains")) {
@@ -263,9 +277,7 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
     }
   }
 
-  const outDir = args.one("out") ?? "games";
   await mkdir(outDir, { recursive: true });
-  const file = `${outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
   await Bun.write(file, JSON.stringify(result, null, 2));
   const tokens = Object.values(result.brains).flatMap((b) => b.entries).reduce(
     (acc, e) => ({ in: acc.in + (e.usage?.inputTokens ?? 0), out: acc.out + (e.usage?.outputTokens ?? 0) }),
@@ -307,7 +319,7 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
   // Rooms people create later use the same models and rules, but pick their own table size and language.
   const { preset: _p, players: _n, roles: _r, language: _l, seed: _s, ...roomOverrides } = overrides;
   // Every room on this server hands out and collects memories the same way.
-  const memory = { store: await memoryStore(args), settings: memorySettings(args), reflect: !args.has("no-reflect") };
+  const memory = { store: await memoryStore(args), settings: memorySettings(args), writers: memoryWriters(args) };
   const server = new RoomServer({
     config,
     overrides: roomOverrides,
@@ -437,6 +449,33 @@ async function cmdMemories(args: ReturnType<typeof parseArgs>) {
   console.log(`\n${store.size} memories in ${store.path}.`);
 }
 
+async function cmdReflect(args: ReturnType<typeof parseArgs>) {
+  const path = args.positional[1];
+  if (!path) throw new Error("Usage: werewolf reflect <game log file> [--memory-writers <n|all>] [--player P3 ...]");
+  const f = Bun.file(path);
+  if (!(await f.exists())) throw new Error(`No such file: ${path}`);
+  const result = (await f.json()) as GameResult;
+  const store = await memoryStore(args);
+  const registry = makeRegistry(await loadConfig(args.one("config")));
+  const agentFor = (label: string) => agentFromLabel(registry, label);
+  const source = basename(path);
+  const seats = replaySeats(result, store, source, agentFor);
+  const players = args.flags.player?.map((p) => p.trim().toUpperCase());
+  if (!players && !args.one("memory-writers")) {
+    // Show who can be asked before spending anything.
+    for (const s of seats) {
+      const why = s.reason === "done" ? "already wrote a lesson" : s.reason === "not-ai" ? "not an AI player" : s.reason === "no-key" ? "no API key for this provider" : "can be asked";
+      console.log(`${s.id} ${s.name.padEnd(10)} ${s.role.padEnd(9)} ${s.model.padEnd(36)} ${why}`);
+    }
+    console.log(`\nAdd --memory-writers <n|all> (the winners' MVP first, then random), or --player <id> for specific seats.`);
+    return;
+  }
+  const reflections = await reflectOnReplay(result, store, agentFor, { source, ...(players ? { players } : { writers: memoryWriters(args) }) });
+  if (!reflections.length) return console.log("Nobody new to ask: every AI player that can be asked has already written a lesson for this game.");
+  await Bun.write(path, JSON.stringify(result, null, 2));
+  printReflections(result, reflections, store.path);
+}
+
 function cmdLanguages() {
   for (const [code, name] of Object.entries(LANGUAGES)) {
     console.log(`${code.padEnd(6)} ${name}${hasModeratorTranslation(code) ? "" : `  ${COLORS.dim}(moderator in English)${COLORS.reset}`}`);
@@ -467,6 +506,8 @@ async function main() {
       return cmdLanguages();
     case "memories":
       return cmdMemories(args);
+    case "reflect":
+      return cmdReflect(args);
     case "check": {
       // Validate a setup without playing.
       const config = await loadConfig(args.one("config"));
