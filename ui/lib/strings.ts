@@ -1,4 +1,5 @@
 import { ROLE_UI } from "./strings-roles.ts";
+import { SHERIFF_UI } from "./strings-sheriff.ts";
 
 // Interface strings for the browser pages, by interface language. The game's own language (what agents speak) is chosen separately.
 export const UI: Record<string, Record<string, string>> = {
@@ -1821,4 +1822,4 @@ export const UI: Record<string, Record<string, string>> = {
   },
 };
 
-for (const [lang, table] of Object.entries(ROLE_UI)) Object.assign((UI[lang] ??= {}), table);
+for (const extra of [ROLE_UI, SHERIFF_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);

@@ -57,6 +57,8 @@ export interface Rules {
   maxFollowUpRounds: number;
   /** Day votes are secret: everyone sees only the tally; each voter sees their own vote. The moderator and the replay see all. */
   anonymousVotes: boolean;
+  /** Sheriff election on day 1: candidates campaign, may withdraw, the others vote. The sheriff's day vote counts 1.5, they pick the speaking direction and speak last, and they pass or tear up the badge when they die. */
+  sheriff: boolean;
   /** Show every player's remaining say tokens to everyone in the conversation. Off: each player sees only their own. */
   showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */
@@ -111,6 +113,12 @@ export type EventType =
   | "knight_duel"
   | "white_wolf_explode"
   | "gravekeeper_result"
+  | "sheriff_candidates"
+  | "sheriff_withdraw"
+  | "sheriff_vote"
+  | "sheriff_result"
+  | "sheriff_order"
+  | "badge"
   | "interrupted"
   | "hands_raised"
   | "game_over"
@@ -141,6 +149,8 @@ export interface PublicPlayer extends PlayerInfo {
   /** Set only when deathReveal shows it, or for a revealed idiot. */
   revealed?: string;
   canVote: boolean;
+  /** Holds the sheriff's badge. */
+  sheriff?: boolean;
 }
 
 export type DecisionKind =
@@ -158,6 +168,11 @@ export type DecisionKind =
   | "cupid_link"
   | "knight_duel"
   | "white_wolf_explode"
+  | "sheriff_run"
+  | "sheriff_withdraw"
+  | "sheriff_vote"
+  | "sheriff_order"
+  | "sheriff_pass"
   | "last_words";
 
 /** A request from the moderator to one player. */
@@ -201,6 +216,12 @@ export interface Decision {
   speech?: string;
   /** Chosen target, or null for none. */
   target?: PlayerId | null;
+  /** sheriff_run: true to run for sheriff. */
+  run?: boolean;
+  /** sheriff_withdraw: true to drop out of the race. */
+  withdraw?: boolean;
+  /** sheriff_order: which way the day discussion goes round the table. */
+  direction?: "clockwise" | "counterclockwise";
   /** Cupid only: the second lover. */
   target2?: PlayerId | null;
   /** Witch only. */

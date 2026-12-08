@@ -15,6 +15,7 @@ import {
   StreamLines,
   type Failure,
   type Player,
+  Badge,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { getLang, langTag, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
@@ -284,7 +285,7 @@ const gameLang = (state: any) => (state && state.language ? langTag(state.langua
 function Home({ server, setError }: { server: any; setError: (e: string) => void }) {
   const canCreate = server && (server.open || createKey);
   const [roomCode, setRoomCode] = useState("");
-  const [f, setF] = useState({ name: "", preset: "9", humans: "2", language: getLang(), turn: "300", spectators: true, anonymous: false });
+  const [f, setF] = useState({ name: "", preset: "9", humans: "2", language: getLang(), turn: "300", spectators: true, anonymous: false, sheriff: false });
   const set = (k: keyof typeof f, v: any) => setF((x) => ({ ...x, [k]: v }));
   return (
     <Center>
@@ -333,6 +334,7 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
               turnSeconds: Number(f.turn),
               allowSpectators: f.spectators,
               anonymousVotes: f.anonymous,
+              sheriff: f.sheriff,
             });
             saveAuth(r.code, { token: r.token, hostKey: r.hostKey });
             location.href = "/r/" + r.code;
@@ -385,6 +387,11 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
             <div className="field">
               <label>
                 <input type="checkbox" id="newAnon" checked={f.anonymous} onChange={(e) => set("anonymous", e.target.checked)} /> {t("rule_anonymousVotes")}
+              </label>
+            </div>
+            <div className="field">
+              <label>
+                <input type="checkbox" id="newSheriff" checked={f.sheriff} onChange={(e) => set("sheriff", e.target.checked)} /> {t("rule_sheriff")}
               </label>
             </div>
             <button className="btn-primary" type="submit">
@@ -625,7 +632,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const canStart = state.status === "lobby";
   const invite = inviteUrl(server);
@@ -695,6 +702,11 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
       <div className="field">
         <label>
           <input type="checkbox" id="setAnon" checked={!!s.anonymousVotes} onChange={(e) => set("anonymousVotes", e.target.checked)} /> {t("rule_anonymousVotes")}
+        </label>
+      </div>
+      <div className="field">
+        <label>
+          <input type="checkbox" id="setSheriff" checked={!!s.sheriff} onChange={(e) => set("sheriff", e.target.checked)} /> {t("rule_sheriff")}
         </label>
       </div>
       {state.memories ? (
@@ -830,6 +842,7 @@ function Game(props: Ctx) {
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === me.id ? "text-accent" : ""}`}>
                   <PlayerMark id={p.id} />
                   {p.name} ({p.id}){p.id === me.id ? ` · ${t("you")}` : ""}
+                  {p.sheriff ? <Badge /> : null}
                   {p.id !== me.id && offline.has(p.name) ? (
                     <>
                       {" · "}
@@ -991,6 +1004,22 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         </div>
       </>
     );
+  } else if (r.kind === "sheriff_run" || r.kind === "sheriff_withdraw" || r.kind === "sheriff_order") {
+    const pairs: [string, Record<string, unknown>][] =
+      r.kind === "sheriff_run"
+        ? [["runForSheriff", { run: true }], ["dontRun", { run: false }]]
+        : r.kind === "sheriff_withdraw"
+          ? [["stayInRace", { withdraw: false }], ["withdrawRace", { withdraw: true }]]
+          : [["clockwise", { direction: "clockwise" }], ["counterclockwise", { direction: "counterclockwise" }]];
+    body = (
+      <div className={choices}>
+        {pairs.map(([label, d], i) => (
+          <button key={label} className={i === 0 ? "btn-primary" : ""} disabled={busy} onClick={() => act(d)}>
+            {t(label)}
+          </button>
+        ))}
+      </div>
+    );
   } else if (r.kind === "cupid_link") {
     // Cupid picks two different players: toggle buttons, then confirm.
     const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < 2 ? [...p, id] : p));
@@ -1045,7 +1074,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         ))}
         {r.allowNone ? (
           <button disabled={busy} onClick={() => act({ target: "none" })}>
-            {t("none")}
+            {r.kind === "sheriff_pass" ? t("tearBadge") : t("none")}
           </button>
         ) : null}
       </div>
