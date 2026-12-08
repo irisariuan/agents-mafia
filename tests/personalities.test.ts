@@ -25,9 +25,10 @@ const agents = (n: number) => Array.from({ length: n }, () => new ScriptAgent(de
 const LIAR = SPEAKING_STYLES.find((s) => s.startsWith("habitual liar"))!;
 
 describe("personalities", () => {
-  test("the presets include a liar", () => {
-    expect(LIAR).toBeTruthy();
-    expect(defaultPersonalities().map((p) => p.text)).toContain(LIAR);
+  test("the presets include a liar (#17) and a furious arguer (#18)", () => {
+    const texts = defaultPersonalities().map((p) => p.text);
+    expect(texts[16]).toBe(LIAR);
+    expect(texts[17]).toMatch(/^furious and hot-tempered: loves to argue/);
   });
 
   test("chosen styles win, null means none, and random picks avoid the chosen ones", () => {
