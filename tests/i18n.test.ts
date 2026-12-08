@@ -67,8 +67,7 @@ describe("moderator languages", () => {
       const ph = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
       if (lang in MORE) expect({ lang, keys: Object.keys(MORE[lang]!).sort() }).toEqual({ lang, keys: [...keys].sort() });
       else expect({ lang, fallbacks: keys.filter((k) => tr(k) === en(k) && !/^\{speaker\}: \{text\}$/.test(en(k))) }).toEqual({ lang, fallbacks: [] });
-      // speech_pass_saved may also say how many say tokens ({n}) were saved.
-      for (const k of keys) expect({ lang, k, p: ph(tr(k)).filter((x) => !(k === "speech_pass_saved" && x === "{n}")) }).toEqual({ lang, k, p: ph(en(k)) });
+      for (const k of keys) expect({ lang, k, p: ph(tr(k)) }).toEqual({ lang, k, p: ph(en(k)) });
     }
   });
 
