@@ -240,7 +240,7 @@ function sayTokensText(view: PlayerView): string[] {
   if (!st) return [];
   const lines = ["# Say tokens (this conversation)"];
   const mine = st.left[view.me.id];
-  if (mine !== undefined) lines.push(`You have ${mine} of ${st.max} left.`);
+  if (mine !== undefined) lines.push(`You have ${mine} of ${st.max} left. Speaking is optional: passing a regular turn or a follow-up keeps a token for later (an interrupt is not refunded).`);
   const others = Object.entries(st.left).filter(([id]) => id !== view.me.id);
   if (others.length) lines.push(`Others: ${others.map(([id, n]) => `${playerLabel(view, id)} ${n}`).join(", ")}.`);
   return [...lines, ""];
@@ -321,7 +321,7 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
     case "speak":
     case "last_words":
     case "wolf_chat":
-      return req.longSpeechCost ? `{${base}"speech": "...", "long_speech": true | false}` : `{${base}"speech": "..."}`;
+      return `{${base}${req.canPass ? '"pass": true | false, ' : ""}"speech": "..."${req.longSpeechCost ? ', "long_speech": true | false' : ""}}`;
     case "raise_hand":
       return req.interruptCost ? `{${base}"raise_hand": true | false, "interrupt": true | false}` : `{${base}"raise_hand": true | false}`;
     case "interrupt":
@@ -355,6 +355,13 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
       };
   const required = minimal ? [] : ["assessment", "notes"];
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
+    if (req.canPass) {
+      props.pass = {
+        type: "boolean",
+        description: `true to say nothing this turn${req.passSaves ? ` and keep ${req.passSaves} say token(s) for later in this conversation` : ""} (then leave speech empty); false to speak.`,
+      };
+      required.push("pass");
+    }
     props.speech = { type: "string", description: "What you say out loud, in casual spoken words like a person at the table. No lists or headings." };
     required.push("speech");
     if (req.longSpeechCost) {

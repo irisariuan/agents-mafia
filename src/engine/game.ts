@@ -28,11 +28,20 @@ import type {
 /** Anything that can play a seat: an LLM agent, a scripted bot, a test double. */
 
 /** One conversation: a day's discussion or a night's wolf chat. Say tokens live here. */
+/** The prompt's note on passing a speech. */
+function passText(saves: number): string {
+  return saves
+    ? ` If you have nothing useful to add, you may set "pass" to true to say nothing this turn and keep ${saves} say token${saves === 1 ? "" : "s"} for later in this conversation.`
+    : ' If you have nothing useful to add, you may set "pass" to true to say nothing.';
+}
+
 interface Conversation {
   order: PlayerState[];
   channel: "day" | "wolves";
   limited: boolean;
   tokens: Map<PlayerId, number>;
+  /** Say tokens a pass on the current turn gives back: 1 for a regular turn or a follow-up, 0 for an interrupt. */
+  passSaves: number;
 }
 
 export interface Agent {
@@ -532,7 +541,7 @@ export class Game {
       thinking: decision.thinking,
       nativeThinking: decision.nativeThinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), ...(decision.run !== undefined ? { run: decision.run } : {}), ...(decision.destruct !== undefined ? { destruct: decision.destruct } : {}), ...(decision.withdraw !== undefined ? { withdraw: decision.withdraw } : {}), ...(decision.direction ? { direction: decision.direction } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
+      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), ...(decision.run !== undefined ? { run: decision.run } : {}), ...(decision.destruct !== undefined ? { destruct: decision.destruct } : {}), ...(decision.withdraw !== undefined ? { withdraw: decision.withdraw } : {}), ...(decision.direction ? { direction: decision.direction } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech, ...(decision.pass ? { pass: true } : {}) },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -546,6 +555,7 @@ export class Game {
   checkDecision(req: DecisionRequest, d: Decision): string | null {
     const needsSpeech: DecisionKind[] = ["speak", "last_words", "wolf_chat"];
     if (needsSpeech.includes(req.kind)) {
+      if (req.canPass && d.pass === true) return null;
       if (typeof d.speech !== "string" || !d.speech.trim()) return "missing speech";
       return null;
     }
@@ -1019,9 +1029,14 @@ export class Game {
     const d = await this.ask(id, {
       kind: "last_words",
       day: this.day,
-      prompt: "You have died. Give your last words to the players still alive.",
+      prompt: "You have died. Give your last words to the players still alive." + passText(0),
       promptKey: "prompt_last_words",
+      canPass: true,
     });
+    if (d.pass === true) {
+      this.emit("speech_pass", PUBLIC, this.t("last_words_pass", { name: this.label(id) }), { actor: id, data: { lastWords: true } });
+      return;
+    }
     this.emit("last_words", PUBLIC, this.t("last_words", { speaker: this.label(id), text: d.speech ?? "" }), {
       actor: id,
       data: { speech: d.speech },
@@ -1057,47 +1072,69 @@ export class Game {
     await this.deathTriggers(deaths);
   }
 
-  private async daySpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}) {
-    const { speech, long } = await this.speech("speak", id, prompt, promptKey);
+  /** One public speech, or a pass. Returns true if the player spoke. */
+  private async daySpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}): Promise<boolean> {
+    const { speech, long, passed } = await this.speech("speak", id, prompt, promptKey);
+    if (passed) return false;
     this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: speech }), {
       actor: id,
       data: { speech, ...(long ? { long: true } : {}), ...extra },
     });
+    return true;
   }
 
-  private async wolfSpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}) {
-    const { speech, long } = await this.speech("wolf_chat", id, prompt, promptKey);
+  /** One speech in the wolves' chat, or a pass. Returns true if the wolf spoke. */
+  private async wolfSpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}): Promise<boolean> {
+    const { speech, long, passed } = await this.speech("wolf_chat", id, prompt, promptKey);
+    if (passed) return false;
     this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(id), text: speech }), {
       actor: id,
       data: { speech, ...(long ? { long: true } : {}), ...extra },
     });
+    return true;
   }
 
   /**
    * Ask for one speech in the current conversation. With say tokens limited, a player who can
    * afford `longSpeechCost` more tokens may make this a long speech: double the length limit.
    * The cost is on top of whatever this turn already cost (a follow-up or an interrupt).
+   * Any speech may be passed. With say tokens limited, passing a regular turn saves one token
+   * for later in the conversation, and passing a follow-up gives back the token it cost; an
+   * interrupt is not given back. The pass is announced to the same audience as the speech.
    */
-  private async speech(kind: "speak" | "wolf_chat", id: PlayerId, prompt: string, promptKey: string): Promise<{ speech: string; long: boolean }> {
+  private async speech(kind: "speak" | "wolf_chat", id: PlayerId, prompt: string, promptKey: string): Promise<{ speech: string; long: boolean; passed: boolean }> {
     const conv = this.currentConv;
     const cost = this.rules.longSpeechCost;
     const max = this.rules.maxSpeechChars;
     const left = conv?.limited ? (conv.tokens.get(id) ?? 0) : null;
     const canLong = conv !== null && left !== null && cost > 0 && left >= cost;
+    const saves = conv?.limited ? conv.passSaves : 0;
     const d = await this.ask(id, {
       kind,
       day: this.day,
       prompt:
         prompt +
         ` Keep it under ${max} characters.` +
-        (canLong ? ` Or set "long_speech" to true to spend ${cost} of your ${left} say token${left === 1 ? "" : "s"} and use up to ${max * 2} characters.` : ""),
+        (canLong ? ` Or set "long_speech" to true to spend ${cost} of your ${left} say token${left === 1 ? "" : "s"} and use up to ${max * 2} characters.` : "") +
+        passText(saves),
       promptKey,
       maxChars: max,
+      canPass: true,
+      ...(saves ? { passSaves: saves } : {}),
       ...(canLong ? { longSpeechCost: cost, tokensLeft: left } : {}),
     });
+    if (d.pass === true) {
+      if (saves) conv!.tokens.set(id, (conv!.tokens.get(id) ?? 0) + saves);
+      const wolves = kind === "wolf_chat";
+      this.emit("speech_pass", wolves ? WOLVES : PUBLIC, this.t(saves ? "speech_pass_saved" : "speech_pass", { name: this.label(id), n: saves }), {
+        actor: id,
+        data: { channel: wolves ? "wolves" : "day", ...(saves ? { saved: saves } : {}) },
+      });
+      return { speech: "", long: false, passed: true };
+    }
     const long = canLong && d.longSpeech === true;
     if (long) conv!.tokens.set(id, left! - cost);
-    return { speech: d.speech ?? "", long };
+    return { speech: d.speech ?? "", long, passed: false };
   }
 
   /**
@@ -1108,7 +1145,7 @@ export class Game {
    * `interruptCost` tokens and speak before everyone who only raised a hand. Repeats until nobody raises a hand or the round cap is reached.
    * Tokens are per conversation (see conversation()); interrupts after speeches draw on the same tokens.
    */
-  private async followUps(conv: Conversation, speak: (id: PlayerId) => Promise<void>) {
+  private async followUps(conv: Conversation, speak: (id: PlayerId) => Promise<boolean>) {
     if (!this.rules.followUps) return;
     const { order, channel, tokens, limited } = conv;
     const visibility = channel === "wolves" ? WOLVES : PUBLIC;
@@ -1155,14 +1192,16 @@ export class Game {
       for (const id of hands) {
         if (!this.present(this.get(id))) continue;
         if (limited) tokens.set(id, (tokens.get(id) ?? 0) - (interrupters.includes(id) ? this.rules.interruptCost : 1));
+        conv.passSaves = interrupters.includes(id) ? 0 : 1;
         await this.say(conv, id, () => speak(id));
+        conv.passSaves = 1;
       }
     }
   }
 
   /** Start a conversation (one day's discussion or one night's wolf chat). Say tokens reset here. */
   private conversation(order: PlayerState[], channel: "day" | "wolves"): Conversation {
-    return (this.currentConv = { order, channel, limited: this.rules.sayTokens > 0, tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])) });
+    return (this.currentConv = { order, channel, limited: this.rules.sayTokens > 0, tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])), passSaves: 1 });
   }
 
   /**
@@ -1172,8 +1211,9 @@ export class Game {
    * pay the cost and speak in seat order; after them, the others get the same chance again.
    * Only runs when say tokens are limited and interruptCost > 0, so it always ends.
    */
-  private async say(conv: Conversation, id: PlayerId, speech: () => Promise<void>) {
-    await speech();
+  private async say(conv: Conversation, id: PlayerId, speech: () => Promise<boolean>) {
+    // A pass adds nothing to react to, so nobody is asked whether to interrupt it.
+    if (!(await speech())) return;
     const cost = this.rules.interruptCost;
     if (!conv.limited || cost <= 0) return;
     let last = id;
@@ -1205,16 +1245,23 @@ export class Game {
       this.emit("interrupted", conv.channel === "wolves" ? WOLVES : PUBLIC, this.t("interrupting", { names: ids.map((x) => this.label(x)).join(", ") }), {
         data: { ids, after: last, channel: conv.channel },
       });
+      let spoke = false;
       for (const x of ids) {
         if (!this.present(this.get(x))) continue;
         conv.tokens.set(x, (conv.tokens.get(x) ?? 0) - cost);
-        if (conv.channel === "wolves") {
-          await this.wolfSpeech(x, "You interrupted in the wolves' private chat. Say it now. Only wolves see this.", "prompt_interrupt_speak_wolves", { interrupt: true });
-        } else {
-          await this.daySpeech(x, "You interrupted the day discussion. Say it now. Everyone alive will hear you.", "prompt_interrupt_speak_day", { interrupt: true });
+        // An interrupt is paid up front and a pass doesn't give it back.
+        conv.passSaves = 0;
+        const said =
+          conv.channel === "wolves"
+            ? await this.wolfSpeech(x, "You interrupted in the wolves' private chat. Say it now. Only wolves see this.", "prompt_interrupt_speak_wolves", { interrupt: true })
+            : await this.daySpeech(x, "You interrupted the day discussion. Say it now. Everyone alive will hear you.", "prompt_interrupt_speak_day", { interrupt: true });
+        conv.passSaves = 1;
+        if (said) {
+          last = x;
+          spoke = true;
         }
-        last = x;
       }
+      if (!spoke) return;
     }
   }
 
@@ -1474,13 +1521,7 @@ export class Game {
     if (outcome.tied.length > 1) {
       this.emit("phase", PUBLIC, this.t("revote_begins", { names: outcome.tied.map((id) => this.label(id)).join(", ") }));
       for (const id of outcome.tied) {
-        const d = await this.ask(id, {
-          kind: "speak",
-          day: this.day,
-          prompt: "You are tied in the vote. Make your case before the revote.",
-          promptKey: "prompt_speak_tie",
-        });
-        this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), { actor: id, data: { speech: d.speech, tie: true } });
+        await this.daySpeech(id, "You are tied in the vote. Make your case before the revote.", "prompt_speak_tie", { tie: true });
       }
       candidates = outcome.tied;
       outcome = await this.vote(candidates);
