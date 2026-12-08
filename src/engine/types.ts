@@ -168,8 +168,10 @@ export interface DecisionRequest {
 }
 
 export interface Decision {
-  /** Private reasoning. Goes to the brain log only. */
+  /** The agent's private assessment (asked for as `assessment`). Goes to the brain log only. */
   thinking?: string;
+  /** The API's own thinking summary, if the seat asked for it. Brain log only. */
+  nativeThinking?: string;
   /** Updated private notebook. Replaces the previous notebook. */
   notes?: string;
   /** Words said to the audience of this decision (public chat or wolf channel). */
@@ -211,6 +213,8 @@ export interface BrainEntry {
   phase: Phase;
   kind: DecisionKind;
   thinking?: string;
+  /** The API's own thinking summary, when the seat has showThinking on. Brain views only. */
+  nativeThinking?: string;
   notes?: string;
   output: Decision;
   fallback?: boolean;

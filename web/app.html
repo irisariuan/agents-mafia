@@ -126,6 +126,8 @@
           <div class="field"><label for="effort" data-t="effort"></label>
             <select id="effort"><option value="" data-t="effortDefault"></option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></div>
         </div>
+        <div class="field inline"><input type="checkbox" id="nativeThinking" aria-describedby="nativeThinkingHint"><label for="nativeThinking" data-t="nativeThinking"></label></div>
+        <p class="hint" id="nativeThinkingHint" data-t="nativeThinkingHint"></p>
         <div class="field inline"><input type="checkbox" id="perSeat" aria-controls="seatList"><label for="perSeat" data-t="perSeat"></label></div>
         <div class="seats" id="seatList" hidden></div>
         <div class="field inline"><input type="checkbox" id="shuffle" checked><label for="shuffle" data-t="shuffle"></label></div>
@@ -505,6 +507,7 @@ function readForm() {
     autoStart: $("autoStart").checked,
     modelAll: seatValue($("modelAll")),
     effort: $("effort").value,
+    nativeThinking: $("nativeThinking").checked,
     perSeat: $("perSeat").checked,
     seats: [...$("seatList").querySelectorAll("select")].map(seatValue),
     shuffle: $("shuffle").checked,
@@ -528,6 +531,7 @@ function writeForm(s) {
   $("turnSeconds").value = s.turnSeconds ?? 300;
   $("autoStart").checked = !!s.autoStart;
   $("effort").value = s.effort || "";
+  $("nativeThinking").checked = !!s.nativeThinking;
   $("perSeat").checked = !!s.perSeat;
   $("shuffle").checked = s.shuffle !== false;
   $("seed").value = s.seed || "";
@@ -568,7 +572,7 @@ $("languageOther").oninput = persist;
 $("humanSeats").oninput = () => { renderSeatList(); updateCreateLabel(); persist(); };
 $("perSeat").onchange = () => { $("seatList").hidden = !$("perSeat").checked; persist(); };
 $("rules").oninput = () => { clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, 250); persist(); };
-for (const id of ["turnSeconds", "autoStart", "effort", "shuffle", "seed", "modelAllTyped", "memoryAgents", "memoriesEach", "reflect"]) $(id).addEventListener("input", persist);
+for (const id of ["turnSeconds", "autoStart", "effort", "nativeThinking", "shuffle", "seed", "modelAllTyped", "memoryAgents", "memoriesEach", "reflect"]) $(id).addEventListener("input", persist);
 $("seatList").addEventListener("input", persist);
 
 $("setupForm").onsubmit = async (e) => {
@@ -579,7 +583,8 @@ $("setupForm").onsubmit = async (e) => {
   const humans = Number($("humanSeats").value) || 0;
   const all = seatValue($("modelAll"));
   const effort = $("effort").value || undefined;
-  const seats = Array.from({ length: Math.max(0, n - humans) }, (_, i) => ({ model: $("perSeat").checked && $("seat" + i) ? seatValue($("seat" + i)) : all, effort }));
+  const showThinking = $("nativeThinking").checked;
+  const seats = Array.from({ length: Math.max(0, n - humans) }, (_, i) => ({ model: $("perSeat").checked && $("seat" + i) ? seatValue($("seat" + i)) : all, effort, showThinking }));
   const language = $("language").value === "__other" ? $("languageOther").value.trim() : $("language").value;
   try {
     const r = await api("/api/admin/game", {

@@ -4,7 +4,7 @@ A Werewolf (Mafia) game where the players are LLM agents, with seats open to rea
 
 - **Any model:** Anthropic (Messages API) and anything that speaks the OpenAI Chat Completions API: OpenAI, OpenRouter, Ollama, LM Studio, vLLM, Groq, DeepSeek and more. Mix models across seats.
 - **Model discovery:** `werewolf models` lists models from every provider through its `/v1/models` endpoint, including Anthropic's context sizes and capabilities.
-- **Two sides per agent:** a private brain (a short `assessment`, a `notes` notebook, and the model's own thinking summary where the API offers one) and a public voice (`speech`). Nobody else ever sees the brain.
+- **Two sides per agent:** a private brain (a short `assessment`, a `notes` notebook, and, if you turn it on, the model's own thinking summary from the API) and a public voice (`speech`). Nobody else ever sees the brain.
 - **Strict information isolation:** every event in the log is tagged public, wolves only, one player only, or moderator only. Each decision gets a view rebuilt from those tags, so a player only knows what their role should know.
 - **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
 - **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines and role names are translated for English, Simplified Chinese (`zh`), Traditional Chinese as used in Taiwan (`zh-TW`), Japanese (`ja`) and Korean (`ko`); for those languages agents are also told the local role names and wording (Taiwan terms for `zh-TW`, for example). The browser pages come in the same five languages.
@@ -137,6 +137,15 @@ bun run werewolf memories                              # list them (--clear, --d
 ```
 
 In the web app, the same settings are under "Experience memories" in Game setup, and the Memories section lists every lesson with buttons to delete one or clear them all.
+
+## Model thinking summaries (optional)
+
+Off by default. Turn it on with `--native-thinking`, `"showThinking": true` in a config file (for the whole game or one seat), or the checkbox under "AI players" in the web app. The brain panel and replays then show what the API itself returns:
+
+- **Anthropic:** requests `thinking: {type: "adaptive", display: "summarized"}` instead of `display: "omitted"`. Agents think adaptively either way, and thinking tokens are billed the same, so turning this on adds no cost. Redacted thinking blocks show up only as a count. Each decision is a fresh one-turn request, so thinking blocks never have to be passed back.
+- **OpenAI:** uses the Responses API with `reasoning: {summary: "auto"}`. That only works for reasoning models. Other models fall back to Chat Completions, and the fallback is remembered per model. The summary adds some output tokens. For other OpenAI-style servers, set `"responsesApi": true` on the provider if it has a Responses API. Otherwise any `reasoning_content` it sends is shown.
+
+The summary is kept separate from the agent's own `assessment` and `notes`. It never goes into the public chat, the agent's notebook, any prompt, or another player's view. Prompts never ask a model to write out its reasoning. We only show what the API sends back on its own.
 
 ## Config files
 

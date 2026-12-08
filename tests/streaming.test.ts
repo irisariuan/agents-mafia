@@ -220,12 +220,17 @@ describe("decision drafts (moderator view)", () => {
         return { text: reply, model: "m" };
       },
     };
-    const agent = new LLMAgent({ provider, model: "m" });
+    // Thinking text reaches the draft only when the seat shows thinking (off by default).
+    const agent = new LLMAgent({ provider, model: "m", showThinking: true });
     const game = new Game({ roles: PRESETS["6"]!.roles, agents: Array.from({ length: 6 }, () => agent), seed: 1 });
     const seen: { text: string; thinking: string }[] = [];
     await agent.decide(game.viewFor("P1"), { kind: "vote", day: 1, prompt: "Vote.", options: ["P2"] }, { onDraft: (d) => seen.push(d) });
     expect(seen.some((d) => d.thinking === "considering P2")).toBe(true);
     expect(seen.at(-1)!.text).toBe(reply);
+    const quiet: { text: string; thinking: string }[] = [];
+    await new LLMAgent({ provider, model: "m" }).decide(game.viewFor("P1"), { kind: "vote", day: 1, prompt: "Vote.", options: ["P2"] }, { onDraft: (d) => quiet.push(d) });
+    expect(quiet.every((d) => d.thinking === "")).toBe(true);
+    expect(quiet.at(-1)!.text).toBe(reply);
 
     const g2 = new Game({ roles: PRESETS["6"]!.roles, agents: Array.from({ length: 6 }, () => new TypingAgent()), seed: 2, rules: { maxDays: 1 } });
     const drafts: DraftStream[] = [];

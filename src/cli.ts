@@ -38,9 +38,11 @@ Options for play and batch:
   --rule <key=value>     Override a rule, e.g. --rule winCondition=parity --rule deathReveal=role
   --say-tokens <n>       Extra speeches each player may make per conversation (0 = no limit)
   --no-follow-ups        Don't ask players if they want to say more after each round
+  --native-thinking      Show each model's own thinking summary in the brain log (Anthropic,
+                         OpenAI reasoning models). Never shared with other players.
   --out <dir>            Where to save the game log (default games/)
   --show-private         Also print wolf chat, night actions and private results
-  --show-brains          Also print each player's private reasoning
+  --show-brains          Also print each player's private assessment (and thinking summary)
   --quiet                Print only the result
   --memories <n>         Give saved lessons from past games to n randomly chosen AI players (default 0)
   --memories-each <n>    How many lessons each of them gets (default 3)
@@ -83,7 +85,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "no-reflect", "clear"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "no-reflect", "clear", "native-thinking"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -116,6 +118,7 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
     language: args.one("language"),
     models: args.flags.model,
     bots: args.has("bots"),
+    showThinking: args.has("native-thinking") || undefined,
     seed: args.one("seed") ? Number(args.one("seed")) : undefined,
     rules: {
       ...parseRuleOverrides(args.flags.rule),
@@ -202,6 +205,7 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
       for (const b of result.brains[p.id]!.entries) {
         console.log(`${COLORS.dim}day ${b.day} ${b.kind}${b.fallback ? " (fallback)" : ""}${b.error ? ` error: ${b.error}` : ""}${COLORS.reset}`);
         if (b.thinking) console.log(`  ${b.thinking.replace(/\n/g, "\n  ")}`);
+        if (b.nativeThinking) console.log(`  ${COLORS.dim}[model thinking summary] ${b.nativeThinking.replace(/\n/g, "\n  ")}${COLORS.reset}`);
       }
     }
   }
