@@ -8,6 +8,8 @@
   --focus: #ffd76a; --sel: #2a2f38; --pmfg: #111;
   /* The wolf scratch on the bare panel (in dark mode it is white on seat colors). */
   --scratch: #ff1f2d;
+  /* A deep red that keeps 3:1 contrast on every seat color of the dark theme (filled chips). */
+  --scratch-on-fill: #9a0010;
   /* One color per seat (P1 = pc0 ...). Names and seat ids are always written too, so color is never the only cue. */
   --pc0: #f2a65a; --pc1: #6cb6ec; --pc2: #7fd18b; --pc3: #e58ad8; --pc4: #f07c6c; --pc5: #e8d35a;
   --pc6: #5fd3c6; --pc7: #b59cf5; --pc8: #f5a3b8; --pc9: #9ccf5f; --pc10: #7ab0ff; --pc11: #d8b48a;
@@ -275,7 +277,7 @@
   }
   /* On a filled chip (a role chip, the speaker's disc) the mark is edged in the chip's own seat color:
      red in dark mode, white in light mode. */
-  .chip.chip-known .chip-mark.role .chip-x, .chip.chip-title .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--pc); }
+  .chip.chip-known .chip-mark.role .chip-x, .chip.chip-title .chip-mark.role .chip-x { color: var(--scratch-on-fill); --x-edge: var(--pc); }
   @media (prefers-color-scheme: light) {
     .chip.chip-known .chip-mark.role .chip-x, .chip.chip-title .chip-mark.role .chip-x { color: #fff; }
   }
