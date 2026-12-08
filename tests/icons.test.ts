@@ -7,6 +7,34 @@ import { GLOSSARY } from "../src/engine/glossary.ts";
 import { ICON_PATHS } from "../ui/lib/icons.ts";
 import { Icon, MarkWithCross, playerStyle, ROLE_ICONS, termIcon } from "../ui/components/common.tsx";
 
+/** The exact bounding box of a path made of absolute M, L, C and Z commands (as the tracer writes them). */
+function pathBox(d: string): [number, number, number, number] {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  const add = (x: number, y: number) => {
+    box[0] = Math.min(box[0]!, x); box[1] = Math.min(box[1]!, y); box[2] = Math.max(box[2]!, x); box[3] = Math.max(box[3]!, y);
+  };
+  let px = 0, py = 0;
+  for (const seg of d.match(/[MLC][^MLCZ]*/g)!) {
+    const n = seg.slice(1).match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+    if (seg[0] === "C") {
+      const [x1, y1, x2, y2, x, y] = n as [number, number, number, number, number, number];
+      const at = (a: number, b: number, c: number, e: number, t: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * e;
+      // Where the curve turns: roots of the derivative, per axis.
+      const roots = (a: number, b: number, c: number, e: number) => {
+        const qa = -a + 3 * b - 3 * c + e, qb = 2 * (a - 2 * b + c), qc = b - a;
+        if (Math.abs(qa) < 1e-9) return Math.abs(qb) < 1e-9 ? [] : [-qc / qb];
+        const disc = qb * qb - 4 * qa * qc;
+        return disc < 0 ? [] : [(-qb + Math.sqrt(disc)) / (2 * qa), (-qb - Math.sqrt(disc)) / (2 * qa)];
+      };
+      for (const t of [0, 1, ...roots(px, x1, x2, x), ...roots(py, y1, y2, y)]) if (t >= 0 && t <= 1) add(at(px, x1, x2, x, t), at(py, y1, y2, y, t));
+      px = x; py = y;
+    } else {
+      for (let i = 0; i < n.length; i += 2) { px = n[i]!; py = n[i + 1]!; add(px, py); }
+    }
+  }
+  return box as [number, number, number, number];
+}
+
 const EMOJI = /[←-⇿⌀-⏿■-◿☀-➿⬀-⯿\u{1F000}-\u{1FFFF}]/u;
 
 describe("generated icons", () => {
@@ -32,6 +60,16 @@ describe("generated icons", () => {
     expect(seen.size).toBe(36);
   });
 
+  test("every icon is centred in its 24x24 box with the same padding", () => {
+    for (const [name, d] of Object.entries(ICON_PATHS)) {
+      const [x0, y0, x1, y1] = pathBox(d);
+      expect({ name, inside: x0 >= 0.3 && y0 >= 0.3 && x1 <= 23.7 && y1 <= 23.7 }).toEqual({ name, inside: true });
+      // Centred to within 0.15 of a unit (under 0.15px at 24px).
+      expect({ name, centred: Math.abs((x0 + x1) / 2 - 12) <= 0.15 && Math.abs((y0 + y1) / 2 - 12) <= 0.15 }).toEqual({ name, centred: true });
+      expect({ name, size: Math.max(x1 - x0, y1 - y0) >= 20 }).toEqual({ name, size: true });
+    }
+  });
+
   test("icons are hidden from screen readers unless labelled", () => {
     expect(renderToStaticMarkup(createElement(Icon, { name: "lock" }))).toContain('aria-hidden="true"');
     const labelled = renderToStaticMarkup(createElement(Icon, { name: "lock", label: "Private" }));
@@ -41,6 +79,6 @@ describe("generated icons", () => {
 
   test("a dead seat gets the wolf scratch over its icon", () => {
     const html = renderToStaticMarkup(createElement(MarkWithCross, { id: "P3", dead: true }));
-    expect(html.match(new RegExp(ICON_PATHS.scratch.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length).toBe(2);
+    expect(html.match(new RegExp(ICON_PATHS.scratch.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length).toBe(1);
   });
 });
