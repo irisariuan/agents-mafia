@@ -99,8 +99,13 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
   const target = !targetRaw || targetRaw.toLowerCase() === "none" || targetRaw.toLowerCase() === "null" ? null : targetRaw.toUpperCase();
 
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
+    const pass = r.pass;
+    if (req.canPass && (pass === true || pass === "true" || pass === "yes")) {
+      d.pass = true;
+      return d;
+    }
     d.speech = str(r.speech);
-    if (!d.speech?.trim()) throw new Error('"speech" must be a non-empty string');
+    if (!d.speech?.trim()) throw new Error(req.canPass ? '"speech" must be a non-empty string, or set "pass" to true' : '"speech" must be a non-empty string');
     const long = r.long_speech ?? r.longSpeech;
     if (req.longSpeechCost && (long === true || long === "true" || long === "yes")) d.longSpeech = true;
     return d;
@@ -310,7 +315,7 @@ export class LLMAgent implements Agent {
           ? (chunk: string) => {
               raw += chunk;
               onDraft?.({ text: raw, thinking: thinkingSoFar });
-              if (!onSpeech) return;
+              if (!onSpeech || /"pass"\s*:\s*true/.test(raw)) return;
               const speech = partialJsonString(raw, "speech");
               if (speech !== null && speech !== shown) {
                 shown = speech;

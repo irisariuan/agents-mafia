@@ -7,6 +7,7 @@ export const OUTPUT_LABELS: Record<string, string> = {
   raiseHand: "outRaiseHand",
   interrupt: "outInterrupt",
   longSpeech: "outLongSpeech",
+  pass: "outPass",
   run: "outRun",
   withdraw: "outWithdraw",
   destruct: "outDestruct",

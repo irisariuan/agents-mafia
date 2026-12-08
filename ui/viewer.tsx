@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
@@ -335,7 +335,7 @@ function Replay(props: {
         </h2>
         <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live} onCursor={live ? undefined : setCursor} live={live && shown.length ? <StreamLines lines={shown} lang={gl} /> : null}>
           {events.map((e) => (
-            <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} />
+            <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} order={speechOrderOf(result.events).get(e.seq)} />
           ))}
         </LogBox>
       </section>
@@ -498,8 +498,9 @@ function DecisionFields({ o, open, usage, gl }: { o: Record<string, unknown>; op
   if (o.target2 !== undefined) rows.push([t("outTarget2"), <Value v={o.target2} gl={gl} />]);
   for (const k of ["raiseHand", "interrupt", "longSpeech", "run", "withdraw", "destruct"])
     if (typeof o[k] === "boolean") rows.push([t(OUTPUT_LABELS[k]!), t(o[k] ? "yes" : "no")]);
+  if (o.pass === true) rows.push([t("outPass"), t("yes")]);
   if (typeof o.direction === "string") rows.push([t("outDirection"), o.direction === "clockwise" || o.direction === "counterclockwise" ? t(o.direction) : o.direction]);
-  // A field this panel has no label for yet still shows, by its field name (tests/i18n.test.ts keeps OUTPUT_LABELS complete).
+  // A field this panel has no label for yet still shows, by its field name (tests/raw-keys.test.ts keeps OUTPUT_LABELS complete).
   for (const [k, v] of Object.entries(o)) {
     if (OUTPUT_LABELS[k] || OUTPUT_SECTIONS.includes(k) || v === undefined || v === "") continue;
     rows.push([

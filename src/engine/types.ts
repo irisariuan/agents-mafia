@@ -130,6 +130,7 @@ export type EventType =
   | "speaking_order"
   | "badge"
   | "interrupted"
+  | "speech_pass"
   | "hands_raised"
   | "game_over"
   | "stand_in"
@@ -210,6 +211,10 @@ export interface DecisionRequest {
   longSpeechCost?: number;
   /** Say tokens an interrupt would cost, when this player can afford one; otherwise absent. */
   interruptCost?: number;
+  /** Speech requests: the player may pass (say nothing this turn). */
+  canPass?: boolean;
+  /** Speech requests: say tokens a pass saves for later in this conversation (0 or absent = none). */
+  passSaves?: number;
   /** Extra fields for the witch. */
   witch?: {
     victim: PlayerId | null;
@@ -248,6 +253,8 @@ export interface Decision {
   /** Speech only: spend longSpeechCost tokens for double the length limit. */
   longSpeech?: boolean;
   interrupt?: boolean;
+  /** Speech only: say nothing this turn. */
+  pass?: boolean;
 }
 
 /**
