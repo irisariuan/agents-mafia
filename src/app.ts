@@ -1,0 +1,361 @@
+// The web app: set up providers, pick models, configure and run games, watch them and replay them,
+// all from the browser. Player pages (join, play, spectate) are served by the GameServer it creates.
+import { randomBytes } from "node:crypto";
+import { chmod, readdir, stat } from "node:fs/promises";
+import { DEFAULT_RULES, LANGUAGES, PRESETS, balanceWarnings, totalPlayers, validateSetup } from "./engine/config.ts";
+import { hasModeratorTranslation } from "./engine/i18n.ts";
+import { ROLES, ROLE_NAMES, isRoleName } from "./engine/roles.ts";
+import type { RoleCounts, Rules } from "./engine/types.ts";
+import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
+import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
+import { GameServer, HttpError } from "./server.ts";
+import type { GameConfig, PlayerConfig } from "./setup.ts";
+
+export interface AppOptions {
+  /** Base config file (providers, defaults). */
+  config?: GameConfig;
+  outDir?: string;
+  webDir?: string;
+  /** File where keys and custom providers are kept when the person asks to remember them. */
+  savePath?: string;
+  /** Fixed admin key (tests). Random by default. */
+  adminKey?: string;
+}
+
+interface Saved {
+  providers?: Record<string, ProviderConfig>;
+}
+
+const PROVIDER_NAME = /^[a-z0-9][a-z0-9_-]{0,30}$/;
+const LOG_FILE = /^[\w.-]+\.json$/;
+
+export class AppServer {
+  readonly adminKey: string;
+  private providers: Record<string, ProviderConfig>;
+  private custom = new Set<string>();
+  private models: Record<string, { models: ModelInfo[]; error?: string; at: number }> = {};
+  private game?: GameServer;
+  private outDir: string;
+  private webDir: string;
+
+  constructor(private opts: AppOptions = {}) {
+    this.adminKey = opts.adminKey ?? randomBytes(12).toString("hex");
+    this.outDir = opts.outDir ?? "games";
+    this.webDir = opts.webDir ?? "web";
+    this.providers = structuredClone({ ...DEFAULT_PROVIDERS, ...(opts.config?.providers ?? {}) });
+    for (const name of Object.keys(opts.config?.providers ?? {})) if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
+  }
+
+  /** Load remembered keys and providers from savePath, if it exists. */
+  async load(): Promise<void> {
+    if (!this.opts.savePath) return;
+    const f = Bun.file(this.opts.savePath);
+    if (!(await f.exists())) return;
+    const saved = (await f.json()) as Saved;
+    for (const [name, c] of Object.entries(saved.providers ?? {})) {
+      if (!PROVIDER_NAME.test(name)) continue;
+      this.providers[name] = { ...(this.providers[name] ?? {}), ...c };
+      if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
+    }
+  }
+
+  private async save(): Promise<void> {
+    if (!this.opts.savePath) return;
+    const providers: Record<string, ProviderConfig> = {};
+    for (const [name, c] of Object.entries(this.providers)) {
+      if (!this.custom.has(name) && !c.remember) continue;
+      // Only remembered keys are written. Others stay in memory.
+      const copy = { ...c };
+      if (!copy.remember) delete copy.apiKey;
+      providers[name] = copy;
+    }
+    await Bun.write(this.opts.savePath, JSON.stringify({ providers }, null, 2));
+    await chmod(this.opts.savePath, 0o600).catch(() => {});
+  }
+
+  private registry(): ProviderRegistry {
+    return new ProviderRegistry(this.providers);
+  }
+
+  private keySource(name: string): "ui" | "env" | "none" | "not-needed" {
+    const c = this.providers[name]!;
+    if (c.apiKey) return "ui";
+    if (!c.apiKeyEnv) return "not-needed";
+    if (process.env[c.apiKeyEnv] || (c.type === "anthropic" && process.env.ANTHROPIC_AUTH_TOKEN)) return "env";
+    return "none";
+  }
+
+  providerList() {
+    return Object.entries(this.providers).map(([name, c]) => ({
+      name,
+      type: c.type,
+      baseURL: c.baseURL ?? (c.type === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"),
+      apiKeyEnv: c.apiKeyEnv ?? null,
+      key: this.keySource(name),
+      remembered: !!c.remember,
+      custom: this.custom.has(name),
+      models: this.models[name] ? { count: this.models[name]!.models.length, error: this.models[name]!.error ?? null } : null,
+    }));
+  }
+
+  options() {
+    return {
+      presets: Object.entries(PRESETS).map(([key, p]) => ({ key, ...p })),
+      roles: ROLE_NAMES.map((r) => ({ name: r, team: ROLES[r].team, power: ROLES[r].power, summary: ROLES[r].summary })),
+      languages: Object.entries(LANGUAGES).map(([code, name]) => ({ code, name, moderatorTranslated: hasModeratorTranslation(code) })),
+      rules: DEFAULT_RULES,
+      ruleChoices: RULE_CHOICES,
+      providers: this.providerList(),
+      defaultModel: this.opts.config?.defaultModel ?? null,
+      game: this.gameSummary(),
+    };
+  }
+
+  async setProvider(body: Record<string, unknown>) {
+    const name = String(body.name ?? "").trim().toLowerCase();
+    if (!PROVIDER_NAME.test(name)) throw new HttpError(400, "Provider names use lowercase letters, numbers, dashes and underscores.");
+    if (body.remove) {
+      if (!this.custom.has(name)) throw new HttpError(400, "Only providers you added can be removed.");
+      delete this.providers[name];
+      delete this.models[name];
+      this.custom.delete(name);
+      await this.save();
+      return { ok: true };
+    }
+    let c = this.providers[name];
+    if (!c) {
+      const type = body.type === "anthropic" ? "anthropic" : "openai";
+      const baseURL = String(body.baseURL ?? "").trim();
+      if (type === "openai" && !/^https?:\/\/\S+$/.test(baseURL)) throw new HttpError(400, "Enter the server's base URL, e.g. http://localhost:1234/v1");
+      c = { type, ...(baseURL ? { baseURL } : {}) };
+      this.providers[name] = c;
+      this.custom.add(name);
+    } else if (typeof body.baseURL === "string" && body.baseURL.trim() && this.custom.has(name)) {
+      if (!/^https?:\/\/\S+$/.test(body.baseURL.trim())) throw new HttpError(400, "The base URL must start with http:// or https://");
+      c.baseURL = body.baseURL.trim();
+    }
+    if (typeof body.apiKey === "string") {
+      const key = body.apiKey.trim();
+      if (key) c.apiKey = key.slice(0, 500);
+      else delete c.apiKey;
+      delete this.models[name];
+    }
+    if (typeof body.remember === "boolean") c.remember = body.remember || undefined;
+    await this.save();
+    return { ok: true, providers: this.providerList() };
+  }
+
+  async discover(only?: unknown) {
+    const reg = this.registry();
+    const names = typeof only === "string" && only ? [only] : reg.names().filter((n) => this.keySource(n) !== "none");
+    for (const n of names) if (!this.providers[n]) throw new HttpError(400, `Unknown provider "${n}".`);
+    const results = await reg.discover(names);
+    for (const r of results) this.models[r.provider] = { models: r.models, error: r.error, at: Date.now() };
+    return this.modelList();
+  }
+
+  modelList() {
+    return Object.entries(this.models).map(([provider, m]) => ({ provider, error: m.error ?? null, models: m.models }));
+  }
+
+  check(body: Record<string, unknown>) {
+    const roles = parseRoles(body.roles);
+    const errors = validateSetup(roles);
+    const rules = { ...DEFAULT_RULES, ...parseRules(body.rules) };
+    return { players: totalPlayers(roles), errors, warnings: errors.length ? [] : balanceWarnings(roles, rules) };
+  }
+
+  private gameSummary() {
+    if (!this.game) return null;
+    const l = this.game.lobby();
+    return { status: l.status, totalSeats: l.totalSeats, humanSeats: l.humanSeats, joined: l.joined, language: l.language, error: l.error ?? null, hostKey: this.game.hostKey, savedFile: this.game.savedFile ?? null };
+  }
+
+  createGame(body: Record<string, unknown>) {
+    if (this.game && this.game.status === "running") throw new HttpError(409, "A game is running. Stop it first.");
+    const roles = parseRoles(body.roles);
+    const errors = validateSetup(roles);
+    if (errors.length) throw new HttpError(400, errors.join(" "));
+    const n = totalPlayers(roles);
+    const humanSeats = Math.trunc(Number(body.humanSeats ?? 0));
+    if (!Number.isFinite(humanSeats) || humanSeats < 0 || humanSeats > n) throw new HttpError(400, `Seats for people must be between 0 and ${n}.`);
+    const rawSeats = Array.isArray(body.seats) ? body.seats : [];
+    const seats: PlayerConfig[] = [];
+    for (let i = 0; i < n - humanSeats; i++) {
+      const s = (rawSeats[i] ?? {}) as Record<string, unknown>;
+      const model = typeof s.model === "string" ? s.model.trim() : "";
+      if (!model || model === "bot") {
+        seats.push({ bot: true });
+        continue;
+      }
+      let provider: string;
+      try {
+        provider = parseModelRef(model).provider;
+      } catch (e) {
+        throw new HttpError(400, `Seat ${i + 1}: ${e instanceof Error ? e.message : e}`);
+      }
+      if (!this.providers[provider]) throw new HttpError(400, `Seat ${i + 1}: unknown provider "${provider}".`);
+      if (this.keySource(provider) === "none") throw new HttpError(400, `Seat ${i + 1}: no API key for ${provider}. Add one under Providers.`);
+      const effort = typeof s.effort === "string" && ["low", "medium", "high", "xhigh", "max"].includes(s.effort) ? (s.effort as PlayerConfig["effort"]) : undefined;
+      seats.push({ model, ...(effort ? { effort } : {}) });
+    }
+    const rules = parseRules(body.rules);
+    const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 40) : "en";
+    const seed = body.seed === undefined || body.seed === null || body.seed === "" ? undefined : Math.trunc(Number(body.seed));
+    if (seed !== undefined && !Number.isFinite(seed)) throw new HttpError(400, "The seed must be a whole number.");
+    const turn = body.turnSeconds === undefined ? 300 : Math.trunc(Number(body.turnSeconds));
+    const config: GameConfig = {
+      roles,
+      rules,
+      providers: this.providers,
+      players: seats,
+      // Seats for people left empty at the start go to the model chosen for the AI seats.
+      defaultModel: seats.find((x) => x.model)?.model,
+      shuffleSeats: body.shuffleSeats !== false,
+    };
+    this.game?.shutdown();
+    this.game = new GameServer({
+      config,
+      overrides: { language, seed },
+      humanSeats,
+      turnSeconds: turn > 0 ? turn : null,
+      autoStart: !!body.autoStart && humanSeats > 0,
+      outDir: this.outDir,
+      webDir: this.webDir,
+    });
+    if (humanSeats === 0) this.game.start();
+    return { ok: true, game: this.gameSummary() };
+  }
+
+  async listGames() {
+    let files: string[] = [];
+    try {
+      files = (await readdir(this.outDir)).filter((f) => LOG_FILE.test(f));
+    } catch {
+      return [];
+    }
+    const out = await Promise.all(
+      files.map(async (file) => {
+        const st = await stat(`${this.outDir}/${file}`);
+        let summary: Record<string, unknown> = {};
+        try {
+          const r = (await Bun.file(`${this.outDir}/${file}`).json()) as any;
+          summary = { winner: r.winner, days: r.days, seed: r.seed, players: r.players?.length, language: r.rules?.language };
+        } catch {
+          summary = { unreadable: true };
+        }
+        return { file, size: st.size, modified: st.mtime.toISOString(), ...summary };
+      }),
+    );
+    return out.sort((a, b) => b.modified.localeCompare(a.modified));
+  }
+
+  async handle(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    try {
+      if (path.startsWith("/api/admin/") || path.startsWith("/api/games")) {
+        if (req.headers.get("x-admin-key") !== this.adminKey) throw new HttpError(403, "This needs the admin link printed when the app started.");
+        const body = req.method === "POST" ? ((await req.json().catch(() => ({}))) as Record<string, unknown>) : {};
+        if (req.method === "GET" && path.startsWith("/api/games/")) {
+          const file = decodeURIComponent(path.slice("/api/games/".length));
+          if (!LOG_FILE.test(file)) throw new HttpError(400, "Bad file name.");
+          const f = Bun.file(`${this.outDir}/${file}`);
+          if (!(await f.exists())) throw new HttpError(404, "No such game log.");
+          return new Response(f, { headers: { "content-type": "application/json" } });
+        }
+        switch (`${req.method} ${path}`) {
+          case "GET /api/admin/options":
+            return json(this.options());
+          case "POST /api/admin/provider":
+            return json(await this.setProvider(body));
+          case "POST /api/admin/models":
+            return json(await this.discover(body.provider));
+          case "GET /api/admin/models":
+            return json(this.modelList());
+          case "POST /api/admin/check":
+            return json(this.check(body));
+          case "POST /api/admin/game":
+            return json(this.createGame(body));
+          case "GET /api/admin/game":
+            return json(this.gameSummary());
+          case "POST /api/admin/game/start":
+            if (!this.game) throw new HttpError(409, "Set up a game first.");
+            this.game.start(body.language);
+            return json({ ok: true, game: this.gameSummary() });
+          case "POST /api/admin/game/stop":
+            if (!this.game) throw new HttpError(409, "No game to stop.");
+            this.game.stop();
+            return json({ ok: true, game: this.gameSummary() });
+          case "GET /api/admin/live":
+            if (!this.game) return json({ status: "none", result: null });
+            return json(this.game.moderate());
+          case "GET /api/games":
+            return json(await this.listGames());
+        }
+        throw new HttpError(404, "Not found");
+      }
+      if (path.startsWith("/api/")) {
+        if (!this.game) {
+          if (path === "/api/lobby" || path === "/api/spectate") return json({ status: "none", languages: LANGUAGES, joined: [], totalSeats: 0, humanSeats: 0 });
+          throw new HttpError(409, "No game has been set up yet.");
+        }
+        return this.game.handle(req);
+      }
+      const pages: Record<string, string> = { "/": "app.html", "/play": "play.html", "/viewer": "viewer.html" };
+      if (pages[path]) return file(`${this.webDir}/${pages[path]}`, "text/html; charset=utf-8");
+      if (path === "/i18n.js") return file(`${this.webDir}/i18n.js`, "text/javascript; charset=utf-8");
+      return new Response("Not found", { status: 404 });
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 500;
+      return json({ error: e instanceof Error ? e.message : String(e) }, status);
+    }
+  }
+
+  shutdown() {
+    this.game?.shutdown();
+  }
+}
+
+function parseRoles(raw: unknown): RoleCounts {
+  if (!raw || typeof raw !== "object") throw new HttpError(400, "Missing role counts.");
+  const out: RoleCounts = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isRoleName(k)) throw new HttpError(400, `Unknown role "${k}".`);
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 50) throw new HttpError(400, `The count for ${k} must be a whole number from 0 to 50.`);
+    if (n) out[k] = n;
+  }
+  return out;
+}
+
+/** Allowed values for the rules that are a choice. Shared with the setup page through /api/admin/options. */
+export const RULE_CHOICES: Record<string, string[]> = {
+  winCondition: ["side", "parity"],
+  deathReveal: ["none", "team", "role"],
+  witchSelfSave: ["never", "first_night", "always"],
+  nightLastWords: ["never", "first_night", "always"],
+};
+
+function parseRules(raw: unknown): Partial<Rules> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(k in DEFAULT_RULES) || k === "language") continue;
+    const def = DEFAULT_RULES[k as keyof Rules];
+    if (typeof def === "number") {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) out[k] = n;
+    } else if (typeof def === "boolean") out[k] = v === true || v === "true";
+    else if (typeof v === "string" && RULE_CHOICES[k]?.includes(v)) out[k] = v;
+  }
+  return out as Partial<Rules>;
+}
+
+function file(path: string, type: string): Response {
+  return new Response(Bun.file(path), { headers: { "content-type": type } });
+}
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+}

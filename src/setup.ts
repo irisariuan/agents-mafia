@@ -90,12 +90,16 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
   const registry = makeRegistry(config);
   const seed = o.seed ?? config.seed ?? Math.floor(Math.random() * 2 ** 31);
 
-  // Seat list: explicit players, then --model flags cycled, then the default model.
-  let seatConfigs: PlayerConfig[] = [...(config.players ?? [])].slice(0, n);
+  const humans = o.humans ?? [];
+  if (humans.length > n) throw new Error(`${humans.length} people joined but the game has only ${n} seats`);
+  // Agent seats: explicit players, then --model flags cycled, then the default model.
+  // When people join, the configured players describe only the seats that are not theirs.
+  const agentCount = n - humans.length;
+  let seatConfigs: PlayerConfig[] = [...(config.players ?? [])].slice(0, agentCount);
   const cliModels = o.models ?? [];
-  if (cliModels.length) seatConfigs = Array.from({ length: n }, (_, i) => ({ model: cliModels[i % cliModels.length] }));
+  if (cliModels.length) seatConfigs = Array.from({ length: agentCount }, (_, i) => ({ model: cliModels[i % cliModels.length] }));
   const fallbackModel = config.defaultModel;
-  while (seatConfigs.length < n) seatConfigs.push(fallbackModel && !o.bots ? { model: fallbackModel } : { bot: true });
+  while (seatConfigs.length < agentCount) seatConfigs.push(fallbackModel && !o.bots ? { model: fallbackModel } : { bot: true });
   if (o.bots) seatConfigs = seatConfigs.map(() => ({ bot: true }));
 
   if (config.shuffleSeats !== false) {
@@ -108,17 +112,9 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
     }
   }
 
-  const agents: Agent[] = seatConfigs.map((p, i) => {
-    if (p.bot || !p.model) return new ScriptedAgent(seed + i + 1);
-    const { provider, model } = parseModelRef(p.model);
-    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens });
-  });
-  let names: string[] | undefined = seatConfigs.some((p) => p.name) ? seatConfigs.map((p, i) => p.name ?? `Player${i + 1}`) : undefined;
-
-  const humans = o.humans ?? [];
-  if (humans.length > n) throw new Error(`${humans.length} people joined but the game has only ${n} seats`);
+  // Put people in random seats (from the seed); agent seats fill the rest in order.
+  const humanAt = new Map<number, { agent: Agent; name: string }>();
   if (humans.length) {
-    // Put people in random seats (from the seed), and give everyone else neutral names that don't clash.
     const seatOrder = Array.from({ length: n }, (_, i) => i);
     let s = seed ^ 0x51ed270b;
     const rand = () => ((s = (Math.imul(s ^ (s >>> 13), 0x5bd1e995) + 0x6d2b79f5) | 0) >>> 0) / 4294967296;
@@ -126,15 +122,24 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
       const j = Math.floor(rand() * (i + 1));
       [seatOrder[i], seatOrder[j]] = [seatOrder[j]!, seatOrder[i]!];
     }
+    humans.forEach((h, k) => humanAt.set(seatOrder[k]!, h));
+  }
+  const allSeats: (PlayerConfig | { agent: Agent; name: string })[] = [];
+  let next = 0;
+  for (let i = 0; i < n; i++) allSeats.push(humanAt.get(i) ?? seatConfigs[next++]!);
+
+  const agents: Agent[] = allSeats.map((p, i) => {
+    if ("agent" in p) return p.agent;
+    if (p.bot || !p.model) return new ScriptedAgent(seed + i + 1);
+    const { provider, model } = parseModelRef(p.model);
+    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens });
+  });
+  let names: string[] | undefined = seatConfigs.some((p) => p.name) ? allSeats.map((p, i) => p.name ?? `Player${i + 1}`) : undefined;
+  if (humans.length && !names) {
+    // Give everyone else neutral names that don't clash with the people's names.
     const taken = new Set(humans.map((h) => h.name.toLowerCase()));
     const pool = DEFAULT_NAMES.filter((x) => !taken.has(x.toLowerCase()));
-    names = names ?? seatConfigs.map((_, i) => pool[i] ?? `Player${i + 1}`);
-    humans.forEach((h, k) => {
-      const seat = seatOrder[k]!;
-      agents[seat] = h.agent;
-      names![seat] = h.name;
-      seatConfigs[seat] = { name: h.name };
-    });
+    names = allSeats.map((p, i) => ("agent" in p ? p.name : pool[i] ?? `Player${i + 1}`));
   }
   const game = new Game({ roles, rules, agents, names, seed });
   return { game, registry, seats: agents.map((a) => a.label) };

@@ -21,7 +21,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   constructor(readonly name: string, config: ProviderConfig) {
     this.baseURL = config.baseURL ?? "https://api.openai.com/v1";
-    const apiKey = (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined) ?? "not-needed";
+    const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined) || "not-needed";
     this.client = new OpenAI({ apiKey, baseURL: this.baseURL, defaultHeaders: config.headers });
     this.jsonMode = config.jsonMode ?? "auto";
   }

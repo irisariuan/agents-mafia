@@ -36,6 +36,8 @@ export class GameServer {
   private game?: Game;
   private result?: GameResult;
   private error?: string;
+  /** Path of the saved game log, once the game is over. */
+  savedFile?: string;
   readonly totalSeats: number;
   language: string;
 
@@ -79,7 +81,9 @@ export class GameServer {
         this.status = "over";
         if (this.opts.outDir) {
           await mkdir(this.opts.outDir, { recursive: true });
-          await Bun.write(`${this.opts.outDir}/game-${Date.now()}-seed${result.seed}.json`, JSON.stringify(result, null, 2));
+          const file = `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
+          await Bun.write(file, JSON.stringify(result, null, 2));
+          this.savedFile = file;
         }
       })
       .catch((e) => {
@@ -138,6 +142,23 @@ export class GameServer {
       players: r.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, alive: p.alive })),
       events: r.events.filter((e) => e.visibility.kind === "public"),
     };
+  }
+
+  /** Everything, live: every role, every event and every player's reasoning. For the host only. */
+  moderate() {
+    if (!this.game) return { ...this.lobby(), result: null };
+    return { ...this.lobby(), result: this.result ?? this.game.result(), savedFile: this.savedFile ?? null };
+  }
+
+  /** Stop a running game before its next move, or close the lobby. */
+  stop() {
+    if (this.status === "over") return;
+    if (this.game) this.game.stop();
+    else {
+      this.status = "over";
+      this.error = "The host closed the lobby.";
+    }
+    this.shutdown();
   }
 
   shutdown() {

@@ -33,6 +33,7 @@ export class ProviderRegistry {
   hasCredentials(name: string): boolean {
     const c = this.configs[name];
     if (!c) return false;
+    if (c.apiKey) return true;
     if (!c.apiKeyEnv) return true;
     if (process.env[c.apiKeyEnv]) return true;
     return c.type === "anthropic" && !!process.env.ANTHROPIC_AUTH_TOKEN;

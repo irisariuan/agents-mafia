@@ -1,0 +1,147 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AppServer } from "../src/app.ts";
+
+const dirs: string[] = [];
+async function tempDir() {
+  const d = await mkdtemp(join(tmpdir(), "werewolf-app-"));
+  dirs.push(d);
+  return d;
+}
+afterAll(async () => {
+  for (const d of dirs) await rm(d, { recursive: true, force: true });
+});
+
+async function call(app: AppServer, path: string, body?: unknown, key: string | null = "k") {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (key) headers["x-admin-key"] = key;
+  const res = await app.handle(new Request(`http://x${path}`, body ? { method: "POST", body: JSON.stringify(body), headers } : { headers }));
+  const text = await res.text();
+  let data: any = text;
+  try { data = JSON.parse(text); } catch {}
+  return { status: res.status, data, text };
+}
+
+async function waitFor(cond: () => Promise<boolean>, ms = 10000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error("timed out");
+}
+
+describe("web app", () => {
+  test("admin routes need the admin key; player routes don't", async () => {
+    const app = new AppServer({ adminKey: "k", outDir: await tempDir() });
+    expect((await call(app, "/api/admin/options", undefined, null)).status).toBe(403);
+    expect((await call(app, "/api/admin/options", undefined, "wrong")).status).toBe(403);
+    expect((await call(app, "/api/games", undefined, null)).status).toBe(403);
+    expect((await call(app, "/api/admin/options")).status).toBe(200);
+    const lobby = await call(app, "/api/lobby", undefined, null);
+    expect(lobby.status).toBe(200);
+    expect(lobby.data.status).toBe("none");
+  });
+
+  test("serves the pages", async () => {
+    const app = new AppServer({ adminKey: "k" });
+    for (const p of ["/", "/play", "/viewer", "/i18n.js"]) {
+      const r = await call(app, p, undefined, null);
+      expect(r.status).toBe(200);
+    }
+    expect((await call(app, "/", undefined, null)).text).toContain("Skip to main content");
+  });
+
+  test("keys typed in the UI are used but never sent back, and are saved only when remembered", async () => {
+    const dir = await tempDir();
+    const savePath = join(dir, "werewolf.local.json");
+    const app = new AppServer({ adminKey: "k", savePath });
+    const before = (await call(app, "/api/admin/options")).data.providers.find((p: any) => p.name === "openrouter");
+    expect(["none", "env"]).toContain(before.key);
+    let r = await call(app, "/api/admin/provider", { name: "openrouter", apiKey: "sk-secret-123" });
+    expect(r.status).toBe(200);
+    expect(r.text).not.toContain("sk-secret-123");
+    const opts = await call(app, "/api/admin/options");
+    expect(opts.text).not.toContain("sk-secret-123");
+    expect(opts.data.providers.find((p: any) => p.name === "openrouter").key).toBe("ui");
+    // Not remembered: not on disk.
+    if (await Bun.file(savePath).exists()) expect(await Bun.file(savePath).text()).not.toContain("sk-secret-123");
+
+    r = await call(app, "/api/admin/provider", { name: "lmstudio", type: "openai", baseURL: "http://localhost:1234/v1" });
+    expect(r.status).toBe(200);
+    expect(await Bun.file(savePath).text()).not.toContain("sk-secret-123");
+    await call(app, "/api/admin/provider", { name: "openrouter", remember: true });
+    expect(await Bun.file(savePath).text()).toContain("sk-secret-123");
+
+    const again = new AppServer({ adminKey: "k", savePath });
+    await again.load();
+    const providers = (await call(again, "/api/admin/options")).data.providers;
+    expect(providers.find((p: any) => p.name === "openrouter").key).toBe("ui");
+    expect(providers.find((p: any) => p.name === "lmstudio").custom).toBe(true);
+
+    expect((await call(app, "/api/admin/provider", { name: "Bad Name!" })).status).toBe(400);
+    expect((await call(app, "/api/admin/provider", { name: "openai", remove: true })).status).toBe(400);
+    expect((await call(app, "/api/admin/provider", { name: "lmstudio", remove: true })).status).toBe(200);
+  });
+
+  test("checks a setup", async () => {
+    const app = new AppServer({ adminKey: "k" });
+    const ok = await call(app, "/api/admin/check", { roles: { werewolf: 2, villager: 3, seer: 1 } });
+    expect(ok.data.players).toBe(6);
+    expect(ok.data.errors).toEqual([]);
+    const bad = await call(app, "/api/admin/check", { roles: { werewolf: 3, villager: 2 } });
+    expect(bad.data.errors.length).toBeGreaterThan(0);
+    expect((await call(app, "/api/admin/check", { roles: { dragon: 1 } })).status).toBe(400);
+  });
+
+  test("an all-bot game runs, is watched live, saved and listed as a replay", async () => {
+    const outDir = await tempDir();
+    const app = new AppServer({ adminKey: "k", outDir });
+    const r = await call(app, "/api/admin/game", {
+      roles: { werewolf: 2, villager: 2, seer: 1, guard: 1 },
+      rules: { winCondition: "parity", deathReveal: "role", bogus: 1 },
+      language: "zh",
+      humanSeats: 0,
+      seats: [],
+      seed: 7,
+    });
+    expect(r.status).toBe(200);
+    const live = await call(app, "/api/admin/live");
+    expect(live.data.result.players.length).toBe(6);
+    expect(live.data.result.players[0]).toHaveProperty("role");
+    expect((await call(app, "/api/admin/live", undefined, null)).status).toBe(403);
+    await waitFor(async () => (await call(app, "/api/admin/game")).data.savedFile !== null);
+    const g = (await call(app, "/api/admin/game")).data;
+    expect(g.status).toBe("over");
+    const list = (await call(app, "/api/games")).data;
+    expect(list.length).toBe(1);
+    expect(list[0].language).toBe("zh");
+    const log = await call(app, `/api/games/${encodeURIComponent(list[0].file)}`);
+    expect(log.data.seed).toBe(7);
+    expect(log.data.rules.deathReveal).toBe("role");
+    expect((await call(app, "/api/games/..%2Fpackage.json")).status).toBe(400);
+  });
+
+  test("a lobby for people keeps the chosen agent seats, and can be stopped", async () => {
+    const app = new AppServer({ adminKey: "k", outDir: await tempDir() });
+    const bad = await call(app, "/api/admin/game", { roles: { werewolf: 2, villager: 2, seer: 1, guard: 1 }, humanSeats: 1, seats: [{ model: "nobody/x" }] });
+    expect(bad.status).toBe(400);
+    const r = await call(app, "/api/admin/game", { roles: { werewolf: 2, villager: 2, seer: 1, guard: 1 }, humanSeats: 2, seats: [], turnSeconds: 0 });
+    expect(r.data.game.status).toBe("lobby");
+    const join = await call(app, "/api/join", { name: "Ann" }, null);
+    expect(join.status).toBe(200);
+    const lobby = (await call(app, "/api/lobby", undefined, null)).data;
+    expect(lobby.joined).toEqual(["Ann"]);
+    expect((await call(app, "/api/admin/game/start", {})).status).toBe(200);
+    const live = (await call(app, "/api/admin/live")).data.result;
+    expect(live.players.filter((p: any) => p.agent.startsWith("human/")).length).toBe(1);
+    expect(live.players.filter((p: any) => p.agent.startsWith("bot/")).length).toBe(5);
+    // A second game can't be created while one runs.
+    expect((await call(app, "/api/admin/game", { roles: { werewolf: 1, villager: 3 }, humanSeats: 0 })).status).toBe(409);
+    expect((await call(app, "/api/admin/game/stop", {})).status).toBe(200);
+    await waitFor(async () => (await call(app, "/api/admin/game")).data.status === "over");
+    expect((await call(app, "/api/admin/game")).data.error).toContain("stopped");
+  });
+});

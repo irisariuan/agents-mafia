@@ -33,6 +33,25 @@ bun run werewolf play --players 12 \
 
 Useful flags: `--show-private` prints wolf chat and night actions as they happen, `--show-brains` prints every player's reasoning at the end, `--seed 42` replays a game.
 
+## Web app (no command line needed)
+
+```sh
+bun install
+bun run werewolf ui            # prints http://localhost:3000/?admin=<key>
+```
+
+Open the printed link. Everything the CLI does is on one page:
+
+- **Providers and API keys.** Paste a key for Anthropic, OpenAI or OpenRouter, or add any OpenAI-compatible server (LM Studio, vLLM, a remote Ollama) by name and base URL. Keys from environment variables are picked up too. Keys live in memory unless you tick *Remember*, which writes them to `werewolf.local.json` (git-ignored, mode 600). Keys are never sent back to the browser.
+- **Find models** lists every model each provider offers, for the model pickers.
+- **Game setup.** Start from a preset, change any role count (the page checks the setup as you type), pick the language, set the other rules, choose how many seats are for people, and pick one model for every AI seat or a model per seat.
+- **Current game.** A game with no people starts right away. With people, share the `/play` link; start when you're ready or let it start when the seats fill. Watch live with every private view and each player's reasoning, watch as a public spectator, or stop the game.
+- **Replays** lists saved games in `games/` and opens them in the replay viewer.
+
+The admin link is the only way into setup, so keep it private. People who join only see `/play`.
+
+**Accessibility.** The pages work with a keyboard alone (skip link, visible focus, real buttons and form labels everywhere) and with screen readers: polls no longer redraw the page unless something changed, focus and the text cursor are kept when it does, new game events are read out through a polite live region, "your turn" is announced right away, and the move timer speaks at 60 and 15 seconds instead of ticking. Colours meet WCAG AA contrast in both dark and light mode (the page follows the system setting) and high-contrast mode; motion is turned off for people who ask for reduced motion. The pages pass axe-core's WCAG 2.1 AA checks.
+
 ## Roles and setups
 
 ```sh
