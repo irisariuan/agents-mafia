@@ -52,7 +52,8 @@ export function talkStyleText(view: PlayerView): string[] {
 export function glossaryText(view: PlayerView): string[] {
   const terms = termsFor(view.roleCounts, view.rules);
   const lang = view.rules.language;
-  const local = moderatorLanguage(lang) && moderatorLanguage(lang) !== "en";
+  // Only languages the glossary has names for list them; the rest would just repeat the English term.
+  const local = terms.some((g) => termName(g.id, lang) !== termName(g.id, "en"));
   return [
     "# Game terms",
     "When you use one of these game terms in `speech`, `assessment` or `notes`, write its id in double square brackets, e.g. [[seer]] or [[wolf_check]]. Everyone sees it as the term in their own language, with a short explanation. Write the id exactly as listed (not a translation), and mark only real uses of the term.",

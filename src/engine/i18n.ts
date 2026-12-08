@@ -1,12 +1,13 @@
 // Moderator announcements in the game's language.
-// English, Simplified Chinese, Traditional Chinese (Taiwan), Japanese and Korean are
-// translated; any other language falls back to English (agents are still told to
-// speak the chosen language).
+// English, Simplified Chinese, Traditional Chinese (Taiwan), Japanese and Korean are here;
+// Cantonese, Spanish, French, German, Portuguese and Russian are in i18n-more.ts. Any other
+// language falls back to English (agents are still told to speak the chosen language).
+import { de, es, fr, pt, ru, yue } from "./i18n-more.ts";
 
 type Params = Record<string, string | number>;
 type Table = Record<string, string>;
 
-const en: Table = {
+export const en: Table = {
   game_start: "The game begins with {n} players: {names}. Roles in play: {roles}.",
   role_assigned: "You are {name} ({id}). Your role: {role}.",
   wolf_roster: "The wolves are: {wolves}.",
@@ -600,7 +601,7 @@ Object.assign(ko, {
   seat_handover: "이제부터 {by}님이 {name}을(를) 플레이합니다.",
 });
 
-const TABLES: Record<string, Table> = { en, zh, "zh-CN": zh, "zh-TW": zhTW, ja, ko };
+const TABLES: Record<string, Table> = { en, zh, "zh-CN": zh, "zh-TW": zhTW, ja, ko, yue, es, fr, de, pt, ru };
 
 /** Maps a language code or alias (zh-Hant, ja-JP, ko-KR, ...) to a translated table's code, if any. */
 export function moderatorLanguage(language: string): string | null {

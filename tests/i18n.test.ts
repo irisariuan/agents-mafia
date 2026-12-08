@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Game } from "../src/engine/game.ts";
-import { hasModeratorTranslation, moderatorLanguage, translator } from "../src/engine/i18n.ts";
+import { en as enTable, hasModeratorTranslation, moderatorLanguage, translator } from "../src/engine/i18n.ts";
+import { LANGUAGES } from "../src/engine/config.ts";
+import * as MORE_TABLES from "../src/engine/i18n-more.ts";
+
+const MORE = MORE_TABLES as Record<string, Record<string, string>>;
 import { languageNote, minimalSystemPrompt, systemPrompt } from "../src/agents/prompts.ts";
 import type { RoleName } from "../src/engine/types.ts";
 import { ScriptAgent } from "./helpers.ts";
@@ -35,7 +39,9 @@ describe("moderator languages", () => {
     expect(translator("zh-CN")("role_seer")).toBe("预言家");
     expect(moderatorLanguage("zh-SG")).toBe("zh");
     expect(moderatorLanguage("Italian")).toBeNull();
-    expect(hasModeratorTranslation("fr")).toBe(false);
+    expect(hasModeratorTranslation("it")).toBe(false);
+    expect(hasModeratorTranslation("fr")).toBe(true);
+    expect(moderatorLanguage("pt-BR")).toBe("pt");
   });
 
   test("every table fills the same placeholders as English", () => {
@@ -48,6 +54,21 @@ describe("moderator languages", () => {
         expect(out).not.toMatch(/\{\w+\}/);
         expect(out).not.toBe(en(k));
       }
+    }
+  });
+
+  test("every game language in the setup has a full moderator table with the same placeholders", () => {
+    const en = translator("en");
+    const keys = Object.keys(enTable);
+    for (const lang of Object.keys(LANGUAGES)) {
+      expect({ lang, translated: hasModeratorTranslation(lang) }).toEqual({ lang, translated: true });
+      if (lang === "en") continue;
+      const tr = translator(lang);
+      const ph = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
+      if (lang in MORE) expect({ lang, keys: Object.keys(MORE[lang]!).sort() }).toEqual({ lang, keys: [...keys].sort() });
+      else expect({ lang, fallbacks: keys.filter((k) => tr(k) === en(k) && !/^\{speaker\}: \{text\}$/.test(en(k))) }).toEqual({ lang, fallbacks: [] });
+      // speech_pass_saved may also say how many say tokens ({n}) were saved.
+      for (const k of keys) expect({ lang, k, p: ph(tr(k)).filter((x) => !(k === "speech_pass_saved" && x === "{n}")) }).toEqual({ lang, k, p: ph(en(k)) });
     }
   });
 
