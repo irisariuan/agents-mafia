@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import type { CompletionRequest, CompletionResult, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
-import { ProviderError, RefusalError } from "./types.ts";
+import { ProviderError, RefusalError, toProviderError } from "./types.ts";
 
 /** Ids that are clearly not chat models on OpenAI-style servers. */
 const NON_CHAT = /(embed|whisper|tts|dall-e|gpt-image|image|moderation|audio|realtime|transcribe|sora|davinci|babbage|rerank)/i;
@@ -34,7 +34,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
   constructor(readonly name: string, config: ProviderConfig) {
     this.baseURL = config.baseURL ?? "https://api.openai.com/v1";
     const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined) || "not-needed";
-    this.client = new OpenAI({ apiKey, baseURL: this.baseURL, defaultHeaders: config.headers });
+    // Retries are done by the agent (backoff, jitter, Retry-After, then ask the host), not the SDK.
+    this.client = new OpenAI({ apiKey, baseURL: this.baseURL, defaultHeaders: config.headers, maxRetries: 0 });
     this.jsonMode = config.jsonMode ?? "auto";
     this.responsesApi = config.responsesApi ?? this.isOpenAI;
   }
@@ -208,10 +209,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         const res = await this.withReasoningSummary(req);
         if (res) return res;
       } catch (e) {
-        if (e instanceof ProviderError) throw e;
-        if (e instanceof OpenAI.RateLimitError) throw new ProviderError(`Rate limited: ${e.message}`, true);
-        if (e instanceof OpenAI.APIError) throw new ProviderError(`${this.name} API error ${e.status}: ${e.message}`, (e.status ?? 0) >= 500);
-        throw e;
+        throw toProviderError(e, this.name);
       }
     }
     let lastError: unknown;
@@ -245,9 +243,6 @@ export class OpenAICompatibleProvider implements LLMProvider {
       }
     }
     const e = lastError;
-    if (e instanceof ProviderError) throw e;
-    if (e instanceof OpenAI.RateLimitError) throw new ProviderError(`Rate limited: ${e.message}`, true);
-    if (e instanceof OpenAI.APIError) throw new ProviderError(`${this.name} API error ${e.status}: ${e.message}`, (e.status ?? 0) >= 500);
-    throw e;
+    throw toProviderError(e, this.name);
   }
 }

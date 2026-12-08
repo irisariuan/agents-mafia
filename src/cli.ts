@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
 import { mkdir } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
+import type { RetryPolicy } from "./agents/llm.ts";
+import type { FailureChoice, HostFailure } from "./engine/game.ts";
 import { networkInterfaces } from "node:os";
 import { LANGUAGES, PRESETS, balanceWarnings, parseRoleCounts, totalPlayers, DEFAULT_RULES } from "./engine/config.ts";
 import { hasModeratorTranslation } from "./engine/i18n.ts";
@@ -39,6 +42,9 @@ Options for play and batch:
   --say-tokens <n>       Extra speeches each player may make per conversation (0 = no limit)
   --no-follow-ups        Don't ask players if they want to say more after each round
   --show-say-tokens      Everyone sees everyone's remaining say tokens (default: only their own)
+  --retries <n>          Automatic retries for a failed model request (default 4), then you are asked
+  --retry-delay <ms>     First retry delay, doubling each time with jitter (default 1000)
+  --retry-max-delay <ms> Longest retry delay (default 30000); a longer Retry-After still wins
   --native-thinking      Show each model's own thinking summary in the brain log (Anthropic,
                          OpenAI reasoning models). Never shared with other players.
   --out <dir>            Where to save the game log (default games/)
@@ -120,6 +126,7 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
     models: args.flags.model,
     bots: args.has("bots"),
     showThinking: args.has("native-thinking") || undefined,
+    retry: retryFrom(args),
     seed: args.one("seed") ? Number(args.one("seed")) : undefined,
     rules: {
       ...parseRuleOverrides(args.flags.rule),
@@ -127,6 +134,46 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
       ...(args.has("no-follow-ups") ? { followUps: false } : {}),
       ...(args.has("show-say-tokens") ? { showSayTokens: true } : {}),
     },
+  };
+}
+
+function retryFrom(args: ReturnType<typeof parseArgs>) {
+  const num = (k: string) => {
+    const v = args.one(k);
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`--${k} must be a number of 0 or more`);
+    return n;
+  };
+  const r = { retries: num("retries"), baseDelayMs: num("retry-delay"), maxDelayMs: num("retry-max-delay") };
+  return Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) as Partial<RetryPolicy>;
+}
+
+/**
+ * When a model request still fails after the automatic retries, ask the person at the terminal.
+ * Prompts one at a time (several players can fail at once). With no terminal, the seat makes its default move.
+ */
+function terminalFailureHandler(): ((f: HostFailure) => Promise<FailureChoice>) | undefined {
+  if (!process.stdin.isTTY) return undefined;
+  let queue: Promise<unknown> = Promise.resolve();
+  return (f) => {
+    const ask = queue.then(async () => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        console.log(`\n${COLORS.red}${f.name} (${f.player}) could not get a reply from ${f.model} for "${f.kind}" after ${f.attempts} request${f.attempts === 1 ? "" : "s"}.${COLORS.reset}`);
+        console.log(`${COLORS.dim}${f.error}${f.retryable ? "" : " (retrying on its own won't help)"}${COLORS.reset}`);
+        for (;;) {
+          const a = (await rl.question("[r]etry, [s]kip with the default move, or [q]uit the game? ")).trim().toLowerCase();
+          if (a === "r" || a === "retry") return "retry" as const;
+          if (a === "s" || a === "skip" || a === "") return "skip" as const;
+          if (a === "q" || a === "quit" || a === "stop") return "stop" as const;
+        }
+      } finally {
+        rl.close();
+      }
+    });
+    queue = ask.catch(() => undefined);
+    return ask;
   };
 }
 
@@ -164,6 +211,8 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   if (store && settings.agents > 0) o.memories = { pool: store.list(), settings };
   const { game, registry, seats } = buildGame(config, o);
   const quiet = args.has("quiet");
+  const onFailure = terminalFailureHandler();
+  if (onFailure) game.onFailure(onFailure);
 
   // Check credentials up front so a missing key fails fast.
   const providers = new Set(seats.filter((s) => !s.startsWith("bot/")).map((s) => parseModelRef(s).provider));

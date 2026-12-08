@@ -74,9 +74,54 @@ export interface LLMProvider {
 }
 
 export class ProviderError extends Error {
-  constructor(message: string, readonly retryable = false) {
+  constructor(
+    message: string,
+    readonly retryable = false,
+    /** How long the server asked us to wait (Retry-After), if it said. */
+    readonly retryAfterMs?: number,
+    readonly status?: number,
+  ) {
     super(message);
   }
+}
+
+/** Statuses worth retrying: timeout, conflict, rate limit, server errors (incl. 529 overloaded). */
+export function isRetryableStatus(status: number | undefined): boolean {
+  return status === 408 || status === 409 || status === 429 || (status !== undefined && status >= 500);
+}
+
+/** Read Retry-After (seconds or an HTTP date) or retry-after-ms from SDK error headers. */
+export function retryAfterMs(headers: unknown): number | undefined {
+  const get = (k: string): string | null | undefined =>
+    headers && typeof (headers as Headers).get === "function" ? (headers as Headers).get(k) : (headers as Record<string, string> | undefined)?.[k];
+  const ms = Number(get("retry-after-ms"));
+  if (Number.isFinite(ms) && ms > 0) return ms;
+  const v = get("retry-after");
+  if (!v) return undefined;
+  const secs = Number(v);
+  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
+/**
+ * Turn an SDK error into a ProviderError that says whether a retry can help.
+ * Network failures and timeouts (no status), 408/409/429 and 5xx are retryable; 400, 401, 403, 404 are not.
+ */
+export function toProviderError(e: unknown, label: string): unknown {
+  if (e instanceof ProviderError) return e;
+  const err = e as { status?: number; headers?: unknown; message?: string; name?: string };
+  if (!(e instanceof Error)) return e;
+  const name = err.name ?? "";
+  // SDK connection errors (APIConnectionError, APIConnectionTimeoutError) and fetch TypeErrors have no status.
+  if (err.status === undefined && /Connection|Timeout|Abort|Fetch|Network/i.test(name + " " + (err.message ?? "")) && !/user abort/i.test(err.message ?? "")) {
+    return new ProviderError(`${label}: network error: ${err.message}`, true);
+  }
+  if (typeof err.status === "number") {
+    const what = err.status === 429 ? "rate limited" : err.status === 529 ? "overloaded" : `API error ${err.status}`;
+    return new ProviderError(`${label} ${what}: ${err.message}`, isRetryableStatus(err.status), retryAfterMs(err.headers), err.status);
+  }
+  return e;
 }
 
 /** The model declined the request (a safety classifier or the model itself). Retrying the same prompt won't help. */
