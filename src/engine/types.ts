@@ -47,6 +47,8 @@ export interface Rules {
   sayTokens: number;
   /** Safety cap on follow-up rounds per conversation. */
   maxFollowUpRounds: number;
+  /** Day votes are secret: everyone sees only the tally; each voter sees their own vote. The moderator and the replay see all. */
+  anonymousVotes: boolean;
   /** Show every player's remaining say tokens to everyone in the conversation. Off: each player sees only their own. */
   showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */

@@ -283,7 +283,7 @@ const gameLang = (state: any) => (state && state.language ? langTag(state.langua
 function Home({ server, setError }: { server: any; setError: (e: string) => void }) {
   const canCreate = server && (server.open || createKey);
   const [roomCode, setRoomCode] = useState("");
-  const [f, setF] = useState({ name: "", preset: "9", humans: "2", language: getLang(), turn: "300", spectators: true });
+  const [f, setF] = useState({ name: "", preset: "9", humans: "2", language: getLang(), turn: "300", spectators: true, anonymous: false });
   const set = (k: keyof typeof f, v: any) => setF((x) => ({ ...x, [k]: v }));
   return (
     <Center>
@@ -331,6 +331,7 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
               language: f.language,
               turnSeconds: Number(f.turn),
               allowSpectators: f.spectators,
+              anonymousVotes: f.anonymous,
             });
             saveAuth(r.code, { token: r.token, hostKey: r.hostKey });
             location.href = "/r/" + r.code;
@@ -378,6 +379,11 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
             <div className="field">
               <label>
                 <input type="checkbox" id="newSpect" checked={f.spectators} onChange={(e) => set("spectators", e.target.checked)} /> {t("allowSpectators")}
+              </label>
+            </div>
+            <div className="field">
+              <label>
+                <input type="checkbox" id="newAnon" checked={f.anonymous} onChange={(e) => set("anonymous", e.target.checked)} /> {t("rule_anonymousVotes")}
               </label>
             </div>
             <button className="btn-primary" type="submit">
@@ -618,7 +624,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const canStart = state.status === "lobby";
   const invite = inviteUrl(server);
@@ -683,6 +689,11 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
       <div className="field">
         <label>
           <input type="checkbox" id="setSpect" checked={!!s.allowSpectators} onChange={(e) => set("allowSpectators", e.target.checked)} /> {t("allowSpectators")}
+        </label>
+      </div>
+      <div className="field">
+        <label>
+          <input type="checkbox" id="setAnon" checked={!!s.anonymousVotes} onChange={(e) => set("anonymousVotes", e.target.checked)} /> {t("rule_anonymousVotes")}
         </label>
       </div>
       {state.memories ? (

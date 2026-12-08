@@ -999,18 +999,26 @@ export class Game {
         return { voter: v.id, target: d.target ?? null };
       }),
     );
+    // With anonymous votes each ballot is visible only to its voter (the moderator log and the
+    // replay still have every ballot); everyone else learns only the tally below.
+    const anonymous = this.rules.anonymousVotes;
     for (const b of ballots) {
       const text = b.target
         ? this.t("vote_cast", { voter: this.label(b.voter), target: this.label(b.target) })
         : this.t("vote_abstain", { voter: this.label(b.voter) });
-      this.emit("vote_cast", PUBLIC, text, { actor: b.voter, data: { target: b.target } });
+      this.emit("vote_cast", anonymous ? only(b.voter) : PUBLIC, text, { actor: b.voter, data: { target: b.target, ...(anonymous ? { secret: true } : {}) } });
     }
     const counts = new Map<PlayerId, number>();
     for (const b of ballots) if (b.target) counts.set(b.target, (counts.get(b.target) ?? 0) + 1);
     const tally = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    this.emit("vote_result", PUBLIC, this.t("vote_result", {
-      tally: tally.length ? tally.map(([id, n]) => `${this.label(id)} ${n}`).join(", ") : this.t("none"),
-    }), { data: { tally: Object.fromEntries(tally) } });
+    const abstained = ballots.filter((b) => !b.target).length;
+    const tallyText = tally.length ? tally.map(([id, n]) => `${this.label(id)} ${n}`).join(", ") : this.t("none");
+    this.emit(
+      "vote_result",
+      PUBLIC,
+      anonymous ? this.t("vote_result_anon", { tally: tallyText, abstained }) : this.t("vote_result", { tally: tallyText }),
+      { data: { tally: Object.fromEntries(tally), ...(anonymous ? { anonymous: true, abstained } : {}) } },
+    );
     if (!tally.length) return { tied: [] };
     const top = tally[0]![1];
     return { tied: tally.filter(([, n]) => n === top).map(([id]) => id) };
