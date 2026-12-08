@@ -21,7 +21,7 @@ import { HttpError, ROOM_TTL_MS, callJson, type RoomCall, type RoomHandle, type 
 /** What the web server sends a new worker on its stdin. Holds API keys: never written to disk. */
 export interface WorkerInit {
   room: Omit<RoomOptions, "memory"> & { code: string };
-  memory?: { path: string | null; settings: { agents: number; each: number }; reflect: boolean };
+  memory?: { path: string | null; settings: { agents: number; each: number }; writers?: number };
   sock: string;
   key: string;
   ttlMs: number;
@@ -138,7 +138,7 @@ export async function spawnWorker(
   await rm(sock, { force: true });
   const init: WorkerInit = {
     room: rest,
-    memory: memory ? { path: memory.store.path, settings: memory.settings, reflect: memory.reflect } : undefined,
+    memory: memory ? { path: memory.store.path, settings: memory.settings, writers: memory.writers } : undefined,
     sock,
     key: randomBytes(24).toString("hex"),
     ttlMs: w.ttlMs ?? ROOM_TTL_MS,

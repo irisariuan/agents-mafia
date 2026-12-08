@@ -8,7 +8,7 @@ import type { WorkerInit } from "./workers.ts";
 
 const init = JSON.parse(await Bun.stdin.text()) as WorkerInit;
 const memory = init.memory
-  ? { store: await new MemoryStore(init.memory.path).load(), settings: init.memory.settings, reflect: init.memory.reflect }
+  ? { store: await new MemoryStore(init.memory.path).load(), settings: init.memory.settings, writers: init.memory.writers }
   : undefined;
 const room = new Room({ ...init.room, memory });
 /** Last time a web server checked on this worker. */

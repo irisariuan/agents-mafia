@@ -4,13 +4,28 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Agent, Game, GameResult } from "./engine/game.ts";
+import { translator } from "./engine/i18n.ts";
+import { canSee } from "./engine/log.ts";
 import { Rng } from "./engine/rng.ts";
-import type { PlayerId, RoleName, Team, Winner } from "./engine/types.ts";
+import type { PlayerId, PlayerView, RoleName, Team, Winner } from "./engine/types.ts";
 
 export const DEFAULT_MEMORY_FILE = "memories.local.json";
 /** Keep the file bounded; the oldest entries go first. */
 export const MAX_MEMORIES = 500;
 export const MAX_LESSON_CHARS = 1200;
+/** Default number of AI players who write lessons when a game ends: the winners' MVP and two more. */
+export const DEFAULT_MEMORY_WRITERS = 3;
+/** Stands for "every AI player" in memory-writer counts. */
+export const ALL_WRITERS = 999;
+
+/** Parse a memory-writer count: a whole number from 0, or "all". */
+export function parseWriters(v: unknown, def = DEFAULT_MEMORY_WRITERS): number {
+  if (v === undefined || v === null || v === "") return def;
+  if (typeof v === "string" && v.trim().toLowerCase() === "all") return ALL_WRITERS;
+  const x = Number(v);
+  if (!Number.isInteger(x) || x < 0) throw new Error('The number of AI players who write lessons must be a whole number from 0, or "all".');
+  return Math.min(x, ALL_WRITERS);
+}
 
 export interface Memory {
   id: string;
@@ -28,6 +43,10 @@ export interface Memory {
   players: number;
   days: number;
   lesson: string;
+  /** Game log file the lesson came from, when known. Used to avoid writing the same lesson twice. */
+  source?: string;
+  /** Seat that wrote it in that game. */
+  player?: PlayerId;
 }
 
 /** What a reflecting agent is asked for. Lessons and notes, never a replay of its thinking. */
@@ -181,10 +200,12 @@ export function assignMemories(agents: Agent[], pool: Memory[], settings: Memory
 }
 
 /**
- * Who reflects: the winners' pick (an MVP: a surviving agent on the winning side if any, else any
- * agent on that side) plus two random agents from the rest. A draw has no winner pick.
+ * Who reflects, up to `count` agents (0 = nobody, ALL_WRITERS = everyone). The first is the winners'
+ * pick (an MVP: a surviving agent on the winning side if any, else any agent on that side); the rest
+ * are random. A draw has no winner pick, so all picks are random.
  */
-export function pickReflectors(result: GameResult, isAgent: (id: PlayerId) => boolean, rng: Rng, randomCount = 2): { id: PlayerId; pickedAs: "winner" | "random" }[] {
+export function pickReflectors(result: GameResult, isAgent: (id: PlayerId) => boolean, rng: Rng, count = DEFAULT_MEMORY_WRITERS): { id: PlayerId; pickedAs: "winner" | "random" }[] {
+  if (count <= 0) return [];
   const agents = result.players.filter((p) => isAgent(p.id));
   const picks: { id: PlayerId; pickedAs: "winner" | "random" }[] = [];
   if (result.winner !== "draw") {
@@ -194,7 +215,7 @@ export function pickReflectors(result: GameResult, isAgent: (id: PlayerId) => bo
     if (pool.length) picks.push({ id: rng.pick(pool).id, pickedAs: "winner" });
   }
   const rest = agents.filter((p) => !picks.some((x) => x.id === p.id));
-  for (const p of rng.shuffle(rest).slice(0, randomCount)) picks.push({ id: p.id, pickedAs: "random" });
+  for (const p of rng.shuffle(rest).slice(0, count - picks.length)) picks.push({ id: p.id, pickedAs: "random" });
   return picks;
 }
 
@@ -206,20 +227,60 @@ export interface Reflection {
   error?: string;
 }
 
+export interface ReflectOptions {
+  /** How many AI players write lessons (0 = none, ALL_WRITERS = all). */
+  writers?: number;
+  /** Ask exactly these seats instead of picking (they must be AI players). */
+  players?: PlayerId[];
+  /** Game log file name, stored with each lesson. */
+  source?: string;
+}
+
 /**
  * Ask the chosen agents for their lessons and save them. Runs after the game, so nothing
  * from this game reaches any agent while it is being played.
  */
-export async function collectReflections(game: Game, result: GameResult, store: MemoryStore): Promise<Reflection[]> {
-  const rng = new Rng(result.seed ^ 0x7f4a7c15);
-  const picks = pickReflectors(result, (id) => canReflect(game.agentOf(id)), rng);
+export async function collectReflections(game: Game, result: GameResult, store: MemoryStore, opts: ReflectOptions = {}): Promise<Reflection[]> {
+  return reflectWith(result, store, (id) => {
+    const a = game.agentOf(id);
+    return canReflect(a) ? a : null;
+  }, (id) => game.viewFor(id), opts);
+}
+
+/** Seats already reflected on for this game: in the log itself, or in the store under the same file. */
+export function alreadyReflected(result: GameResult, store: MemoryStore, source?: string): Set<PlayerId> {
+  const done = new Set<PlayerId>((result.reflections ?? []).filter((r) => r.lesson).map((r) => r.player));
+  if (source) for (const m of store.list()) if (m.source === source && m.player) done.add(m.player);
+  return done;
+}
+
+async function reflectWith(
+  result: GameResult,
+  store: MemoryStore,
+  agentFor: (id: PlayerId) => (Agent & Reflective) | null,
+  viewFor: (id: PlayerId) => PlayerView,
+  opts: ReflectOptions,
+): Promise<Reflection[]> {
+  const done = alreadyReflected(result, store, opts.source);
+  const eligible = (id: PlayerId) => !done.has(id) && !!agentFor(id);
+  let picks: { id: PlayerId; pickedAs: "winner" | "random" }[];
+  if (opts.players) {
+    const bad = opts.players.filter((id) => !result.players.some((p) => p.id === id) || !agentFor(id));
+    if (bad.length) throw new Error(`Not AI players this server can ask: ${bad.join(", ")}`);
+    picks = [...new Set(opts.players)].filter((id) => !done.has(id)).map((id) => ({ id, pickedAs: "random" as const }));
+    // Mark the MVP as the winners' pick if they were chosen by hand.
+    const mvp = pickReflectors(result, eligible, new Rng(result.seed ^ 0x7f4a7c15), 1)[0];
+    for (const p of picks) if (mvp?.pickedAs === "winner" && p.id === mvp.id) p.pickedAs = "winner";
+  } else {
+    picks = pickReflectors(result, eligible, new Rng(result.seed ^ 0x7f4a7c15), opts.writers ?? DEFAULT_MEMORY_WRITERS);
+  }
   const reflections = await Promise.all(
     picks.map(async ({ id, pickedAs }): Promise<Reflection> => {
-      const agent = game.agentOf(id) as Agent & Reflective;
+      const agent = agentFor(id)!;
       const p = result.players.find((x) => x.id === id)!;
       const won = result.winner === p.team;
       try {
-        const raw = await agent.reflect(game.viewFor(id), reflectionPrompt(won));
+        const raw = await agent.reflect(viewFor(id), reflectionPrompt(won));
         const lesson = scrubLesson(raw, result.players);
         if (!lesson) return { player: id, model: agent.label, pickedAs, error: "empty reply" };
         return { player: id, model: agent.label, pickedAs, lesson };
@@ -244,8 +305,75 @@ export async function collectReflections(game: Game, result: GameResult, store: 
           players: result.players.length,
           days: result.days,
           lesson: r.lesson!,
+          ...(opts.source ? { source: opts.source } : {}),
+          player: r.player,
         };
       }),
   );
+  return reflections;
+}
+
+/**
+ * Rebuild what one player knew at the end of a saved game: the events they could see (which by then
+ * include every role, announced publicly at the end) and their own notebook. Nothing else.
+ */
+export function viewFromResult(result: GameResult, id: PlayerId): PlayerView {
+  const me = result.players.find((p) => p.id === id);
+  if (!me) throw new Error(`No player ${id} in this game`);
+  const tr = translator(result.rules.language);
+  return {
+    me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive },
+    teammates: me.team === "wolves" ? result.players.filter((p) => p.team === "wolves" && p.id !== id).map((p) => p.id) : [],
+    players: result.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, alive: p.alive, canVote: true, revealed: tr(`role_${p.role}`) })),
+    rules: { ...result.rules },
+    roleCounts: { ...result.roles },
+    events: result.events.filter((e) => canSee(e.visibility, id, me.team)).map((e) => structuredClone(e)),
+    private: {},
+    notebook: result.brains?.[id]?.notebook ?? "",
+  };
+}
+
+/** One seat of a saved game, as offered for writing lessons afterwards. */
+export interface ReplaySeat {
+  id: PlayerId;
+  name: string;
+  role: RoleName;
+  team: Team;
+  alive: boolean;
+  model: string;
+  /** Can this seat be asked now? */
+  canAsk: boolean;
+  /** Already wrote a lesson for this game. */
+  done: boolean;
+  /** Why it can't be asked, when canAsk is false: "done", "not-ai" or "no-key". */
+  reason?: "done" | "not-ai" | "no-key";
+}
+
+export function replaySeats(result: GameResult, store: MemoryStore, source: string, agentFor: (label: string) => (Agent & Reflective) | null): ReplaySeat[] {
+  const done = alreadyReflected(result, store, source);
+  return result.players.map((p) => {
+    const ai = !/^(bot|human|test)\//.test(p.agent);
+    const agent = ai ? agentFor(p.agent) : null;
+    const reason = done.has(p.id) ? "done" : !ai ? "not-ai" : !agent ? "no-key" : undefined;
+    return { id: p.id, name: p.name, role: p.role, team: p.team, alive: p.alive, model: p.agent, canAsk: !reason, done: done.has(p.id), ...(reason ? { reason } : {}) };
+  });
+}
+
+/**
+ * Write lessons from a finished game's log. Each chosen seat's original model is asked, seeing only
+ * what that player saw. New reflections are added to result.reflections so the log records them.
+ */
+export async function reflectOnReplay(
+  result: GameResult,
+  store: MemoryStore,
+  agentFor: (label: string) => (Agent & Reflective) | null,
+  opts: ReflectOptions & { source: string },
+): Promise<Reflection[]> {
+  if (!result?.players?.length || !Array.isArray(result.events)) throw new Error("That file is not a finished game log.");
+  if (!result.events.some((e) => e.type === "game_over")) throw new Error("That game did not finish, so there is nothing to learn from yet.");
+  const agents = new Map<PlayerId, (Agent & Reflective) | null>();
+  for (const p of result.players) agents.set(p.id, /^(bot|human|test)\//.test(p.agent) ? null : agentFor(p.agent));
+  const reflections = await reflectWith(result, store, (id) => agents.get(id) ?? null, (id) => viewFromResult(result, id), opts);
+  result.reflections = [...(result.reflections ?? []), ...reflections];
   return reflections;
 }
