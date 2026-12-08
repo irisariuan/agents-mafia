@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, TokensPill, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
@@ -317,10 +317,8 @@ function Replay(props: {
                     <br />
                     <span className="text-muted">
                       <span title={p.agent}>{shortModel(p.agent)}</span>
-                      {st && !at && st.left[p.id] !== undefined
-                        ? ` · ${t("sayTokensLeft", { n: st.left[p.id], max: st.max })}${st.channel === "wolves" ? ` (${t("wolfChatShort")})` : ""}`
-                        : ""}
-                    </span>{" "}
+                    </span>
+                    {at ? null : <TokensPill st={st} id={p.id} />}{" "}
                     <span className="text-[.85rem] text-accent">{decidingText(p.id)}</span>
                   </button>
                 </li>
