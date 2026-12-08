@@ -157,6 +157,8 @@
   <section class="panel" id="game" aria-labelledby="gameTitle" hidden>
     <h2 id="gameTitle" data-t="gameTitle">Current game</h2>
     <div id="gameBody"></div>
+    <h3 id="roomsTitle" data-t="roomsTitle">Rooms</h3>
+    <div id="roomList"></div>
   </section>
 
   <section class="panel" id="replays" aria-labelledby="replaysTitle" hidden>
@@ -605,23 +607,31 @@ function statusText(g) {
   return t("statusOver") + (g.error ? " " + g.error : "");
 }
 
+let inviteBase = location.origin;
+fetch("/api/server").then((r) => r.json()).then((d) => { if (d.inviteBase) { inviteBase = d.inviteBase; renderGame(lastGame, true); } }).catch(() => {});
+
 function renderGame(g, force) {
   const changed = JSON.stringify(g) !== JSON.stringify(lastGame);
   if (!changed && !force) return;
   if (lastGame !== undefined && changed && !force) announce(statusText(g));
   lastGame = g;
-  const joinUrl = `${location.origin}/play`;
   let html = `<p class="status"><b>${esc(statusText(g))}</b></p>`;
+  let joinUrl = "", hostUrl = "";
   if (g) {
+    joinUrl = `${inviteBase}/r/${g.code}`;
+    hostUrl = `${joinUrl}?host=${g.hostKey}`;
+    const room = encodeURIComponent(g.code);
+    html = `<p>${esc(t("roomTitle", { code: g.code }))}${g.spectators ? ` · ${esc(t("watchers", { n: g.spectators }))}` : ""}</p>` + html;
     if (g.status === "lobby") {
       html += `<p>${esc(t("joinLink"))}:</p><div class="row"><code class="link" id="joinUrl">${esc(joinUrl)}</code><button type="button" id="copyJoin" aria-describedby="joinUrl">${esc(t("copy"))}</button></div>
-        ${g.joined.length ? `<p>${esc(t("joined"))}: ${g.joined.map(esc).join(", ")}</p>` : ""}
+        <p>${esc(t("hostLink"))}:</p><div class="row"><button type="button" id="copyHost">${esc(t("copy"))}</button> <a href="${esc(hostUrl)}" target="_blank" rel="noopener">${esc(t("openHostPage"))}</a></div>
+        ${g.members && g.members.length ? `<p>${esc(t("joined"))}: ${g.members.map((m) => `${esc(m.name)}${m.seat != null ? ` (${esc(t("seatNumber", { n: m.seat }))})` : ""}${m.connected ? "" : ` · ${esc(t("offline"))}`}`).join(", ")}</p>` : ""}
         <div class="actions"><button class="primary" type="button" id="startNow" aria-describedby="startHint">${esc(t("startNow"))}</button>
         <button type="button" class="danger" id="stopGame">${esc(t("stopGame"))}</button></div>
         <p class="hint" id="startHint">${esc(t("startNowHelp"))}</p>`;
     } else if (g.status === "running") {
-      html += `<ul><li><a href="/viewer?live=1" target="_blank" rel="noopener">${esc(t("watchLive"))}</a></li>
-        <li><a href="/play?spectate" target="_blank" rel="noopener">${esc(t("watchPublic"))}</a></li></ul>
+      html += `<ul><li><a href="/viewer?live=1&amp;room=${room}" target="_blank" rel="noopener">${esc(t("watchLive"))}</a></li>
+        <li><a href="/r/${room}?spectate" target="_blank" rel="noopener">${esc(t("watchPublic"))}</a></li></ul>
         <div class="actions"><button type="button" class="danger" id="stopGame">${esc(t("stopGame"))}</button></div>`;
     } else {
       const file = g.savedFile ? g.savedFile.split("/").pop() : null;
@@ -631,18 +641,38 @@ function renderGame(g, force) {
   setHTML($("gameBody"), html);
   const copy = $("copyJoin");
   if (copy) copy.onclick = async () => { try { await navigator.clipboard.writeText(joinUrl); announce(t("copied")); } catch { announce(joinUrl); } };
+  const copyHost = $("copyHost");
+  if (copyHost) copyHost.onclick = async () => { try { await navigator.clipboard.writeText(hostUrl); announce(t("copied")); } catch { announce(hostUrl); } };
   const start = $("startNow");
-  if (start) start.onclick = async () => { try { const r = await api("/api/admin/game/start", {}); announce(t("gameStarted")); renderGame(r.game); } catch (e) { announce(e.message, true); } };
+  if (start) start.onclick = async () => { try { const r = await api("/api/admin/game/start", { room: g.code }); announce(t("gameStarted")); renderGame(r.game); } catch (e) { announce(e.message, true); } };
   const stop = $("stopGame");
   if (stop) stop.onclick = async () => {
     if (!confirm(t("stopConfirm"))) return;
-    try { const r = await api("/api/admin/game/stop", {}); announce(t("stopped")); renderGame(r.game); } catch (e) { announce(e.message, true); }
+    try { const r = await api("/api/admin/game/stop", { room: g.code }); announce(t("stopped")); renderGame(r.game); } catch (e) { announce(e.message, true); }
   };
   if (g && g.status === "over" && lastGame && changed) { loadReplays(); if (!g.reflecting) loadMemories(); }
 }
 
+// Every room this app has open, so several games can run side by side.
+let lastRooms = "";
+function renderRooms(list) {
+  const key = JSON.stringify(list) + uiLang;
+  if (key === lastRooms) return;
+  lastRooms = key;
+  if (!list.length) { setHTML($("roomList"), `<p class="muted">${esc(t("noGame"))}</p>`); return; }
+  setHTML($("roomList"), `<table><caption class="sr-only">${esc(t("roomsTitle"))}</caption><thead><tr>
+    <th scope="col">${esc(t("roomCode"))}</th><th scope="col">${esc(t("colStatus"))}</th><th scope="col">${esc(t("colPlayers"))}</th><th scope="col"><span class="sr-only">${esc(t("viewRoom"))}</span></th></tr></thead><tbody>
+    ${list.map((r) => `<tr><td><code>${esc(r.code)}</code></td><td>${esc(statusText(r))}</td><td>${esc(r.totalSeats)}</td>
+      <td>${r.current ? `<span class="muted">${esc(t("showing"))}</span>` : `<button type="button" data-room="${esc(r.code)}" data-key="room-${esc(r.code)}">${esc(t("viewRoom"))}</button>`}</td></tr>`).join("")}
+    </tbody></table>`);
+  document.querySelectorAll("[data-room]").forEach((b) => {
+    b.onclick = async () => { try { const r = await api("/api/admin/game/select", { room: b.dataset.room }); renderGame(r.game); pollGame(); } catch (e) { announce(e.message, true); } };
+  });
+}
+
 async function pollGame() {
   try { renderGame(await api("/api/admin/game")); } catch {}
+  try { renderRooms(await api("/api/admin/rooms")); } catch {}
 }
 
 // ---------- replays ----------

@@ -136,13 +136,15 @@ async function fetchJson(url) {
 // Live: the server pushes a snapshot when something changes, and speeches as they are written.
 const speeches = speechTracker();
 function onLive(d) {
-  if (d.error) return showError(d.error);
+  if (d.error && !d.status) return showError(d.error);
   status = d.status;
   speeches.dropDone();
   if (d.result) load(d.result); else render();
 }
+// The admin can watch any of their rooms; without ?room= it is the one they last looked at.
+function roomQuery(sep) { const r = params.get("room"); return r ? sep + "room=" + encodeURIComponent(r) : ""; }
 async function pollLive() {
-  try { onLive(await fetchJson("/api/admin/live")); } catch (e) { showError(e.message); }
+  try { onLive(await fetchJson("/api/admin/live" + roomQuery("?"))); } catch (e) { showError(e.message); }
 }
 function updateStreams() {
   const el = document.getElementById("streams");
@@ -153,7 +155,7 @@ function updateStreams() {
 }
 
 const fromSession = localStorage.getItem("werewolf.lastResult");
-if (live) liveConnect(adminKey ? "/api/admin/live/stream?admin=" + encodeURIComponent(adminKey) : null, {
+if (live) liveConnect(adminKey ? "/api/admin/live/stream?admin=" + encodeURIComponent(adminKey) + roomQuery("&") : null, {
   state: onLive,
   speech: (s) => { speeches.update(s); updateStreams(); },
   poll: pollLive,

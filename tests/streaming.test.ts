@@ -4,7 +4,7 @@ import { PRESETS } from "../src/engine/config.ts";
 import { Game, type Agent, type AgentResult, type DecideHooks, type SpeechStream } from "../src/engine/game.ts";
 import type { DecisionRequest, PlayerView } from "../src/engine/types.ts";
 import type { CompletionRequest, CompletionResult, LLMProvider } from "../src/providers/types.ts";
-import { GameServer } from "../src/server.ts";
+import { RoomServer } from "../src/server.ts";
 import { defaultMove } from "./helpers.ts";
 
 describe("partialJsonString", () => {
@@ -132,10 +132,12 @@ function events(text: string) {
 
 describe("server-sent events", () => {
   test("each viewer gets their own snapshots and only the speeches they may see", async () => {
-    const server = new GameServer({ config: {}, overrides: { bots: true, preset: "6", seed: 5 }, humanSeats: 6, turnSeconds: null });
+    const rooms = new RoomServer();
+    const server = rooms.create({ config: {}, overrides: { bots: true, preset: "6", seed: 5 }, humanSeats: 6, turnSeconds: null });
+    const base = `http://x/api/rooms/${server.code}`;
     const tokens: string[] = [];
     for (const name of ["Ann", "Bob", "Cat", "Dan", "Eve", "Fay"]) {
-      const res = await server.handle(new Request("http://x/api/join", { method: "POST", body: JSON.stringify({ name }) }));
+      const res = await rooms.handle(new Request(`${base}/join`, { method: "POST", body: JSON.stringify({ name }) }));
       tokens.push(((await res.json()) as any).token);
     }
     server.start();
@@ -144,10 +146,14 @@ describe("server-sent events", () => {
     const villTok = tokens[teams.indexOf("village")]!;
     const wolfSeat = (server.state(wolfTok) as any).you.seat;
 
-    const open = (q: string) => server.handle(new Request(`http://x/api/stream${q}`));
-    const [w, v, sp] = await Promise.all([open(`?token=${wolfTok}`), open(`?token=${villTok}`), open("?spectate")]);
+    // Tokens go in a header, as the page sends them with fetch.
+    const open = (token?: string, q = "") => rooms.handle(new Request(`${base}/stream${q}`, { headers: token ? { "x-player-token": token } : {} }));
+    const [w, v, sp] = await Promise.all([open(wolfTok), open(villTok), open(undefined, "?spectate")]);
     expect(w.headers.get("content-type")).toContain("text/event-stream");
-    expect((await open("?token=nope")).status).toBe(401);
+    expect((await open("nope")).status).toBe(401);
+    // A token from this room doesn't open a stream in another room.
+    const other = rooms.create({ config: {}, overrides: { bots: true, preset: "6" }, humanSeats: 1 });
+    expect((await rooms.handle(new Request(`http://x/api/rooms/${other.code}/stream`, { headers: { "x-player-token": wolfTok } }))).status).toBe(401);
 
     const push = (s: Partial<SpeechStream>) =>
       (server as any).onSpeech({ actor: wolfSeat, speaker: "X", kind: "wolf_chat", day: 1, visibility: { kind: "team", team: "wolves" }, text: "", done: false, ...s });
@@ -174,5 +180,28 @@ describe("server-sent events", () => {
     expect(speech(specEv)).toEqual(["good morning"]);
     server.shutdown();
     server.closeStreams();
+  });
+
+  test("lobby streams push joins and presence; a removed player's stream is told and closed", async () => {
+    const rooms = new RoomServer();
+    const room = rooms.create({ config: {}, overrides: { bots: true, preset: "6" }, humanSeats: 3 });
+    const base = `http://x/api/rooms/${room.code}`;
+    const join = async (name: string) => ((await (await rooms.handle(new Request(`${base}/join`, { method: "POST", body: JSON.stringify({ name }) }))).json()) as any);
+    const ann = await join("Ann");
+    const hostStream = await rooms.handle(new Request(`${base}/stream`, { headers: { "x-host-key": room.hostKey } }));
+    const annStream = await rooms.handle(new Request(`${base}/stream`, { headers: { "x-player-token": ann.token } }));
+    setTimeout(async () => {
+      await join("Bob");
+      room.kick(ann.id);
+    }, 20);
+    const [ht, at] = await Promise.all([readFor(hostStream, 300), readFor(annStream, 300)]);
+    const host = events(ht).filter((e) => e.event === "state");
+    expect(host[0]!.data.isHost).toBe(true);
+    expect(host.some((e) => e.data.members.some((m: any) => m.name === "Bob"))).toBe(true);
+    expect(host.at(-1)!.data.members.map((m: any) => m.name)).toEqual(["Bob"]);
+    const annEv = events(at).filter((e) => e.event === "state");
+    expect(annEv[0]!.data.members.find((m: any) => m.name === "Ann").connected).toBe(true);
+    expect(annEv.at(-1)!.data.error).toContain("Unknown player");
+    room.closeStreams();
   });
 });

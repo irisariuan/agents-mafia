@@ -40,9 +40,12 @@ describe("web app", () => {
     expect((await call(app, "/api/admin/options", undefined, "wrong")).status).toBe(403);
     expect((await call(app, "/api/games", undefined, null)).status).toBe(403);
     expect((await call(app, "/api/admin/options")).status).toBe(200);
-    const lobby = await call(app, "/api/lobby", undefined, null);
-    expect(lobby.status).toBe(200);
-    expect(lobby.data.status).toBe("none");
+    const info = await call(app, "/api/server", undefined, null);
+    expect(info.status).toBe(200);
+    // Rooms spend the admin's API keys, so nobody else can create them here.
+    expect(info.data.open).toBe(false);
+    expect((await call(app, "/api/rooms", { preset: "6", humanSeats: 1 }, null)).status).toBe(403);
+    expect((await call(app, "/api/admin/rooms", undefined, null)).status).toBe(403);
   });
 
   test("serves the pages", async () => {
@@ -124,24 +127,33 @@ describe("web app", () => {
     expect((await call(app, "/api/games/..%2Fpackage.json")).status).toBe(400);
   });
 
-  test("a lobby for people keeps the chosen agent seats, and can be stopped", async () => {
+  test("a room for people keeps the chosen agent seats, runs beside other rooms, and can be stopped", async () => {
     const app = new AppServer({ adminKey: "k", outDir: await tempDir() });
     const bad = await call(app, "/api/admin/game", { roles: { werewolf: 2, villager: 2, seer: 1, guard: 1 }, humanSeats: 1, seats: [{ model: "nobody/x" }] });
     expect(bad.status).toBe(400);
     const r = await call(app, "/api/admin/game", { roles: { werewolf: 2, villager: 2, seer: 1, guard: 1 }, humanSeats: 2, seats: [], turnSeconds: 0 });
     expect(r.data.game.status).toBe("lobby");
-    const join = await call(app, "/api/join", { name: "Ann" }, null);
+    const code = r.data.game.code;
+    expect(code).toMatch(/^[A-Z0-9]{6}$/);
+    const join = await call(app, `/api/rooms/${code}/join`, { name: "Ann" }, null);
     expect(join.status).toBe(200);
-    const lobby = (await call(app, "/api/lobby", undefined, null)).data;
+    const lobby = (await call(app, `/api/rooms/${code}`, undefined, null)).data;
     expect(lobby.joined).toEqual(["Ann"]);
     expect((await call(app, "/api/admin/game/start", {})).status).toBe(200);
     const live = (await call(app, "/api/admin/live")).data.result;
     expect(live.players.filter((p: any) => p.agent.startsWith("human/")).length).toBe(1);
     expect(live.players.filter((p: any) => p.agent.startsWith("bot/")).length).toBe(5);
-    // A second game can't be created while one runs.
-    expect((await call(app, "/api/admin/game", { roles: { werewolf: 1, villager: 3 }, humanSeats: 0 })).status).toBe(409);
-    expect((await call(app, "/api/admin/game/stop", {})).status).toBe(200);
-    await waitFor(async () => (await call(app, "/api/admin/game")).data.status === "over");
-    expect((await call(app, "/api/admin/game")).data.error).toContain("stopped");
+    // A second game gets its own room while the first runs.
+    const second = await call(app, "/api/admin/game", { roles: { werewolf: 1, villager: 3, seer: 1, guard: 1 }, humanSeats: 1, seats: [] });
+    expect(second.status).toBe(200);
+    expect(second.data.game.code).not.toBe(code);
+    const rooms = (await call(app, "/api/admin/rooms")).data;
+    expect(rooms.map((x: any) => x.code).sort()).toEqual([code, second.data.game.code].sort());
+    expect(rooms.find((x: any) => x.current).code).toBe(second.data.game.code);
+    expect((await call(app, `/api/admin/game?room=${code}`)).data.status).toBe("running");
+    expect((await call(app, "/api/admin/game/stop", { room: code })).status).toBe(200);
+    await waitFor(async () => (await call(app, `/api/admin/game?room=${code}`)).data.status === "over");
+    expect((await call(app, `/api/admin/game?room=${code}`)).data.error).toContain("stopped");
+    expect((await call(app, "/api/admin/game")).data.status).toBe("lobby");
   });
 });

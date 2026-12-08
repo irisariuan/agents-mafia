@@ -8,7 +8,7 @@ A Werewolf (Mafia) game where the players are LLM agents, with seats open to rea
 - **Strict information isolation:** every event in the log is tagged public, wolves only, one player only, or moderator only. Each decision gets a view rebuilt from those tags, so a player only knows what their role should know.
 - **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
 - **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines and role names are translated for English, Simplified Chinese (`zh`), Traditional Chinese as used in Taiwan (`zh-TW`), Japanese (`ja`) and Korean (`ko`); for those languages agents are also told the local role names and wording (Taiwan terms for `zh-TW`, for example). The browser pages come in the same five languages.
-- **Real players:** `werewolf serve` hosts a browser lobby. People join with a name, play a seat with exactly the view an agent would get, and AI players fill the rest.
+- **Real players, many rooms:** `werewolf serve` hosts game rooms that friends on other machines join with a six-letter code or an invite link. Each person plays a seat with exactly the view an agent would get, and AI players fill the rest. Several games run at once.
 - **Replays:** every game is saved as JSON. `web/viewer.html` replays it from any player's point of view, next to that player's private reasoning.
 
 ## Quick start
@@ -45,12 +45,12 @@ Open the printed link. Everything the CLI does is on one page:
 - **Providers and API keys.** Paste a key for Anthropic, OpenAI or OpenRouter, or add any OpenAI-compatible server (LM Studio, vLLM, a remote Ollama) by name and base URL. Keys from environment variables are picked up too. Keys live in memory unless you tick *Remember*, which writes them to `werewolf.local.json` (git-ignored, mode 600). Keys are never sent back to the browser.
 - **Find models** lists every model each provider offers, for the model pickers.
 - **Game setup.** Start from a preset, change any role count (the page checks the setup as you type), pick the language, set the other rules, choose how many seats are for people, and pick one model for every AI seat or a model per seat.
-- **Current game.** A game with no people starts right away. With people, share the `/play` link; start when you're ready or let it start when the seats fill. Watch live with every private view and each player's reasoning, watch as a public spectator, or stop the game.
+- **Current game.** A game with no people starts right away. With people, the game gets a room with its own invite link (`/r/CODE`); start when you're ready or let it start when the seats fill. Each new game opens a new room, so several can run at once; the Rooms table switches between them. Watch live with every private view and each player's reasoning, watch as a public spectator, or stop the game.
 - **Replays** lists saved games in `games/` and opens them in the replay viewer.
 
-**Real-time streaming.** Pages get updates pushed by the server (server-sent events) the moment something happens, instead of polling, and AI players' speeches appear word by word as the model writes them (Anthropic and OpenAI-compatible APIs, streamed). Each viewer only receives what they may see: wolf chat streams only to wolves and the moderator view, and an AI's private assessment and notes are never streamed, only its speech. Screen readers hear each speech once it is finished, not every word. If a stream can't be opened, the pages fall back to polling.
+**Real-time streaming.** Pages get updates pushed by the server (server-sent events) the moment something happens, instead of polling (in every room, read with fetch so player tokens stay in headers), and AI players' speeches appear word by word as the model writes them (Anthropic and OpenAI-compatible APIs, streamed). Each viewer only receives what they may see: wolf chat streams only to wolves and the moderator view, and an AI's private assessment and notes are never streamed, only its speech. Screen readers hear each speech once it is finished, not every word. If a stream can't be opened, the pages fall back to polling.
 
-The admin link is the only way into setup, so keep it private. People who join only see `/play`.
+The admin link is the only way into setup, so keep it private. People who join only see their room's pages.
 
 **Accessibility.** The pages work with a keyboard alone (skip link, visible focus, real buttons and form labels everywhere) and with screen readers: polls no longer redraw the page unless something changed, focus and the text cursor are kept when it does, new game events are read out through a polite live region, "your turn" is announced right away, and the move timer speaks at 60 and 15 seconds instead of ticking. Colours meet WCAG AA contrast in both dark and light mode (the page follows the system setting) and high-contrast mode; motion is turned off for people who ask for reduced motion. The pages pass axe-core's WCAG 2.1 AA checks.
 
@@ -105,11 +105,21 @@ Roles: werewolf, villager, seer, witch, hunter, guard, idiot. Rule switches (als
 bun run werewolf serve --humans 2 --config configs/humans-vs-ai.json
 ```
 
-The server prints three links: the lobby for players, a spectator view, and a host link. The host picks the game language and presses Start. Use `--auto-start` to start as soon as every human seat is filled, and `--turn-seconds` to set the move time limit (default 300; a player who runs out of time gets the same safe default move as an agent that fails).
+The server opens a first room and prints its **invite link** (`http://<your LAN address>:3000/r/K7QF2M`), a private **host link**, and a private **create link** for more rooms. Anyone with the invite link or the six-letter room code joins from their own browser.
+
+- **Host.** Whoever holds the host link (or created the room from the start page) can change the game language, seats for people, seconds per move, auto-start and whether spectators are allowed; remove people from the lobby; start the game; and stop it. Empty seats for people go to AI players.
+- **Seats.** People can pick a seat number when they join or change it in the lobby, or take any free seat. Roles are still dealt at random.
+- **Reconnecting.** A seat is held by a random token in the browser, so a refresh or a dropped connection picks up where you were. The lobby shows who is online. Each player also gets a private *resume link* that brings their seat back on another device. Someone who stays away just runs out the move timer and gets the safe default move.
+- **Spectators.** `/r/CODE?spectate` shows the public side of the game until it ends, then everything. The host can turn this off.
+- **Private views.** Every request for a seat's view carries that player's own token in a header, and a token only works in its own room, so nobody can read another seat's view by guessing a URL.
+- **Creating rooms.** The start page (`/`) joins by code. It can also create rooms, but only for people who opened the create link, because AI seats spend your API credits. `--open` lets anyone who can reach the server create rooms. At most `--max-rooms` (default 50) are open at once; finished rooms and lobbies nobody touches are cleared after two hours.
+- **Reaching the server.** It listens on every network by default (`--host 127.0.0.1` keeps it to this computer), and invite links use this computer's LAN address. For friends outside your network, use a tunnel or port forward and pass its address with `--public-url https://...` so invite links point there.
+
+Use `--auto-start` to start as soon as every human seat is filled, and `--turn-seconds` to set the move time limit (default 300; a player who runs out of time gets the same safe default move as an agent that fails).
 
 A person plays a seat exactly like an agent: the engine calls the same `decide()` method, the page shows the same filtered view, and moves go through the same validation. People get a private notepad that is saved with their brain log. Spectators see public events only until the game ends. The interface has its own language picker (English, 简体中文, 繁體中文（台灣）, 日本語, 한국어), which starts from the browser's language. Game text in the log keeps the game language's `lang` attribute, so screen readers pronounce it correctly when it differs from the interface.
 
-To let people on other machines join, run it on a reachable host or behind a tunnel. There is no account system: a seat is held by a random token in the browser.
+There is no account system: a seat is held by a random token. Rooms live in memory, so restarting the server closes them; finished games are saved to `games/` as usual.
 
 ## Experience memories
 
@@ -155,9 +165,9 @@ src/
   agents/      LLM agent (llm.ts), prompts and decision schemas, scripted bot, human seat
   providers/   Anthropic and OpenAI-compatible adapters, registry and discovery
   setup.ts     config + CLI flags -> Game
-  server.ts    browser lobby and play API for people
+  server.ts    multiplayer rooms: codes, host controls, seats, play and spectate API for people
   cli.ts       play, serve, batch, models, setups, roles, languages, check
-web/           play.html (join / play / spectate), viewer.html (replays), i18n.js
+web/           play.html (start page, room lobby, play, spectate), viewer.html (replays), i18n.js
 tests/         rules, isolation, LLM agent, providers (against a local mock), server
 ```
 
