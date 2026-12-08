@@ -91,6 +91,14 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     if (req.interruptCost && (i === true || i === "true" || i === "yes")) d.interrupt = true;
     return d;
   }
+  if (req.kind === "interrupt") {
+    const v = r.interrupt;
+    if (typeof v === "boolean") d.interrupt = v;
+    else if (v === "true" || v === "yes") d.interrupt = true;
+    else if (v === "false" || v === "no") d.interrupt = false;
+    else throw new Error('"interrupt" must be true or false');
+    return d;
+  }
   if (req.kind === "witch_act") {
     const action = (str(r.action) ?? "none").toLowerCase();
     if (action !== "save" && action !== "poison" && action !== "none") throw new Error('"action" must be "save", "poison" or "none"');

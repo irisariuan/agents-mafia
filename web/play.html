@@ -471,6 +471,10 @@ function renderTurn() {
       <button class="primary" data-act="hand" data-raise="true" data-key="hand-yes">${t("raiseHand")}</button>
       ${r.interruptCost ? `<button data-act="hand" data-raise="true" data-interrupt="true" data-key="hand-interrupt">${t("interrupt")}</button>` : ""}
       <button data-act="hand" data-raise="false" data-key="hand-no">${t("passTurn")}</button></div>`;
+  } else if (r.kind === "interrupt") {
+    body = `<p>${esc(t("interruptNowHelp", { n: r.interruptCost, left: r.tokensLeft }))}</p><div class="choices">
+      <button data-act="cut" data-interrupt="true" data-key="cut-yes">${t("interrupt")}</button>
+      <button class="primary" data-act="cut" data-interrupt="false" data-key="cut-no">${t("letContinue")}</button></div>`;
   } else if (r.kind === "witch_act") {
     const w = r.witch;
     body = `<p>${w.victim ? t("victimTonight", { name: esc(playerName(state.view, w.victim)) }) : t("victimUnknown")}</p><div class="choices">
@@ -496,6 +500,7 @@ function bindGame(changed) {
       if (act === "speech") decision.speech = document.getElementById("speech").value;
       if (act === "target") decision.target = b.dataset.target;
       if (act === "hand") { decision.raise_hand = b.dataset.raise === "true"; if (b.dataset.interrupt === "true") decision.interrupt = true; }
+      if (act === "cut") decision.interrupt = b.dataset.interrupt === "true";
       if (act === "save") decision.action = "save";
       if (act === "poison") { decision.action = "poison"; decision.target = b.dataset.target; }
       if (act === "nothing") decision.action = "none";

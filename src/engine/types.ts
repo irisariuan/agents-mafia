@@ -92,6 +92,7 @@ export type EventType =
   | "vote_result"
   | "idiot_revealed"
   | "hunter_shot"
+  | "interrupted"
   | "hands_raised"
   | "game_over"
   | "note";
@@ -131,6 +132,7 @@ export type DecisionKind =
   | "seer_check"
   | "speak"
   | "raise_hand"
+  | "interrupt"
   | "vote"
   | "hunter_shoot"
   | "last_words";
@@ -172,7 +174,8 @@ export interface Decision {
   action?: "save" | "poison" | "none";
   /** raise_hand only: true to ask for another turn to speak. */
   raiseHand?: boolean;
-  /** raise_hand only: spend extra say tokens to speak before everyone else who asked. */
+  /** raise_hand: spend extra say tokens to speak before everyone else who asked.
+   *  interrupt: spend them to speak right after the current speaker. */
   interrupt?: boolean;
 }
 

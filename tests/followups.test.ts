@@ -149,3 +149,70 @@ describe("interrupt in the agent reply", () => {
     expect(toDecision({ raise_hand: true, interrupt: true }, base).interrupt).toBeUndefined();
   });
 });
+
+describe("interrupts after every speech", () => {
+  const ask = (agents: ScriptAgent[], i: number) => agents[i]!.views.filter((x) => x.req.kind === "interrupt").map((x) => x.req);
+
+  test("after each speech, everyone else who can afford it is asked; an interrupter speaks next and pays the cost", async () => {
+    // P6 interrupts the first time it is asked during the day, then never again.
+    let done = false;
+    const move = (v: PlayerView, r: DecisionRequest): Decision => {
+      if (r.kind === "interrupt") {
+        if (v.me.id === "P6" && r.promptKey === "prompt_interrupt_day" && !done) return (done = true), { interrupt: true };
+        return { interrupt: false };
+      }
+      return r.kind === "raise_hand" ? { raiseHand: false } : alwaysRaise(v, r);
+    };
+    const { agents, run: p } = run({ sayTokens: 3, maxDays: 1 }, move);
+    const r = await p;
+    const cut = r.events.find((e) => e.type === "interrupted" && e.data?.channel === "day")!;
+    expect(cut.data?.ids).toEqual(["P6"]);
+    expect(cut.visibility).toEqual({ kind: "public" });
+    const next = r.events.find((e) => e.seq > cut.seq && e.type === "speech")!;
+    expect(next.actor).toBe("P6");
+    expect(next.data?.interrupt).toBe(true);
+    // The speaker who was just heard is never asked about their own speech.
+    const firstSpeech = r.events.find((e) => e.type === "speech" && e.day === 1)!;
+    const daySpeakers = new Set(r.events.filter((e) => e.type === "speech" && e.day === 1).map((e) => e.actor!));
+    const others = agents.filter((_, i) => daySpeakers.has(`P${i + 1}`) && `P${i + 1}` !== firstSpeech.actor);
+    expect(others.length).toBeGreaterThan(3);
+    const firstAskedOthers = others.every((a) => a.views.some((x) => x.req.kind === "interrupt" && x.req.promptKey === "prompt_interrupt_day"));
+    expect(firstAskedOthers).toBe(true);
+    // P6 had 3 tokens; after paying 2 they can no longer afford an interrupt, so they stop being asked.
+    const p6 = ask(agents, 5).filter((q) => q.promptKey === "prompt_interrupt_day");
+    expect(p6.every((q) => q.tokensLeft === 3)).toBe(true);
+    expect(p6.at(-1)!.interruptCost).toBe(2);
+  });
+
+  test("wolf chat interrupts are asked only of wolves and stay in the wolves' channel", async () => {
+    const move = (v: PlayerView, r: DecisionRequest): Decision =>
+      r.kind === "interrupt" ? { interrupt: r.promptKey === "prompt_interrupt_wolves" } : r.kind === "raise_hand" ? { raiseHand: false } : alwaysRaise(v, r);
+    const { agents, run: p } = run({ sayTokens: 2, maxDays: 1 }, move);
+    const r = await p;
+    const wolfCuts = r.events.filter((e) => e.type === "interrupted" && e.data?.channel === "wolves");
+    expect(wolfCuts.length).toBeGreaterThan(0);
+    expect(wolfCuts.every((e) => JSON.stringify(e.visibility) === JSON.stringify({ kind: "team", team: "wolves" }))).toBe(true);
+    for (let i = 2; i < 7; i++) expect(ask(agents, i).some((q) => q.promptKey === "prompt_interrupt_wolves")).toBe(false);
+  });
+
+  test("no interrupt checks without a token limit or with interruptCost 0", async () => {
+    for (const rules of [{ sayTokens: 0 }, { sayTokens: 3, interruptCost: 0 }]) {
+      const { agents, run: p } = run({ ...rules, maxDays: 1 }, alwaysRaise);
+      await p;
+      expect(agents.every((a) => a.views.every((x) => x.req.kind !== "interrupt"))).toBe(true);
+    }
+  });
+
+  test("the check asks the agent to update its notes and plan, and never for reasoning", async () => {
+    const move = (v: PlayerView, r: DecisionRequest): Decision => (r.kind === "interrupt" ? { interrupt: false } : alwaysRaise(v, r));
+    const { agents, run: p } = run({ sayTokens: 2, maxDays: 1 }, move);
+    await p;
+    const req = ask(agents, 3)[0]!;
+    expect(req.prompt).toContain("notes");
+    expect(req.prompt.toLowerCase()).not.toMatch(/reason|think|thought/);
+    const { decisionSchema } = await import("../src/agents/prompts.ts");
+    const schema = decisionSchema(req) as any;
+    expect(schema.required).toEqual(["assessment", "notes", "interrupt"]);
+    expect(JSON.stringify(schema).toLowerCase()).not.toMatch(/reason|thought/);
+  });
+});

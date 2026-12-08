@@ -200,6 +200,8 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
       return `{${base}"speech": "..."}`;
     case "raise_hand":
       return req.interruptCost ? `{${base}"raise_hand": true | false, "interrupt": true | false}` : `{${base}"raise_hand": true | false}`;
+    case "interrupt":
+      return `{${base}"interrupt": true | false}`;
     case "witch_act":
       return `{${base}"action": "save" | "poison" | "none", "target": "<player id to poison, or none>"}`;
     default:
@@ -226,6 +228,9 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
       props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost} say tokens and speak before everyone else who asks; false for a normal turn.` };
       required.push("interrupt");
     }
+  } else if (req.kind === "interrupt") {
+    props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost ?? 2} say tokens and speak next, right now; false to let the conversation go on.` };
+    required.push("interrupt");
   } else if (req.kind === "witch_act") {
     props.action = { type: "string", enum: ["save", "poison", "none"] };
     props.target = { type: "string", enum: [...(req.options ?? []), "none"] };
