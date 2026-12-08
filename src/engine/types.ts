@@ -47,6 +47,8 @@ export interface Rules {
   sayTokens: number;
   /** Safety cap on follow-up rounds per conversation. */
   maxFollowUpRounds: number;
+  /** Show every player's remaining say tokens to everyone in the conversation. Off: each player sees only their own. */
+  showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */
   longSpeechCost: number;
   /** Say tokens an interrupt costs (speak before everyone else who asked). 0 = no interrupts. Needs sayTokens > 0. */
@@ -206,6 +208,17 @@ export interface PlayerView {
   private: Record<string, unknown>;
   /** This player's own notebook from earlier decisions. */
   notebook: string;
+  /** Say tokens left in the conversation in progress, if tokens are limited and this player can see them. */
+  sayTokens?: SayTokens | null;
+}
+
+/** Remaining say tokens in the current conversation (day discussion or wolf chat). */
+export interface SayTokens {
+  channel: "day" | "wolves";
+  /** Tokens each player starts the conversation with. */
+  max: number;
+  /** Tokens left, for the players this viewer may see: only themself unless showSayTokens is on. */
+  left: Record<PlayerId, number>;
 }
 
 export interface BrainEntry {
