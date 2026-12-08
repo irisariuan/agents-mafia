@@ -43,26 +43,50 @@ export interface MentionCtx {
   /** The chip's tooltip string key: "chipShow" (highlight in the table) or "chipBrain". */
   chipHint?: string;
   onPick?: (id: string) => void;
+  /** The selected player (highlighted in the table, or whose brain is open): their chips stay expanded. */
+  activeId?: string | null;
 }
 
 const MentionContext = createContext<MentionCtx>({ players: [] });
 export const MentionProvider = MentionContext.Provider;
 
+/**
+ * A player mention. It shows the seat's icon and the name; the seat id (and the role, where roles may be
+ * shown) slide out on hover, keyboard focus, a tap, or while that player is selected. The details stay in
+ * the button's text, so screen readers always hear them.
+ */
 export function Chip({ p }: { p: Player }) {
   const ctx = useContext(MentionContext);
+  const lang = langTag(useLang());
+  const [tapped, setTapped] = useState(false);
+  const pointer = useRef("");
   const showRole = ctx.showRoles && p.role;
+  const open = tapped || (!!ctx.activeId && ctx.activeId === p.id);
   return (
     <button
       type="button"
       className={ctx.showRoles && p.team === "wolves" ? "chip wolf" : "chip"}
       style={pcStyle(p.id)}
+      data-open={open || undefined}
       title={t(ctx.chipHint ?? "chipShow", { name: p.name })}
-      lang={langTag(useLang())}
-      onClick={() => ctx.onPick?.(p.id)}
+      lang={lang}
+      onPointerDown={(e) => (pointer.current = e.pointerType)}
+      onClick={() => {
+        // Touch screens can't hover, so a tap shows the details (and a second tap hides them).
+        if (pointer.current === "touch") setTapped((x) => !x);
+        pointer.current = "";
+        ctx.onPick?.(p.id);
+      }}
     >
       <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
-      {p.name} <span className="chip-sub">{p.id}</span>
-      {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
+      {p.name}
+      <span className="chip-more">
+        <span className="chip-more-in">
+          {"\u00a0"}
+          <span className="chip-sub">{p.id}</span>
+          {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
+        </span>
+      </span>
     </button>
   );
 }

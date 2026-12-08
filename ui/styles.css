@@ -108,6 +108,22 @@
   }
   .chip:hover { @apply border-accent; }
   .chip-sub { @apply text-muted text-[.85em]; }
+  /* The seat id and role, folded away until the chip is hovered, focused, tapped or selected.
+     Animating the grid track from 0fr to 1fr gives a smooth width change without measuring text. */
+  .chip-more {
+    display: inline-grid;
+    grid-template-columns: 0fr;
+    opacity: 0;
+    transition: grid-template-columns 200ms ease-out, opacity 160ms ease-out;
+  }
+  .chip-more-in { min-width: 0; overflow: hidden; white-space: nowrap; }
+  .chip:focus-visible .chip-more,
+  .chip[data-open] .chip-more { grid-template-columns: 1fr; opacity: 1; }
+  /* Only real hovering: on touch screens a tap would expand the chip under the finger before the click lands. */
+  @media (hover: hover) {
+    .chip:hover .chip-more { grid-template-columns: 1fr; opacity: 1; }
+  }
+  .chip[data-open] { @apply bg-sel; }
   .chip.wolf .chip-role { @apply text-wolf; }
   .hl { @apply rounded outline-2 outline-accent outline-offset-2; }
   .mention-list { @apply list-none mt-1 mb-0 p-1 border border-edge rounded-md bg-panel max-h-48 overflow-auto; }
