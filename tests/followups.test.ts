@@ -278,3 +278,47 @@ describe("long speeches", () => {
     expect(toDecision({ speech: "a", long_speech: true }, base).longSpeech).toBeUndefined();
   });
 });
+
+describe("showing say tokens", () => {
+  const quiet = (v: PlayerView, r: DecisionRequest): Decision =>
+    r.kind === "interrupt" ? { interrupt: false } : r.kind === "raise_hand" ? { raiseHand: false } : r.kind === "wolf_chat" ? { speech: "hi" } : alwaysRaise(v, r);
+  const dayViews = (agents: ScriptAgent[], i: number) => agents[i]!.views.filter((x) => x.req.kind === "speak");
+  const wolfViews = (agents: ScriptAgent[], i: number) => agents[i]!.views.filter((x) => x.req.kind === "wolf_chat");
+
+  test("off: each player sees only their own count", async () => {
+    const { agents, run: p } = run({ sayTokens: 2, maxDays: 1 }, quiet);
+    await p;
+    const v = dayViews(agents, 3)[0]!.view;
+    expect(v.sayTokens).toEqual({ channel: "day", max: 2, left: { P4: 2 } });
+    expect(wolfViews(agents, 0)[0]!.view.sayTokens!.left).toEqual({ P1: 2 });
+  });
+
+  test("on: everyone in the conversation sees everyone's count, and it is in the prompt", async () => {
+    const { agents, run: p } = run({ sayTokens: 2, maxDays: 1, showSayTokens: true }, quiet);
+    await p;
+    const st = dayViews(agents, 3)[0]!.view.sayTokens!;
+    expect(Object.keys(st.left).sort()).toEqual(["P1", "P2", "P3", "P4", "P5", "P6"]); // P7 died in the night
+    expect(wolfViews(agents, 0)[0]!.view.sayTokens!.left).toEqual({ P1: 2, P2: 2 });
+    const { userPrompt } = await import("../src/agents/prompts.ts");
+    const text = userPrompt(dayViews(agents, 3)[0]!.view, dayViews(agents, 3)[0]!.req);
+    expect(text).toContain("You have 2 of 2 left.");
+    expect(text).toMatch(/Others: .*\(P1\) 2/);
+  });
+
+  test("wolf-chat counts never reach non-wolves, spectators or anyone without a token limit", async () => {
+    const seen: { who: string; st: unknown }[] = [];
+    let game!: Game;
+    const agents = deal.map(() => new ScriptAgent((v, r) => {
+      if (r.kind === "wolf_chat") seen.push({ who: "public", st: game.sayTokensFor("public") }, { who: "P3", st: game.sayTokensFor("P3") }, { who: "mod", st: game.sayTokensFor("moderator") });
+      return quiet(v, r);
+    }));
+    game = new Game({ roles, agents, deal, seed: 2, rules: { winCondition: "parity", maxDays: 1, sayTokens: 2, showSayTokens: true } });
+    await game.run();
+    expect(seen.filter((s) => s.who !== "mod").every((s) => s.st === null)).toBe(true);
+    expect(seen.find((s) => s.who === "mod")!.st).toMatchObject({ channel: "wolves", left: { P1: 2, P2: 2 } });
+
+    const { agents: a2, run: p2 } = run({ sayTokens: 0, showSayTokens: true, maxDays: 1 }, quiet);
+    await p2;
+    expect(a2.every((a) => a.views.every((x) => !x.view.sayTokens))).toBe(true);
+  });
+});

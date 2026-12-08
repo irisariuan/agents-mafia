@@ -185,7 +185,7 @@ function render(force) {
   // Speeches, notes and moderator lines are in the game's language, which can differ from the interface.
   const gl = langTag(result.rules.language) ? ` lang="${langTag(result.rules.language)}"` : "";
   const players = result.players.map((p) => `<li><button type="button" class="seat-btn ${p.alive ? "" : "dead"}" data-id="${p.id}" data-key="seat-${p.id}" aria-pressed="${p.id === brainOf}">
-      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}${tokenTotal(p.id)}</span> <span class="deciding" id="deciding-${p.id}">${decidingText(p.id)}</span></button></li>`).join("");
+      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}${tokenTotal(p.id)}${result.sayTokens && result.sayTokens.left[p.id] !== undefined ? ` · ${esc(t("sayTokensLeft", { n: result.sayTokens.left[p.id], max: result.sayTokens.max }))}${result.sayTokens.channel === "wolves" ? ` (${esc(t("wolfChatShort"))})` : ""}` : ""}</span> <span class="deciding" id="deciding-${p.id}">${decidingText(p.id)}</span></button></li>`).join("");
   const opts = [["all", t("everyone")], ["public", t("publicOnly")], ...result.players.map((p) => [p.id, `${p.name} (${p.id}) · ${roleName(p.role)}`])]
     .map(([v, l]) => `<option value="${esc(v)}" ${v === seeAs ? "selected" : ""}>${esc(l)}</option>`).join("");
   const events = result.events.filter((e) => visibleTo(e, seeAs));
