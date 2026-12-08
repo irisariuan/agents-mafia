@@ -273,6 +273,8 @@
   @media (prefers-color-scheme: light) {
     .chip-x, .chip-mark.role .chip-x, .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge); }
   }
+  /* On a filled chip (a role chip, the speaker's disc) the mark's edge is the chip's own seat color. */
+  .chip.chip-known .chip-mark.role .chip-x, .chip.chip-title .chip-mark.role .chip-x { --x-edge: var(--pc); }
   .chip-x path { fill: currentColor; stroke: var(--x-edge); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
      looks like a mention; the lock and the words say it, not the color alone. */
