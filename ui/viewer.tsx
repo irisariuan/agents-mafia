@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
@@ -311,7 +311,7 @@ function Replay(props: {
                     </span>
                     <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={exSheriffs} />
                     {standIns.has(p.id) ? <StandInTag name={p.name} /> : null}
-                    {result.lovers?.includes(p.id) ? <span title={t("lover")}> 💘<span className="sr-only">{t("lover")}</span></span> : null}
+                    {result.lovers?.includes(p.id) ? <span title={t("lover")}> <Icon name="term-lovers" className="text-wolf" /><span className="sr-only">{t("lover")}</span></span> : null}
                     {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
                     <br />
                     <span className="text-muted">
@@ -461,7 +461,7 @@ function Entry({ b, gl, now }: { b: BrainEntry; gl: string; now?: boolean }) {
           {t("day", { n: b.day })} · {t("kind_" + b.kind)}
         </span>
         {b.fallback ? <span className="tag text-wolf">{t("fallback")}</span> : null}
-        {b.standIn ? <span className="tag text-priv">🤖 {t("standInMove")}</span> : null}
+        {b.standIn ? <span className="tag text-priv"><Icon name="ai" className="mr-1" />{t("standInMove")}</span> : null}
         <span className="text-muted">{b.model ? t("modelLabel", { model: b.model }) : ""}</span>
       </h3>
       {b.error ? <p className="error">{t("errorLabel", { error: b.error })}</p> : null}

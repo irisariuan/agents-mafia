@@ -77,7 +77,8 @@ describe("glossary", () => {
     expect(html).toContain('class="term"');
     expect(html).toContain('tabindex="0"');
     expect(html).toMatch(/aria-describedby="([^"]+)"[\s\S]*role="tooltip" id="\1"/);
-    expect(html).toContain('aria-hidden="true">🔮');
+    expect(html).toMatch(/<svg class="icon term-icon"[^>]*aria-hidden="true"><path d="M/);
+    expect(html).not.toContain("🔮");
     expect(html).toContain(UI.en!.termdesc_seer!);
     expect(html).toContain("[[nope]]");
   });
