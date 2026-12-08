@@ -15,6 +15,7 @@ export const DEFAULT_RULES: Rules = {
   followUps: true,
   sayTokens: 0,
   maxFollowUpRounds: 5,
+  interruptCost: 2,
   maxSpeechChars: 800,
   maxDays: 20,
   language: "en",

@@ -87,6 +87,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     else if (v === "true" || v === "yes") d.raiseHand = true;
     else if (v === "false" || v === "no") d.raiseHand = false;
     else throw new Error('"raise_hand" must be true or false');
+    const i = r.interrupt;
+    if (req.interruptCost && (i === true || i === "true" || i === "yes")) d.interrupt = true;
     return d;
   }
   if (req.kind === "witch_act") {
