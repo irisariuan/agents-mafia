@@ -45,7 +45,7 @@ export interface Overrides {
   seed?: number;
   rules?: Partial<Rules>;
   /** Seats taken by people (or any custom agent). They get random seats; the rest are filled as usual. */
-  humans?: { agent: Agent; name: string }[];
+  humans?: { agent: Agent; name: string; seat?: number | null }[];
 }
 
 export function resolveRoles(config: GameConfig, o: Overrides): { roles: RoleCounts; rules: Partial<Rules> } {
@@ -113,7 +113,7 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
   }
 
   // Put people in random seats (from the seed); agent seats fill the rest in order.
-  const humanAt = new Map<number, { agent: Agent; name: string }>();
+  const humanAt = new Map<number, { agent: Agent; name: string; seat?: number | null }>();
   if (humans.length) {
     const seatOrder = Array.from({ length: n }, (_, i) => i);
     let s = seed ^ 0x51ed270b;
@@ -122,9 +122,18 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
       const j = Math.floor(rand() * (i + 1));
       [seatOrder[i], seatOrder[j]] = [seatOrder[j]!, seatOrder[i]!];
     }
-    humans.forEach((h, k) => humanAt.set(seatOrder[k]!, h));
+    // Seats people claimed in the lobby are theirs; everyone else gets a random free seat.
+    const claimed = new Set<number>();
+    for (const h of humans) {
+      if (h.seat == null) continue;
+      if (!Number.isInteger(h.seat) || h.seat < 0 || h.seat >= n || claimed.has(h.seat)) throw new Error(`Seat ${h.seat + 1} cannot be claimed`);
+      claimed.add(h.seat);
+      humanAt.set(h.seat, h);
+    }
+    const free = seatOrder.filter((i) => !claimed.has(i));
+    humans.filter((h) => h.seat == null).forEach((h, k) => humanAt.set(free[k]!, h));
   }
-  const allSeats: (PlayerConfig | { agent: Agent; name: string })[] = [];
+  const allSeats: (PlayerConfig | { agent: Agent; name: string; seat?: number | null })[] = [];
   let next = 0;
   for (let i = 0; i < n; i++) allSeats.push(humanAt.get(i) ?? seatConfigs[next++]!);
 

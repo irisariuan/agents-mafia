@@ -134,7 +134,8 @@ async function fetchJson(url) {
 
 async function pollLive() {
   try {
-    const d = await fetchJson("/api/admin/live");
+    const room = params.get("room");
+    const d = await fetchJson("/api/admin/live" + (room ? "?room=" + encodeURIComponent(room) : ""));
     status = d.status;
     if (d.result) load(d.result); else render();
     if (d.status !== "over") setTimeout(pollLive, 2000);

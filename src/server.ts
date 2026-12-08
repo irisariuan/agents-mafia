@@ -1,139 +1,304 @@
-// HTTP server that lets people join a game in the browser and play alongside LLM agents.
-import { randomBytes } from "node:crypto";
+// Multiplayer rooms: many games at once on one server, each with a room code and invite link,
+// so people on other machines can join, claim seats, reconnect after a drop, or watch.
+//
+// Who can do what in a room:
+// - the host (holds the room's host key): change settings, kick, start and stop the game
+// - a player (holds their own player token): claim a seat, play, and see only their seat's view
+// - a spectator (knows the room code): sees public events only, until the game is over
+// Tokens travel in headers (x-player-token, x-host-key), never in URLs the server logs.
+import { randomBytes, randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
-import { LANGUAGES, totalPlayers } from "./engine/config.ts";
+import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
 import type { Game, GameResult } from "./engine/game.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
 
-export interface ServerOptions {
-  config: GameConfig;
-  overrides: Overrides;
+export type RoomStatus = "lobby" | "running" | "over";
+
+export interface RoomSettings {
+  language: string;
   /** How many seats are open to people. */
   humanSeats: number;
   /** Seconds a person has for each move; null for no limit. */
-  turnSeconds?: number | null;
-  /** Start as soon as every human seat is filled. Otherwise the host starts it. */
-  autoStart?: boolean;
-  /** Where to save the finished game log. */
-  outDir?: string;
-  webDir?: string;
+  turnSeconds: number | null;
+  /** Start as soon as every seat for people is filled. */
+  autoStart: boolean;
+  /** Let anyone with the room code watch the public side of the game. */
+  allowSpectators: boolean;
 }
 
-type Status = "lobby" | "running" | "over";
+export interface RoomOptions {
+  config: GameConfig;
+  overrides: Overrides;
+  humanSeats: number;
+  turnSeconds?: number | null;
+  autoStart?: boolean;
+  allowSpectators?: boolean;
+  /** Where to save the finished game log. */
+  outDir?: string;
+  /** Fixed room code (tests). Random by default. */
+  code?: string;
+}
 
-interface Joined {
+interface Member {
+  /** Public id, safe to show to others. */
+  id: string;
+  /** Secret that proves who this is. Never sent to anyone else. */
   token: string;
   name: string;
   agent: HumanAgent;
+  /** Seat claimed in the lobby (0-based), or null to be seated at random. */
+  seat: number | null;
+  /** Seat id in the running game (P1, P2, ...). */
   seatId?: string;
+  lastSeen: number;
 }
 
-export class GameServer {
-  readonly hostKey = randomBytes(6).toString("hex");
-  status: Status = "lobby";
-  private joined: Joined[] = [];
+/** Someone counts as connected if their page polled within this many ms. */
+export const CONNECTED_MS = 8000;
+const MAX_MEMBERS_NAME = 20;
+// No 0/O, 1/I/L: codes are read aloud and typed on phones.
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+export const CODE_LENGTH = 6;
+
+export function newRoomCode(): string {
+  let s = "";
+  for (let i = 0; i < CODE_LENGTH; i++) s += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return s;
+}
+
+export function normalizeCode(raw: unknown): string {
+  return String(raw ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+export class Room {
+  readonly code: string;
+  readonly hostKey = randomBytes(16).toString("hex");
+  readonly createdAt = Date.now();
+  lastActivity = Date.now();
+  endedAt?: number;
+  status: RoomStatus = "lobby";
+  readonly totalSeats: number;
+  settings: RoomSettings;
+  /** Path of the saved game log, once the game is over. */
+  savedFile?: string;
+  private members: Member[] = [];
+  private memberCounter = 0;
+  private spectators = new Map<string, number>();
   private game?: Game;
   private result?: GameResult;
   private error?: string;
-  /** Path of the saved game log, once the game is over. */
-  savedFile?: string;
-  readonly totalSeats: number;
-  language: string;
 
-  constructor(private opts: ServerOptions) {
+  constructor(private opts: RoomOptions) {
+    this.code = opts.code ?? newRoomCode();
     const { roles, rules } = resolveRoles(opts.config, opts.overrides);
     this.totalSeats = totalPlayers(roles);
-    this.language = rules.language ?? "en";
-    if (opts.humanSeats < 0 || opts.humanSeats > this.totalSeats) {
-      throw new Error(`Human seats must be between 0 and ${this.totalSeats}`);
+    if (!Number.isInteger(opts.humanSeats) || opts.humanSeats < 0 || opts.humanSeats > this.totalSeats) {
+      throw new HttpError(400, `Seats for people must be between 0 and ${this.totalSeats}.`);
     }
+    this.settings = {
+      language: rules.language ?? "en",
+      humanSeats: opts.humanSeats,
+      turnSeconds: opts.turnSeconds === undefined ? 300 : opts.turnSeconds,
+      autoStart: !!opts.autoStart,
+      allowSpectators: opts.allowSpectators !== false,
+    };
   }
 
-  join(rawName: unknown): { token: string; name: string } {
+  // Kept for callers that think of a room as one game.
+  get language(): string {
+    return this.settings.language;
+  }
+
+  private touch() {
+    this.lastActivity = Date.now();
+  }
+
+  private requireLobby() {
     if (this.status !== "lobby") throw new HttpError(409, "The game has already started.");
-    if (this.joined.length >= this.opts.humanSeats) throw new HttpError(409, "All seats for people are taken.");
-    const name = String(rawName ?? "").trim().replace(/\s+/g, " ").slice(0, 20);
+  }
+
+  private parseSeat(raw: unknown): number | null {
+    if (raw === null || raw === undefined || raw === "") return null;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > this.totalSeats) throw new HttpError(400, `Pick a seat from 1 to ${this.totalSeats}.`);
+    return n - 1;
+  }
+
+  private ensureSeatFree(seat: number | null, except?: Member) {
+    if (seat === null) return;
+    if (this.members.some((m) => m !== except && m.seat === seat)) throw new HttpError(409, `Seat ${seat + 1} is taken.`);
+  }
+
+  join(rawName: unknown, rawSeat?: unknown): { token: string; id: string; name: string } {
+    this.requireLobby();
+    if (this.members.length >= this.settings.humanSeats) throw new HttpError(409, "All seats for people are taken.");
+    const name = String(rawName ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_MEMBERS_NAME);
     if (!name || !/^[\p{L}\p{N} _.-]+$/u.test(name)) throw new HttpError(400, "Pick a name of letters, numbers, spaces, dots or dashes.");
-    if (this.joined.some((j) => j.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, "That name is taken.");
+    if (this.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, "That name is taken.");
+    const seat = this.parseSeat(rawSeat);
+    this.ensureSeatFree(seat);
     const token = randomBytes(16).toString("hex");
-    this.joined.push({ token, name, agent: new HumanAgent(name, this.opts.turnSeconds === undefined ? 300 : this.opts.turnSeconds) });
-    if (this.opts.autoStart && this.joined.length === this.opts.humanSeats) this.start();
-    return { token, name };
+    const id = `m${++this.memberCounter}`;
+    this.members.push({ id, token, name, seat, agent: new HumanAgent(name, this.settings.turnSeconds), lastSeen: Date.now() });
+    this.touch();
+    if (this.settings.autoStart && this.members.length === this.settings.humanSeats) this.start();
+    return { token, id, name };
+  }
+
+  private member(token: unknown): Member {
+    const m = typeof token === "string" && token ? this.members.find((x) => x.token === token) : undefined;
+    if (!m) throw new HttpError(401, "Unknown player. Join the room first.");
+    m.lastSeen = Date.now();
+    return m;
+  }
+
+  claimSeat(token: unknown, rawSeat: unknown) {
+    const m = this.member(token);
+    this.requireLobby();
+    const seat = this.parseSeat(rawSeat);
+    this.ensureSeatFree(seat, m);
+    m.seat = seat;
+    this.touch();
+    return { ok: true, seat: seat === null ? null : seat + 1 };
+  }
+
+  leave(token: unknown) {
+    const m = this.member(token);
+    this.requireLobby();
+    this.remove(m);
+    return { ok: true };
+  }
+
+  kick(memberId: unknown) {
+    this.requireLobby();
+    const m = this.members.find((x) => x.id === memberId);
+    if (!m) throw new HttpError(404, "No such player.");
+    this.remove(m);
+    return { ok: true };
+  }
+
+  private remove(m: Member) {
+    m.agent.cancel();
+    this.members = this.members.filter((x) => x !== m);
+    this.touch();
+  }
+
+  /** Host changes settings while the room is still a lobby. */
+  configure(patch: Record<string, unknown>) {
+    this.requireLobby();
+    const s = { ...this.settings };
+    if (typeof patch.language === "string" && patch.language.trim()) s.language = patch.language.trim().slice(0, 40);
+    if (patch.humanSeats !== undefined) {
+      const n = Number(patch.humanSeats);
+      if (!Number.isInteger(n) || n < 1 || n > this.totalSeats) throw new HttpError(400, `Seats for people must be between 1 and ${this.totalSeats}.`);
+      if (n < this.members.length) throw new HttpError(409, `${this.members.length} people have already joined.`);
+      s.humanSeats = n;
+    }
+    if (patch.turnSeconds !== undefined) {
+      const n = patch.turnSeconds === null ? 0 : Math.trunc(Number(patch.turnSeconds));
+      if (!Number.isFinite(n) || n < 0 || n > 3600) throw new HttpError(400, "Seconds per move must be from 0 (no limit) to 3600.");
+      s.turnSeconds = n > 0 ? n : null;
+    }
+    if (patch.autoStart !== undefined) s.autoStart = !!patch.autoStart;
+    if (patch.allowSpectators !== undefined) s.allowSpectators = !!patch.allowSpectators;
+    this.settings = s;
+    for (const m of this.members) m.agent = new HumanAgent(m.name, s.turnSeconds);
+    this.touch();
+    if (s.autoStart && this.members.length === s.humanSeats && s.humanSeats > 0) this.start();
+    return { ok: true, settings: this.settings };
   }
 
   start(language?: unknown): void {
-    if (this.status !== "lobby") throw new HttpError(409, "The game has already started.");
-    if (typeof language === "string" && language.trim()) this.language = language.trim().slice(0, 40);
+    this.requireLobby();
+    if (typeof language === "string" && language.trim()) this.settings.language = language.trim().slice(0, 40);
     const { game } = buildGame(this.opts.config, {
       ...this.opts.overrides,
-      language: this.language,
-      humans: this.joined.map((j) => ({ agent: j.agent, name: j.name })),
+      language: this.settings.language,
+      humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),
     });
     this.game = game;
     const view = game.result();
-    for (const j of this.joined) j.seatId = view.players.find((p) => p.agent === j.agent.label)?.id;
+    for (const m of this.members) m.seatId = view.players.find((p) => p.agent === m.agent.label)?.id;
     this.status = "running";
+    this.touch();
     game
       .run()
       .then(async (result) => {
         this.result = result;
-        this.status = "over";
+        this.finish();
         if (this.opts.outDir) {
           await mkdir(this.opts.outDir, { recursive: true });
-          const file = `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
+          const file = `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-${this.code}-seed${result.seed}.json`;
           await Bun.write(file, JSON.stringify(result, null, 2));
           this.savedFile = file;
         }
       })
       .catch((e) => {
         this.error = e instanceof Error ? e.message : String(e);
-        this.status = "over";
+        this.finish();
       });
   }
 
-  private player(token: unknown): Joined {
-    const j = this.joined.find((x) => x.token === token);
-    if (!j) throw new HttpError(401, "Unknown player. Join the game first.");
-    return j;
+  private finish() {
+    this.status = "over";
+    this.endedAt = Date.now();
+    this.touch();
   }
 
+  /** What anyone with the room code may see. */
   lobby() {
+    const now = Date.now();
+    for (const [id, at] of this.spectators) if (now - at > CONNECTED_MS) this.spectators.delete(id);
     return {
+      code: this.code,
       languages: LANGUAGES,
       status: this.status,
       totalSeats: this.totalSeats,
-      humanSeats: this.opts.humanSeats,
-      joined: this.joined.map((j) => j.name),
-      language: this.language,
-      autoStart: !!this.opts.autoStart,
+      humanSeats: this.settings.humanSeats,
+      settings: this.settings,
+      members: this.members.map((m) => ({
+        id: m.id,
+        name: m.name,
+        seat: m.seat === null ? null : m.seat + 1,
+        connected: now - m.lastSeen < CONNECTED_MS,
+      })),
+      joined: this.members.map((m) => m.name),
+      spectators: this.spectators.size,
+      language: this.settings.language,
+      autoStart: this.settings.autoStart,
       error: this.error,
     };
   }
 
   /** What one person may see: exactly the view their seat's agent would get. */
   state(token: unknown) {
-    const j = this.player(token);
-    const base = { ...this.lobby(), you: { name: j.name, seat: j.seatId ?? null } };
-    if (this.status === "lobby" || !this.game || !j.seatId) return base;
-    if (this.status === "over" && this.result) return { ...base, view: this.game.viewFor(j.seatId), result: this.result };
-    return { ...base, view: this.game.viewFor(j.seatId), turn: j.agent.currentTurn(), notes: j.agent.notes };
+    const m = this.member(token);
+    const base = { ...this.lobby(), you: { id: m.id, name: m.name, seat: m.seatId ?? null, claimedSeat: m.seat === null ? null : m.seat + 1 } };
+    if (this.status === "lobby" || !this.game || !m.seatId) return base;
+    if (this.status === "over" && this.result) return { ...base, view: this.game.viewFor(m.seatId), result: this.result };
+    return { ...base, view: this.game.viewFor(m.seatId), turn: m.agent.currentTurn(), notes: m.agent.notes };
   }
 
   act(token: unknown, turnId: unknown, decision: unknown) {
-    const j = this.player(token);
+    const m = this.member(token);
     if (this.status !== "running") throw new HttpError(409, "The game is not running.");
     if (!decision || typeof decision !== "object") throw new HttpError(400, "Missing decision.");
     try {
-      j.agent.submit(Number(turnId), decision as Record<string, unknown>);
+      m.agent.submit(Number(turnId), decision as Record<string, unknown>);
     } catch (e) {
       throw new HttpError(400, e instanceof Error ? e.message : String(e));
     }
+    this.touch();
     return { ok: true };
   }
 
   /** Public view for spectators: public events only until the game ends, then everything. */
-  spectate() {
+  spectate(viewerId?: unknown) {
+    if (!this.settings.allowSpectators) throw new HttpError(403, "The host has turned off watching for this room.");
+    if (typeof viewerId === "string" && /^[\w-]{8,64}$/.test(viewerId) && (this.spectators.has(viewerId) || this.spectators.size < 500)) {
+      this.spectators.set(viewerId, Date.now());
+    }
     if (!this.game) return { ...this.lobby(), events: [] };
     if (this.status === "over" && this.result) return { ...this.lobby(), result: this.result };
     const r = this.game.result();
@@ -144,7 +309,7 @@ export class GameServer {
     };
   }
 
-  /** Everything, live: every role, every event and every player's reasoning. For the host only. */
+  /** Everything, live: every role, every event and every player's reasoning. For the server admin only. */
   moderate() {
     if (!this.game) return { ...this.lobby(), result: null };
     return { ...this.lobby(), result: this.result ?? this.game.result(), savedFile: this.savedFile ?? null };
@@ -155,49 +320,233 @@ export class GameServer {
     if (this.status === "over") return;
     if (this.game) this.game.stop();
     else {
-      this.status = "over";
-      this.error = "The host closed the lobby.";
+      this.error = "The host closed the room.";
+      this.finish();
     }
     this.shutdown();
   }
 
   shutdown() {
-    for (const j of this.joined) j.agent.cancel();
+    for (const m of this.members) m.agent.cancel();
+  }
+}
+
+export interface RoomServerOptions {
+  /** Config for rooms people create from the home page (providers, models, defaults). */
+  config?: GameConfig;
+  /** Overrides applied to rooms people create (e.g. bots: true). */
+  overrides?: Overrides;
+  /** Anyone may create rooms without the create key. AI seats then spend this server's API credits. */
+  open?: boolean;
+  /** Key that lets a person create rooms when the server is not open. Random by default. */
+  createKey?: string;
+  maxRooms?: number;
+  outDir?: string;
+  webDir?: string;
+  /** Base URL to put in invite links (e.g. a tunnel or the LAN address), instead of the address the host used. */
+  publicUrl?: string;
+  /** Addresses other machines can probably reach this server on, used for invite links when the host is on localhost. */
+  lanUrls?: string[];
+  /** Pages to serve. Defaults to play.html at "/". */
+  homePage?: string;
+}
+
+/** How long a finished room, or a lobby nobody touches, stays around. */
+const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_BODY = 64 * 1024;
+
+export class RoomServer {
+  readonly createKey: string;
+  private rooms = new Map<string, Room>();
+
+  constructor(private opts: RoomServerOptions = {}) {
+    this.createKey = opts.createKey ?? randomBytes(12).toString("hex");
   }
 
-  async handle(req: Request): Promise<Response> {
-    const url = new URL(req.url);
-    try {
-      if (url.pathname.startsWith("/api/")) {
-        const body = req.method === "POST" ? ((await req.json().catch(() => ({}))) as Record<string, unknown>) : {};
-        switch (`${req.method} ${url.pathname}`) {
-          case "GET /api/lobby":
-            return json(this.lobby());
-          case "POST /api/join":
-            return json(this.join(body.name));
-          case "POST /api/start":
-            if (body.hostKey !== this.hostKey) throw new HttpError(403, "Only the host can start the game.");
-            this.start(body.language);
-            return json({ ok: true });
-          case "GET /api/state":
-            return json(this.state(url.searchParams.get("token")));
-          case "POST /api/act":
-            return json(this.act(body.token, body.turnId, body.decision));
-          case "GET /api/spectate":
-            return json(this.spectate());
-        }
-        throw new HttpError(404, "Not found");
+  get size() {
+    return this.rooms.size;
+  }
+
+  get(code: unknown): Room | undefined {
+    return this.rooms.get(normalizeCode(code));
+  }
+
+  list(): Room[] {
+    return [...this.rooms.values()];
+  }
+
+  /** Create a room from code (the CLI and the admin app use this). */
+  create(opts: Omit<RoomOptions, "code" | "outDir"> & { code?: string }): Room {
+    this.sweep();
+    if (this.rooms.size >= (this.opts.maxRooms ?? 50)) throw new HttpError(503, "This server has too many rooms open. Try again later.");
+    let code = opts.code;
+    while (!code || this.rooms.has(code)) code = newRoomCode();
+    const room = new Room({ ...opts, code, outDir: this.opts.outDir });
+    this.rooms.set(room.code, room);
+    return room;
+  }
+
+  /** Room created by a person from the home page. */
+  private createFromRequest(body: Record<string, unknown>) {
+    if (!this.opts.open && body.createKey !== this.createKey) throw new HttpError(403, "Creating rooms on this server needs the create link from whoever runs it.");
+    const preset = String(body.preset ?? "");
+    if (!PRESETS[preset]) throw new HttpError(400, `Pick a table size: ${Object.keys(PRESETS).join(", ")}.`);
+    const humanSeats = Math.trunc(Number(body.humanSeats ?? 1));
+    if (!Number.isInteger(humanSeats) || humanSeats < 1) throw new HttpError(400, "A room needs at least one seat for people.");
+    const turn = body.turnSeconds === undefined ? 300 : Math.trunc(Number(body.turnSeconds));
+    if (!Number.isFinite(turn) || turn < 0 || turn > 3600) throw new HttpError(400, "Seconds per move must be from 0 (no limit) to 3600.");
+    const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 40) : "en";
+    const room = this.create({
+      config: { ...(this.opts.config ?? {}), preset, roles: undefined },
+      overrides: { ...(this.opts.overrides ?? {}), preset, language },
+      humanSeats,
+      turnSeconds: turn > 0 ? turn : null,
+      allowSpectators: body.allowSpectators !== false,
+    });
+    const out: { code: string; hostKey: string; token?: string; id?: string } = { code: room.code, hostKey: room.hostKey };
+    if (typeof body.name === "string" && body.name.trim()) {
+      try {
+        Object.assign(out, room.join(body.name));
+      } catch (e) {
+        this.rooms.delete(room.code);
+        throw e;
       }
-      const webDir = this.opts.webDir ?? "web";
-      const page = url.pathname === "/" ? "play.html" : url.pathname === "/viewer" ? "viewer.html" : null;
-      if (page) return new Response(Bun.file(`${webDir}/${page}`), { headers: { "content-type": "text/html; charset=utf-8" } });
-      if (url.pathname === "/i18n.js") return new Response(Bun.file(`${webDir}/i18n.js`), { headers: { "content-type": "text/javascript; charset=utf-8" } });
-      return new Response("Not found", { status: 404 });
-    } catch (e) {
-      const status = e instanceof HttpError ? e.status : 500;
-      return json({ error: e instanceof Error ? e.message : String(e) }, status);
+    }
+    return out;
+  }
+
+  /** Drop finished rooms and abandoned lobbies. Running games are never dropped. */
+  sweep(now = Date.now()) {
+    for (const [code, r] of this.rooms) {
+      const stale = r.status === "over" ? now - (r.endedAt ?? r.lastActivity) > ROOM_TTL_MS : r.status === "lobby" && now - r.lastActivity > ROOM_TTL_MS;
+      if (stale) {
+        r.shutdown();
+        this.rooms.delete(code);
+      }
     }
   }
+
+  remove(code: string) {
+    const r = this.rooms.get(code);
+    r?.stop();
+    this.rooms.delete(code);
+  }
+
+  /** Base URL for invite links, as seen from the request. */
+  inviteBase(req: Request): string {
+    if (this.opts.publicUrl) return this.opts.publicUrl.replace(/\/+$/, "");
+    const url = new URL(req.url);
+    const local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname);
+    if (local && this.opts.lanUrls?.length) return this.opts.lanUrls[0]!.replace(/\/+$/, "");
+    return url.origin;
+  }
+
+  serverInfo(req: Request) {
+    return {
+      open: !!this.opts.open,
+      inviteBase: this.inviteBase(req),
+      presets: Object.entries(PRESETS).map(([key, p]) => ({ key, name: p.name, players: totalPlayers(p.roles) })),
+      languages: LANGUAGES,
+    };
+  }
+
+  private room(code: string): Room {
+    const r = this.rooms.get(code);
+    if (!r) throw new HttpError(404, "No room with that code. Check the code, or the room may have closed.");
+    return r;
+  }
+
+  /** Handles /api/server, /api/rooms... Returns null for paths it does not own. */
+  async handleApi(req: Request): Promise<Response | null> {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    if (path !== "/api/server" && !path.startsWith("/api/rooms")) return null;
+    try {
+      let body: Record<string, unknown> = {};
+      if (req.method === "POST") {
+        if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) throw new HttpError(413, "Request too large.");
+        const text = await req.text();
+        if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
+        try {
+          body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+        } catch {
+          throw new HttpError(400, "Bad JSON.");
+        }
+        if (!body || typeof body !== "object") body = {};
+      }
+      if (req.method === "GET" && path === "/api/server") return json(this.serverInfo(req));
+      if (req.method === "POST" && path === "/api/rooms") return json(this.createFromRequest(body));
+      const m = path.match(/^\/api\/rooms\/([A-Za-z0-9]{1,12})(?:\/([a-z]+))?$/);
+      if (!m) throw new HttpError(404, "Not found");
+      const room = this.room(normalizeCode(m[1]));
+      const token = req.headers.get("x-player-token");
+      const isHost = req.headers.get("x-host-key") === room.hostKey;
+      const host = () => {
+        if (!isHost) throw new HttpError(403, "Only the host can do that.");
+      };
+      switch (`${req.method} ${m[2] ?? ""}`) {
+        case "GET ":
+          return json({ ...room.lobby(), isHost });
+        case "POST join":
+          return json(room.join(body.name, body.seat));
+        case "POST seat":
+          return json(room.claimSeat(token, body.seat));
+        case "POST leave":
+          return json(room.leave(token));
+        case "GET state":
+          return json({ ...room.state(token), isHost });
+        case "POST act":
+          return json(room.act(token, body.turnId, body.decision));
+        case "GET spectate":
+          return json({ ...room.spectate(req.headers.get("x-spectator-id")), isHost });
+        case "POST settings":
+          host();
+          return json(room.configure(body));
+        case "POST kick":
+          host();
+          return json(room.kick(body.member));
+        case "POST start":
+          host();
+          room.start(body.language);
+          return json({ ok: true });
+        case "POST stop":
+          host();
+          room.stop();
+          return json({ ok: true });
+      }
+      throw new HttpError(404, "Not found");
+    } catch (e) {
+      return errorResponse(e);
+    }
+  }
+
+  /** Full handler for `werewolf serve`: the API plus the player pages. */
+  async handle(req: Request): Promise<Response> {
+    const api = await this.handleApi(req);
+    if (api) return api;
+    const url = new URL(req.url);
+    if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
+    const page = servePage(url.pathname, this.opts.webDir ?? "web", this.opts.homePage ?? "play.html");
+    return page ?? new Response("Not found", { status: 404 });
+  }
+
+  shutdown() {
+    for (const r of this.rooms.values()) r.shutdown();
+  }
+}
+
+/** Static pages shared by `serve` and the admin app. "/" is the given home page. */
+export function servePage(path: string, webDir: string, home: string): Response | null {
+  const html = "text/html; charset=utf-8";
+  if (path === "/") return file(`${webDir}/${home}`, html);
+  if (path === "/play" || /^\/r\/[A-Za-z0-9]{1,12}\/?$/.test(path)) return file(`${webDir}/play.html`, html);
+  if (path === "/viewer") return file(`${webDir}/viewer.html`, html);
+  if (path === "/i18n.js") return file(`${webDir}/i18n.js`, "text/javascript; charset=utf-8");
+  return null;
+}
+
+function file(path: string, type: string): Response {
+  return new Response(Bun.file(path), { headers: { "content-type": type, "referrer-policy": "no-referrer" } });
 }
 
 export class HttpError extends Error {
@@ -206,6 +555,11 @@ export class HttpError extends Error {
   }
 }
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+export function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+}
+
+export function errorResponse(e: unknown): Response {
+  const status = e instanceof HttpError ? e.status : 500;
+  return json({ error: e instanceof Error ? e.message : String(e) }, status);
 }

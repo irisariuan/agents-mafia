@@ -20,7 +20,14 @@
   textarea.notes { width:100%; min-height:120px; }
   .center { max-width:420px; margin:60px auto; display:flex; flex-direction:column; gap:12px; }
   .row { display:flex; gap:8px; }
-  .row input { flex:1; }
+  .row input, .row code { flex:1; }
+  .row { flex-wrap:wrap; align-items:center; }
+  .field { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
+  code.link { overflow-wrap:anywhere; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  h3 { font-size:1rem; margin:14px 0 4px; }
+  .roombar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin:0 0 12px; color:var(--muted); }
+  .players button { margin-left:6px; padding:2px 8px; min-height:30px; }
 </style>
 </head>
 <body>
@@ -29,38 +36,72 @@
 <main id="app" tabindex="-1"></main>
 <script>
 document.getElementById("base").textContent = BASE_CSS;
+
+// ---------- where we are: a room (/r/CODE) or the start page (/) ----------
 const params = new URLSearchParams(location.search);
 const spectate = params.has("spectate");
-const hostKey = params.get("host");
-const tokenKey = "werewolf.token." + location.host;
-let token = localStorage.getItem(tokenKey);
+const pathCode = (location.pathname.match(/^\/r\/([A-Za-z0-9]+)/) || [])[1] || params.get("room") || "";
+const code = pathCode.toUpperCase();
+const storeKey = (c) => "werewolf.room." + location.host + "." + c;
+function loadAuth() { try { return JSON.parse(localStorage.getItem(storeKey(code))) || {}; } catch { return {}; } }
+function saveAuth(c, a) { localStorage.setItem(storeKey(c), JSON.stringify(a)); }
+let auth = code ? loadAuth() : {};
+// Secrets arrive in the link (?host=, #token=, ?create=). Keep them in this browser and take them out of the address bar.
+{
+  let changed = false;
+  if (code && params.get("host")) { auth.hostKey = params.get("host"); params.delete("host"); changed = true; }
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (code && hash.get("token")) { auth.token = hash.get("token"); changed = true; }
+  if (params.get("create")) { sessionStorage.setItem("werewolf.createKey", params.get("create")); params.delete("create"); changed = true; }
+  if (code && changed) saveAuth(code, auth);
+  if (changed || location.hash) history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+}
+const createKey = sessionStorage.getItem("werewolf.createKey");
+let spectatorId = sessionStorage.getItem("werewolf.spectator");
+if (!spectatorId) { spectatorId = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem("werewolf.spectator", spectatorId); }
+
 let state = null;
+let server = null;
 let lastTurnId = null;
 let draftSpeech = "";
 let notesDraft = null;
+let settingsDraft = null;
 let errorMsg = "";
 let seenEvents = null;
 let announcedTurn = null;
+let announcedMembers = null;
 let warnedAt = {};
 
 const label = document.getElementById("langLabel");
 label.append(document.createTextNode(""), languagePicker(render));
 
 async function api(path, body) {
-  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const headers = { "content-type": "application/json" };
+  if (auth.token) headers["x-player-token"] = auth.token;
+  if (auth.hostKey) headers["x-host-key"] = auth.hostKey;
+  if (spectate) headers["x-spectator-id"] = spectatorId;
+  const res = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) { const e = new Error(data.error || res.statusText); e.status = res.status; throw e; }
   return data;
 }
+const roomApi = (sub = "") => `/api/rooms/${encodeURIComponent(code)}${sub ? "/" + sub : ""}`;
 
 async function poll() {
   try {
-    if (spectate) state = await api("/api/spectate");
-    else if (token) state = await api("/api/state?token=" + token);
-    else state = await api("/api/lobby");
+    if (!server) server = await api("/api/server");
+    if (!code) state = { status: "home" };
+    else if (spectate) state = await api(roomApi("spectate"));
+    else if (auth.token) state = await api(roomApi("state"));
+    else state = await api(roomApi());
+    if (errorMsg && state) errorMsg = "";
   } catch (e) {
-    if (String(e.message).includes("Unknown player")) { localStorage.removeItem(tokenKey); token = null; }
-    errorMsg = e.message;
+    if (e.status === 401 && auth.token) {
+      // Removed from the room, or the server restarted: forget the old seat.
+      delete auth.token; saveAuth(code, auth);
+      errorMsg = t("removedFromRoom");
+    } else if (e.status === 404 && code) { state = { status: "missing" }; errorMsg = e.message; }
+    else errorMsg = e.message;
   }
   const turnId = state && state.turn ? state.turn.id : null;
   announceChanges();
@@ -71,6 +112,14 @@ async function poll() {
 // Tell screen-reader users what changed since the last poll, without moving focus.
 function announceChanges() {
   if (!state) return;
+  if (state.members && state.status === "lobby") {
+    const names = state.members.map((m) => m.name);
+    if (announcedMembers) {
+      const came = names.filter((n) => !announcedMembers.includes(n));
+      if (came.length) announce(t("joinedNow", { names: came.join(", ") }));
+    }
+    announcedMembers = names;
+  }
   const events = state.view ? state.view.events : state.events || [];
   if (seenEvents !== null && events.length > seenEvents) {
     const fresh = events.slice(seenEvents);
@@ -97,7 +146,7 @@ function playerName(view, id) {
 }
 
 function render() {
-  document.title = t("title");
+  document.title = code ? `${t("title")} · ${code}` : t("title");
   document.getElementById("title").textContent = t("title");
   document.getElementById("skipLink").textContent = t("skip");
   label.firstChild.textContent = t("uiLanguage") + " ";
@@ -108,68 +157,234 @@ function render() {
   if (!state) { setHTML(app, `<p class="muted">…</p>`); return; }
   const err = errorMsg ? `<p class="error" role="alert">${esc(errorMsg)}</p>` : "";
 
-  if (state.status === "none") { setHTML(app, err + `<div class="center panel"><p>${esc(t("noGameYet"))}</p></div>`); return; }
-  if (spectate) { setHTML(app, err + renderSpectate()); return; }
-  if (!token) { setHTML(app, err + renderJoin()); bindJoin(); return; }
-  if (state.status === "lobby") { setHTML(app, err + renderLobby()); bindHost(); return; }
-  if (state.status === "over" && state.result) { setHTML(app, err + renderOver(state.result, state.you.seat)); return; }
-  const changed = setHTML(app, err + renderGame());
+  if (state.status === "home") { setHTML(app, err + renderHome()); bindHome(); return; }
+  if (state.status === "missing") { setHTML(app, err + `<div class="center panel"><p><a href="/">${esc(t("backHome"))}</a></p></div>`); return; }
+  if (spectate) { setHTML(app, err + roomBar() + renderSpectate()); bindRoomBar(); return; }
+  if (!auth.token) { setHTML(app, err + renderJoin()); bindJoin(); bindHost(); return; }
+  if (state.status === "lobby") { setHTML(app, err + renderLobby()); bindLobby(); bindHost(); return; }
+  if (state.status === "over" && state.result) { setHTML(app, err + roomBar() + renderOver(state.result, state.you.seat)); bindRoomBar(); return; }
+  if (state.status === "over") { setHTML(app, err + `<div class="center panel"><p>${esc(state.error || t("statusOver"))}</p><p><a href="/">${esc(t("backHome"))}</a></p></div>`); return; }
+  const changed = setHTML(app, err + roomBar() + renderGame());
   bindGame(changed);
+  bindRoomBar();
   tickTimer();
 }
 
+// ---------- start page: join with a code, or create a room ----------
+function renderHome() {
+  const canCreate = server && (server.open || createKey);
+  const presets = (server ? server.presets : []).map((p) => `<option value="${esc(p.key)}" ${p.key === "9" ? "selected" : ""}>${esc(t("presetOption", { name: p.name, n: p.players }))}</option>`).join("");
+  const langs = Object.entries((server && server.languages) || {}).map(([c, n]) => `<option value="${esc(c)}" ${c === uiLang ? "selected" : ""}>${esc(n)}</option>`).join("");
+  return `<div class="center">
+    <form class="panel" id="joinCodeForm">
+      <h2>${t("joinRoomTitle")}</h2>
+      <label for="roomCode">${t("roomCode")}</label>
+      <div class="row"><input id="roomCode" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="roomCodeHelp" required><button class="primary" type="submit">${t("go")}</button></div>
+      <p class="muted" id="roomCodeHelp">${t("roomCodeHelp")}</p>
+    </form>
+    <form class="panel" id="createForm">
+      <h2>${t("createRoomTitle")}</h2>
+      ${canCreate ? `<p class="muted">${t("createRoomHelp")}</p>
+      <div class="field"><label for="hostName">${t("yourName")}</label><input id="hostName" maxlength="20" autocomplete="nickname" required></div>
+      <div class="field"><label for="preset">${t("tableSize")}</label><select id="preset">${presets}</select></div>
+      <div class="field"><label for="newHumans">${t("humanSeats")}</label><input id="newHumans" type="number" min="1" max="12" value="2" inputmode="numeric"></div>
+      <div class="field"><label for="newLang">${t("gameLanguage")}</label><select id="newLang">${langs}</select></div>
+      <div class="field"><label for="newTurn">${t("turnSeconds")}</label><input id="newTurn" type="number" min="0" max="3600" value="300" inputmode="numeric"></div>
+      <div class="field"><label><input type="checkbox" id="newSpect" checked> ${t("allowSpectators")}</label></div>
+      <button class="primary" type="submit">${t("createRoom")}</button>` : `<p class="muted">${t("createNeedsKey")}</p>`}
+    </form>
+  </div>`;
+}
+
+function bindHome() {
+  document.getElementById("joinCodeForm").onsubmit = (e) => {
+    e.preventDefault();
+    const c = document.getElementById("roomCode").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (c) location.href = "/r/" + c;
+  };
+  const form = document.getElementById("createForm");
+  if (!document.getElementById("hostName")) return;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/api/rooms", {
+        createKey, name: document.getElementById("hostName").value, preset: document.getElementById("preset").value,
+        humanSeats: Number(document.getElementById("newHumans").value), language: document.getElementById("newLang").value,
+        turnSeconds: Number(document.getElementById("newTurn").value), allowSpectators: document.getElementById("newSpect").checked,
+      });
+      saveAuth(r.code, { token: r.token, hostKey: r.hostKey });
+      location.href = "/r/" + r.code;
+    } catch (ex) { errorMsg = ex.message; render(); }
+  };
+}
+
+// ---------- links ----------
+function inviteUrl() { return `${(server && server.inviteBase) || location.origin}/r/${code}`; }
+function resumeUrl() { return `${inviteUrl()}#token=${auth.token}`; }
+function copyButton(id, text, labelKey) { return `<button type="button" id="${id}" data-copy="${esc(text)}">${t(labelKey)}</button>`; }
+function bindCopy() {
+  document.querySelectorAll("[data-copy]").forEach((b) => {
+    b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); announce(t("copied")); } catch { announce(b.dataset.copy); } };
+  });
+}
+
+// A thin bar above the game: the room code, and the host's stop button.
+function roomBar() {
+  if (!code || !state) return "";
+  const watch = state.spectators ? ` · ${esc(t("watchers", { n: state.spectators }))}` : "";
+  const stop = state.isHost && state.status === "running" ? ` <button type="button" class="danger" id="stopGame">${t("stopGame")}</button>` : "";
+  return `<p class="roombar"><span>${esc(t("roomTitle", { code }))}${watch}</span>${stop}</p>`;
+}
+function bindRoomBar() {
+  const stop = document.getElementById("stopGame");
+  if (stop) stop.onclick = async () => {
+    if (!confirm(t("stopConfirm"))) return;
+    try { await api(roomApi("stop"), {}); announce(t("stopped")); poll(); } catch (e) { errorMsg = e.message; render(); }
+  };
+}
+
+// ---------- seats and members ----------
+function seatOptions(mine) {
+  const taken = new Map((state.members || []).filter((m) => m.seat != null).map((m) => [m.seat, m.name]));
+  let html = `<option value="" ${mine == null ? "selected" : ""}>${t("anySeat")}</option>`;
+  for (let i = 1; i <= state.totalSeats; i++) {
+    const who = taken.get(i);
+    const isMine = mine === i;
+    html += `<option value="${i}" ${isMine ? "selected" : ""} ${who && !isMine ? "disabled" : ""}>${esc(who && !isMine ? t("seatTaken", { n: i, name: who }) : t("seatNumber", { n: i }))}</option>`;
+  }
+  return html;
+}
+
+function memberList(withKick) {
+  const meId = state.you && state.you.id;
+  return `<ul class="players">${(state.members || []).map((m) => `<li>${esc(m.name)}${m.id === meId ? ` · ${t("you")}` : ""}
+    · ${m.seat != null ? esc(t("seatNumber", { n: m.seat })) : esc(t("anySeat"))}
+    · <span class="${m.connected ? "ok" : "muted"}">${t(m.connected ? "online" : "offline")}</span>
+    ${withKick && m.id !== meId ? ` <button type="button" class="danger" data-kick="${esc(m.id)}" data-key="kick-${esc(m.id)}">${esc(t("kick", { name: m.name }))}</button>` : ""}</li>`).join("")}</ul>`;
+}
+
 function renderJoin() {
-  const full = state.joined.length >= state.humanSeats || state.status !== "lobby";
-  return `<div class="center panel">
-    <h2>${t("join")}</h2>
+  const full = state.members.length >= state.humanSeats || state.status !== "lobby";
+  return `<div class="center">
+    <div class="panel">
+    <h2>${esc(t("roomTitle", { code }))}</h2>
     <p class="muted">${t("seats", { total: state.totalSeats, humans: state.humanSeats })}</p>
-    ${full ? `<p class="muted">${state.status === "lobby" ? "—" : t("waiting")}</p><p><a href="?spectate">${t("spectating")}</a></p>` : `
-    <label for="name">${t("yourName")}</label>
-    <div class="row"><input id="name" maxlength="20" autocomplete="nickname" autofocus><button class="primary" id="joinBtn">${t("joinButton")}</button></div>`}
-    ${hostKey ? renderHostPanel() : ""}
+    ${state.members.length ? `<p>${t("joined")}:</p>${memberList(false)}` : ""}
+    ${full ? `<p class="muted">${state.status === "lobby" ? t("roomFull") : t("waiting")}</p>` : `
+    <form id="joinForm">
+      <div class="field"><label for="name">${t("yourName")}</label><input id="name" maxlength="20" autocomplete="nickname" required></div>
+      <div class="field"><label for="seatPick">${t("seatChoice")}</label><select id="seatPick">${seatOptions(null)}</select></div>
+      <button class="primary" type="submit">${t("joinButton")}</button>
+    </form>`}
+    ${state.settings && state.settings.allowSpectators ? `<p><a href="${esc(location.pathname)}?spectate">${t("watchRoom")}</a></p>` : ""}
+    </div>
+    ${state.isHost ? renderHostPanel() : ""}
   </div>`;
 }
 
 function bindJoin() {
-  const btn = document.getElementById("joinBtn");
-  if (btn) {
-    const go = async () => {
-      try {
-        const r = await api("/api/join", { name: document.getElementById("name").value });
-        token = r.token; localStorage.setItem(tokenKey, token); errorMsg = ""; poll();
-      } catch (e) { errorMsg = e.message; render(); }
-    };
-    btn.onclick = go;
-    document.getElementById("name").onkeydown = (e) => { if (e.key === "Enter") go(); };
-  }
-  bindHost();
-}
-
-function renderHostPanel() {
-  const opts = Object.entries(state.languages || {}).map(([code, name]) => `<option value="${esc(code)}" ${code === state.language ? "selected" : ""}>${esc(name)}</option>`).join("");
-  return `<div class="panel" style="margin-top:12px"><p class="muted">${t("hostOnly")}</p>
-    <label for="gameLang">${t("gameLanguage")}</label>
-    <div class="row"><select id="gameLang">${opts}</select><button class="primary" id="startBtn">${t("start")}</button></div></div>`;
-}
-
-function bindHost() {
-  const btn = document.getElementById("startBtn");
-  if (!btn) return;
-  btn.onclick = async () => {
-    try { await api("/api/start", { hostKey, language: document.getElementById("gameLang").value }); errorMsg = ""; poll(); }
-    catch (e) { errorMsg = e.message; render(); }
+  const form = document.getElementById("joinForm");
+  if (!form) return;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const seat = document.getElementById("seatPick").value;
+      const r = await api(roomApi("join"), { name: document.getElementById("name").value, seat: seat ? Number(seat) : null });
+      auth.token = r.token; saveAuth(code, auth); errorMsg = ""; poll();
+    } catch (ex) { errorMsg = ex.message; render(); }
   };
 }
 
 function renderLobby() {
-  return `<div class="center panel">
-    <h2>${t("lobby")}</h2>
+  const mine = state.you.claimedSeat;
+  return `<div class="center">
+    <div class="panel">
+    <h2>${esc(t("roomTitle", { code }))}</h2>
     <p>${t("you")}: <b>${esc(state.you.name)}</b></p>
     <p class="muted">${t("seats", { total: state.totalSeats, humans: state.humanSeats })}</p>
-    <p>${t("joined")}: ${state.joined.map(esc).join(", ")}</p>
+    <p class="muted">${esc(t("gameLanguageShort", { lang: (state.languages && state.languages[state.language]) || state.language }))}</p>
+    <div class="field"><label for="mySeat">${t("seatChoice")}</label><select id="mySeat">${seatOptions(mine)}</select></div>
+    <p>${t("joined")}${state.spectators ? ` · ${esc(t("watchers", { n: state.spectators }))}` : ""}:</p>
+    ${memberList(state.isHost)}
     <p class="muted">${t("waiting")}</p>
-    ${hostKey ? renderHostPanel() : ""}
+    <h3>${t("inviteLink")}</h3>
+    <p class="muted" id="inviteHelp">${t("inviteHelp")}</p>
+    <div class="row"><code class="link">${esc(inviteUrl())}</code>${copyButton("copyInvite", inviteUrl(), "copyInvite")}</div>
+    <h3>${t("resumeLink")}</h3>
+    <p class="muted">${t("resumeHelp")}</p>
+    <div class="row">${copyButton("copyResume", resumeUrl(), "copyResume")}</div>
+    <p><button type="button" id="leaveRoom">${t("leaveRoom")}</button></p>
+    </div>
+    ${state.isHost ? renderHostPanel() : ""}
   </div>`;
+}
+
+function bindLobby() {
+  bindCopy();
+  document.getElementById("mySeat").onchange = async (e) => {
+    const v = e.target.value;
+    try { await api(roomApi("seat"), { seat: v ? Number(v) : null }); errorMsg = ""; announce(t("settingsSaved")); poll(); }
+    catch (ex) { errorMsg = ex.message; render(); }
+  };
+  document.getElementById("leaveRoom").onclick = async () => {
+    try { await api(roomApi("leave"), {}); delete auth.token; saveAuth(code, auth); announce(t("leftRoom")); poll(); }
+    catch (ex) { errorMsg = ex.message; render(); }
+  };
+}
+
+// ---------- the host's panel: settings, kick, start, close ----------
+function renderHostPanel() {
+  const s = { ...state.settings, ...(settingsDraft || {}) };
+  const opts = Object.entries(state.languages || {}).map(([c, name]) => `<option value="${esc(c)}" ${c === s.language ? "selected" : ""}>${esc(name)}</option>`).join("");
+  const canStart = state.status === "lobby";
+  return `<form class="panel" id="hostForm" aria-labelledby="hostTitle">
+    <h2 id="hostTitle">${t("hostSettings")}</h2>
+    <p class="muted">${t("hostOnly")}${!auth.token && canStart ? " " + t("joinAsHost") : ""}</p>
+    ${!auth.token ? `<h3>${t("inviteLink")}</h3><div class="row"><code class="link">${esc(inviteUrl())}</code>${copyButton("copyInviteHost", inviteUrl(), "copyInvite")}</div>` : ""}
+    <div class="field"><label for="gameLang">${t("gameLanguage")}</label><select id="gameLang" data-setting="language">${opts}</select></div>
+    <div class="field"><label for="setHumans">${t("humanSeats")}</label><input id="setHumans" data-setting="humanSeats" type="number" min="1" max="${state.totalSeats}" value="${esc(s.humanSeats)}" inputmode="numeric"></div>
+    <div class="field"><label for="setTurn">${t("turnSeconds")}</label><input id="setTurn" data-setting="turnSeconds" type="number" min="0" max="3600" value="${esc(s.turnSeconds || 0)}" inputmode="numeric"></div>
+    <div class="field"><label><input type="checkbox" id="setAuto" data-setting="autoStart" ${s.autoStart ? "checked" : ""}> ${t("autoStart")}</label></div>
+    <div class="field"><label><input type="checkbox" id="setSpect" data-setting="allowSpectators" ${s.allowSpectators ? "checked" : ""}> ${t("allowSpectators")}</label></div>
+    <div class="actions">
+      <button type="submit" id="saveSettings">${t("saveSettings")}</button>
+      <button type="button" class="primary" id="startBtn" aria-describedby="startHint">${t("start")}</button>
+      <button type="button" class="danger" id="closeRoom">${t("closeRoom")}</button>
+    </div>
+    <p class="muted" id="startHint">${t("startNowHelp")}</p>
+  </form>`;
+}
+
+function readSettings() {
+  const v = (id) => document.getElementById(id);
+  return { language: v("gameLang").value, humanSeats: Number(v("setHumans").value), turnSeconds: Number(v("setTurn").value), autoStart: v("setAuto").checked, allowSpectators: v("setSpect").checked };
+}
+
+function bindHost() {
+  const form = document.getElementById("hostForm");
+  if (!form) return;
+  bindCopy();
+  form.oninput = () => { settingsDraft = readSettings(); };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api(roomApi("settings"), readSettings()); settingsDraft = null; errorMsg = ""; announce(t("settingsSaved")); poll(); }
+    catch (ex) { errorMsg = ex.message; render(); }
+  };
+  document.getElementById("startBtn").onclick = async () => {
+    try {
+      if (settingsDraft) { await api(roomApi("settings"), readSettings()); settingsDraft = null; }
+      await api(roomApi("start"), {}); errorMsg = ""; announce(t("gameStarted")); poll();
+    } catch (ex) { errorMsg = ex.message; render(); }
+  };
+  document.getElementById("closeRoom").onclick = async () => {
+    if (!confirm(t("closeConfirm"))) return;
+    try { await api(roomApi("stop"), {}); poll(); } catch (ex) { errorMsg = ex.message; render(); }
+  };
+  document.querySelectorAll("[data-kick]").forEach((b) => {
+    b.onclick = async () => {
+      try { await api(roomApi("kick"), { member: b.dataset.kick }); announce(t("removed")); poll(); } catch (ex) { errorMsg = ex.message; render(); }
+    };
+  });
 }
 
 function renderLog(events, view) {
@@ -181,7 +396,8 @@ function renderGame() {
   const me = v.me;
   const roleLine = `${esc(roleName(me.role))} · ${t("team")}: ${esc(teamName(me.team))}`;
   const mates = v.teammates.length ? `<p>${t("teammates")}: ${v.teammates.map((id) => esc(playerName(v, id))).join(", ")}</p>` : "";
-  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
+  const offline = new Set((state.members || []).filter((m) => !m.connected).map((m) => m.name));
+  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.id !== me.id && offline.has(p.name) ? ` · <span class="muted">${t("offline")}</span>` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
   return `<div class="grid">
     <div class="side">
       <div class="panel"><h2>${t("role")}</h2><p><b>${esc(me.name)} (${me.id})</b></p><p>${roleLine}</p>${mates}</div>
@@ -236,7 +452,7 @@ function bindGame(changed) {
       if (act === "save") decision.action = "save";
       if (act === "poison") { decision.action = "poison"; decision.target = b.dataset.target; }
       if (act === "nothing") decision.action = "none";
-      try { await api("/api/act", { token, turnId: state.turn.id, decision }); errorMsg = ""; draftSpeech = ""; poll(); }
+      try { await api(roomApi("act"), { turnId: state.turn.id, decision }); errorMsg = ""; draftSpeech = ""; poll(); }
       catch (e) { errorMsg = e.message; render(); }
     };
   });
@@ -263,7 +479,7 @@ function renderSpectate() {
 
 function typing() {
   const a = document.activeElement;
-  return a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT");
+  return a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT" || a.tagName === "SELECT");
 }
 // Poll on a timer. While the person is typing, keep the page still unless a new turn arrives.
 setInterval(poll, 1500);

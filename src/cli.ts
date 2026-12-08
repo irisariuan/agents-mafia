@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { mkdir } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { LANGUAGES, PRESETS, balanceWarnings, parseRoleCounts, totalPlayers, DEFAULT_RULES } from "./engine/config.ts";
 import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES } from "./engine/roles.ts";
@@ -15,7 +16,7 @@ Usage:
 Commands:
   ui          Open the web app: set up providers and keys, pick models, run, watch and replay games
   play        Play one game in the terminal
-  serve       Host a game in the browser that people can join and play alongside LLM agents
+  serve       Host game rooms in the browser that people on other machines join with a code or link
   batch       Play many games and print win rates (use with --bots to test the engine)
   models      List models from each configured provider
   setups      Show role presets by player count
@@ -42,13 +43,19 @@ Options for play and batch:
   -n <count>             Games to play (batch only, default 100)
 
 Options for serve (plus the play options above):
-  --humans <n>           Seats open to people (default 1); the rest are LLM agents or bots
+  --humans <n>           Seats open to people in the first room (default 1); the rest are LLM agents or bots
   --port <n>             Port (default 3000)
+  --host <addr>          Address to listen on (default 0.0.0.0, every network; 127.0.0.1 for this computer only)
+  --public-url <url>     Base URL for invite links, e.g. a tunnel (default: this computer's LAN address)
   --turn-seconds <n>     Time limit per move for people (default 300, 0 for none)
   --auto-start           Start as soon as all human seats are filled
+  --open                 Let anyone who can reach the server create rooms (their AI seats use your API keys)
+  --max-rooms <n>        Rooms open at once (default 50)
 
 Options for ui:
   --port <n>             Port (default 3000)
+  --host <addr>          Address to listen on (default 0.0.0.0)
+  --public-url <url>     Base URL for invite links
   --config <file>        Start with providers and a default model from this config
   --out <dir>            Where game logs are saved and replays are read (default games/)
 
@@ -171,42 +178,74 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   console.log(`Saved ${file}. Open web/viewer.html and load it to replay with private views.`);
 }
 
+/** Addresses on this computer's networks that friends on the same network can open. */
+function lanUrls(port: number): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === "IPv4" && !a.internal) out.push(`http://${a.address}:${port}`);
+  }
+  return out;
+}
+
+function listenOptions(args: ReturnType<typeof parseArgs>) {
+  const port = Number(args.one("port") ?? 3000);
+  const hostname = args.one("host") ?? "0.0.0.0";
+  const local = /^(127\.|localhost$|::1$)/.test(hostname);
+  const lan = local ? [] : lanUrls(port);
+  return { port, hostname, lan, publicUrl: args.one("public-url") };
+}
+
 async function cmdServe(args: ReturnType<typeof parseArgs>) {
-  const { GameServer } = await import("./server.ts");
+  const { RoomServer } = await import("./server.ts");
   const config = await loadConfig(args.one("config"));
   const overrides = overridesFrom(args);
   const turnSeconds = args.one("turn-seconds") !== undefined ? Number(args.one("turn-seconds")) || null : 300;
-  const server = new GameServer({
-    config,
-    overrides,
-    humanSeats: Number(args.one("humans") ?? 1),
-    turnSeconds,
-    autoStart: args.has("auto-start"),
-    outDir: args.one("out") ?? "games",
-  });
   // Check credentials for the agent seats before anyone joins.
   const probe = buildGame(config, { ...overrides, seed: 1 });
   for (const p of new Set(probe.seats.filter((s) => !s.startsWith("bot/")).map((s) => parseModelRef(s).provider))) {
     if (!probe.registry.hasCredentials(p)) throw new Error(`No API key for provider "${p}". Set ${probe.registry.configs[p]?.apiKeyEnv} or use --bots.`);
   }
-  const port = Number(args.one("port") ?? 3000);
-  Bun.serve({ port, fetch: (req) => server.handle(req) });
-  console.log(`${COLORS.bold}Werewolf lobby: http://localhost:${port}/${COLORS.reset}`);
-  console.log(`${server.totalSeats} seats, ${Number(args.one("humans") ?? 1)} open to people, language ${server.language}.`);
-  console.log(`Players: open the link above and pick a name. Spectators: http://localhost:${port}/?spectate`);
-  if (!args.has("auto-start")) console.log(`Host: start the game at http://localhost:${port}/?host=${server.hostKey}`);
+  const { port, hostname, lan, publicUrl } = listenOptions(args);
+  // Rooms people create later use the same models and rules, but pick their own table size and language.
+  const { preset: _p, players: _n, roles: _r, language: _l, seed: _s, ...roomOverrides } = overrides;
+  const server = new RoomServer({
+    config,
+    overrides: roomOverrides,
+    open: args.has("open"),
+    maxRooms: Number(args.one("max-rooms") ?? 50),
+    outDir: args.one("out") ?? "games",
+    publicUrl,
+    lanUrls: lan,
+  });
+  const room = server.create({
+    config,
+    overrides,
+    humanSeats: Number(args.one("humans") ?? 1),
+    turnSeconds,
+    autoStart: args.has("auto-start"),
+  });
+  Bun.serve({ hostname, port, fetch: (req) => server.handle(req) });
+  const base = (publicUrl ?? lan[0] ?? `http://localhost:${port}`).replace(/\/+$/, "");
+  console.log(`${COLORS.bold}Werewolf rooms on ${base}/${COLORS.reset}`);
+  console.log(`Room ${room.code}: ${room.totalSeats} seats, ${room.settings.humanSeats} open to people, language ${room.settings.language}.`);
+  console.log(`Invite players: ${base}/r/${room.code}   (spectators add ?spectate)`);
+  if (!args.has("auto-start")) console.log(`Host link (keep private, it starts the game): ${base}/r/${room.code}?host=${room.hostKey}`);
+  if (args.has("open")) console.log(`Anyone who can reach this server can create rooms at ${base}/ and their AI seats use your API keys.`);
+  else console.log(`Create more rooms (share only with people you trust to spend your API credits): ${base}/?create=${server.createKey}`);
+  if (lan.length > 1) console.log(`Other addresses for this computer: ${lan.slice(1).join(", ")}`);
+  if (!publicUrl) console.log(`Players outside your network need a tunnel or port forward; pass its address with --public-url.`);
 }
 
 async function cmdUi(args: ReturnType<typeof parseArgs>) {
   const { AppServer } = await import("./app.ts");
   const config = await loadConfig(args.one("config"));
-  const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json" });
+  const { port, hostname, lan, publicUrl } = listenOptions(args);
+  const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", publicUrl, lanUrls: lan });
   await app.load();
-  const port = Number(args.one("port") ?? 3000);
-  Bun.serve({ port, fetch: (req) => app.handle(req) });
+  Bun.serve({ hostname, port, fetch: (req) => app.handle(req) });
   console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
   console.log(`Open that link to set up and run games. Keep it private: it can start games with your API keys.`);
-  console.log(`People who join a game use http://<this computer>:${port}/play`);
+  console.log(`Each game gets its own room with an invite link; players on other machines open it to join.`);
 }
 
 async function cmdBatch(args: ReturnType<typeof parseArgs>) {

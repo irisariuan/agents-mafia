@@ -1,5 +1,6 @@
 // The web app: set up providers, pick models, configure and run games, watch them and replay them,
-// all from the browser. Player pages (join, play, spectate) are served by the GameServer it creates.
+// all from the browser. Several games can run at once, each in its own room with a code and invite link;
+// player pages (join, play, spectate) and the room API are served by its RoomServer.
 import { randomBytes } from "node:crypto";
 import { chmod, readdir, stat } from "node:fs/promises";
 import { DEFAULT_RULES, LANGUAGES, PRESETS, balanceWarnings, totalPlayers, validateSetup } from "./engine/config.ts";
@@ -8,7 +9,7 @@ import { ROLES, ROLE_NAMES, isRoleName } from "./engine/roles.ts";
 import type { RoleCounts, Rules } from "./engine/types.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
-import { GameServer, HttpError } from "./server.ts";
+import { HttpError, Room, RoomServer, json, servePage } from "./server.ts";
 import type { GameConfig, PlayerConfig } from "./setup.ts";
 
 export interface AppOptions {
@@ -20,6 +21,9 @@ export interface AppOptions {
   savePath?: string;
   /** Fixed admin key (tests). Random by default. */
   adminKey?: string;
+  /** Base URL for invite links (a tunnel or LAN address). */
+  publicUrl?: string;
+  lanUrls?: string[];
 }
 
 interface Saved {
@@ -34,7 +38,9 @@ export class AppServer {
   private providers: Record<string, ProviderConfig>;
   private custom = new Set<string>();
   private models: Record<string, { models: ModelInfo[]; error?: string; at: number }> = {};
-  private game?: GameServer;
+  readonly rooms: RoomServer;
+  /** The room the admin is looking at: the last one they created or picked. */
+  private current?: string;
   private outDir: string;
   private webDir: string;
 
@@ -44,6 +50,13 @@ export class AppServer {
     this.webDir = opts.webDir ?? "web";
     this.providers = structuredClone({ ...DEFAULT_PROVIDERS, ...(opts.config?.providers ?? {}) });
     for (const name of Object.keys(opts.config?.providers ?? {})) if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
+    // People can't create rooms here on their own: rooms spend the admin's API keys, so only the admin makes them.
+    this.rooms = new RoomServer({ outDir: this.outDir, webDir: this.webDir, publicUrl: opts.publicUrl, lanUrls: opts.lanUrls, homePage: "app.html" });
+  }
+
+  private room(code?: unknown): Room | undefined {
+    if (typeof code === "string" && code) return this.rooms.get(code);
+    return this.current ? this.rooms.get(this.current) : undefined;
   }
 
   /** Load remembered keys and providers from savePath, if it exists. */
@@ -165,14 +178,37 @@ export class AppServer {
     return { players: totalPlayers(roles), errors, warnings: errors.length ? [] : balanceWarnings(roles, rules) };
   }
 
-  private gameSummary() {
-    if (!this.game) return null;
-    const l = this.game.lobby();
-    return { status: l.status, totalSeats: l.totalSeats, humanSeats: l.humanSeats, joined: l.joined, language: l.language, error: l.error ?? null, hostKey: this.game.hostKey, savedFile: this.game.savedFile ?? null };
+  private summary(room: Room) {
+    const l = room.lobby();
+    return {
+      code: room.code,
+      status: l.status,
+      totalSeats: l.totalSeats,
+      humanSeats: l.humanSeats,
+      joined: l.joined,
+      members: l.members,
+      spectators: l.spectators,
+      language: l.language,
+      error: l.error ?? null,
+      hostKey: room.hostKey,
+      savedFile: room.savedFile ?? null,
+      createdAt: room.createdAt,
+    };
+  }
+
+  private gameSummary(code?: unknown) {
+    const room = this.room(code);
+    return room ? this.summary(room) : null;
+  }
+
+  roomList() {
+    return this.rooms
+      .list()
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => ({ ...this.summary(r), current: r.code === this.current }));
   }
 
   createGame(body: Record<string, unknown>) {
-    if (this.game && this.game.status === "running") throw new HttpError(409, "A game is running. Stop it first.");
     const roles = parseRoles(body.roles);
     const errors = validateSetup(roles);
     if (errors.length) throw new HttpError(400, errors.join(" "));
@@ -213,18 +249,17 @@ export class AppServer {
       defaultModel: seats.find((x) => x.model)?.model,
       shuffleSeats: body.shuffleSeats !== false,
     };
-    this.game?.shutdown();
-    this.game = new GameServer({
+    const room = this.rooms.create({
       config,
       overrides: { language, seed },
       humanSeats,
       turnSeconds: turn > 0 ? turn : null,
       autoStart: !!body.autoStart && humanSeats > 0,
-      outDir: this.outDir,
-      webDir: this.webDir,
+      allowSpectators: body.allowSpectators !== false,
     });
-    if (humanSeats === 0) this.game.start();
-    return { ok: true, game: this.gameSummary() };
+    this.current = room.code;
+    if (humanSeats === 0) room.start();
+    return { ok: true, game: this.summary(room) };
   }
 
   async listGames() {
@@ -278,34 +313,41 @@ export class AppServer {
           case "POST /api/admin/game":
             return json(this.createGame(body));
           case "GET /api/admin/game":
-            return json(this.gameSummary());
-          case "POST /api/admin/game/start":
-            if (!this.game) throw new HttpError(409, "Set up a game first.");
-            this.game.start(body.language);
-            return json({ ok: true, game: this.gameSummary() });
-          case "POST /api/admin/game/stop":
-            if (!this.game) throw new HttpError(409, "No game to stop.");
-            this.game.stop();
-            return json({ ok: true, game: this.gameSummary() });
-          case "GET /api/admin/live":
-            if (!this.game) return json({ status: "none", result: null });
-            return json(this.game.moderate());
+            return json(this.gameSummary(url.searchParams.get("room")));
+          case "GET /api/admin/rooms":
+            return json(this.roomList());
+          case "POST /api/admin/game/select": {
+            const room = this.room(body.room);
+            if (!room) throw new HttpError(404, "No such room.");
+            this.current = room.code;
+            return json({ ok: true, game: this.summary(room) });
+          }
+          case "POST /api/admin/game/start": {
+            const room = this.room(body.room);
+            if (!room) throw new HttpError(409, "Set up a game first.");
+            room.start(body.language);
+            return json({ ok: true, game: this.summary(room) });
+          }
+          case "POST /api/admin/game/stop": {
+            const room = this.room(body.room);
+            if (!room) throw new HttpError(409, "No game to stop.");
+            room.stop();
+            return json({ ok: true, game: this.summary(room) });
+          }
+          case "GET /api/admin/live": {
+            const room = this.room(url.searchParams.get("room"));
+            if (!room) return json({ status: "none", result: null });
+            return json(room.moderate());
+          }
           case "GET /api/games":
             return json(await this.listGames());
         }
         throw new HttpError(404, "Not found");
       }
-      if (path.startsWith("/api/")) {
-        if (!this.game) {
-          if (path === "/api/lobby" || path === "/api/spectate") return json({ status: "none", languages: LANGUAGES, joined: [], totalSeats: 0, humanSeats: 0 });
-          throw new HttpError(409, "No game has been set up yet.");
-        }
-        return this.game.handle(req);
-      }
-      const pages: Record<string, string> = { "/": "app.html", "/play": "play.html", "/viewer": "viewer.html" };
-      if (pages[path]) return file(`${this.webDir}/${pages[path]}`, "text/html; charset=utf-8");
-      if (path === "/i18n.js") return file(`${this.webDir}/i18n.js`, "text/javascript; charset=utf-8");
-      return new Response("Not found", { status: 404 });
+      const api = await this.rooms.handleApi(req);
+      if (api) return api;
+      if (path.startsWith("/api/")) throw new HttpError(404, "Not found");
+      return servePage(path, this.webDir, "app.html") ?? new Response("Not found", { status: 404 });
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       return json({ error: e instanceof Error ? e.message : String(e) }, status);
@@ -313,7 +355,7 @@ export class AppServer {
   }
 
   shutdown() {
-    this.game?.shutdown();
+    this.rooms.shutdown();
   }
 }
 
@@ -352,10 +394,4 @@ function parseRules(raw: unknown): Partial<Rules> {
   return out as Partial<Rules>;
 }
 
-function file(path: string, type: string): Response {
-  return new Response(Bun.file(path), { headers: { "content-type": type } });
-}
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
-}
