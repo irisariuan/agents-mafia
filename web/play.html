@@ -25,7 +25,7 @@
 </head>
 <body>
 <a class="skip" href="#app" id="skipLink">Skip to main content</a>
-<header><h1 id="title">Werewolf</h1><label id="langLabel"></label></header>
+<header><h1 id="title">Werewolf</h1><span id="conn" class="conn" role="status"></span><label id="langLabel"></label></header>
 <main id="app" tabindex="-1"></main>
 <script>
 document.getElementById("base").textContent = BASE_CSS;
@@ -53,15 +53,48 @@ async function api(path, body) {
   return data;
 }
 
+// Live updates: the server pushes a new snapshot whenever something changes, and speeches as they are written.
+// Polling is only a fallback for when the stream can't be opened.
+const speeches = speechTracker();
+function streamUrl() {
+  if (spectate) return "/api/stream?spectate";
+  return token ? "/api/stream?token=" + encodeURIComponent(token) : "/api/stream";
+}
+
 async function poll() {
   try {
     if (spectate) state = await api("/api/spectate");
     else if (token) state = await api("/api/state?token=" + token);
     else state = await api("/api/lobby");
   } catch (e) {
-    if (String(e.message).includes("Unknown player")) { localStorage.removeItem(tokenKey); token = null; }
+    if (String(e.message).includes("Unknown player")) { localStorage.removeItem(tokenKey); token = null; live && live.reconnect(streamUrl()); }
     errorMsg = e.message;
   }
+  apply();
+}
+
+function onSnapshot(data) {
+  if (data.error) { errorMsg = data.error; return apply(); }
+  state = data;
+  speeches.dropDone();
+  updateStreams();
+  apply();
+}
+
+function updateStreams() {
+  const el = document.getElementById("streams");
+  if (el) el.innerHTML = speeches.html();
+}
+
+function setConn(on) {
+  const el = document.getElementById("conn");
+  const text = on ? t("connLive") : t("connRetry");
+  if (el.textContent === text) return;
+  el.className = "conn" + (on ? " on" : "");
+  el.textContent = text;
+}
+
+function apply() {
   const turnId = state && state.turn ? state.turn.id : null;
   announceChanges();
   if (typing() && turnId === lastTurnId && state && state.status !== "over") return;
@@ -97,6 +130,11 @@ function playerName(view, id) {
 }
 
 function render() {
+  renderPage();
+  updateStreams();
+}
+
+function renderPage() {
   document.title = t("title");
   document.getElementById("title").textContent = t("title");
   document.getElementById("skipLink").textContent = t("skip");
@@ -136,7 +174,7 @@ function bindJoin() {
     const go = async () => {
       try {
         const r = await api("/api/join", { name: document.getElementById("name").value });
-        token = r.token; localStorage.setItem(tokenKey, token); errorMsg = ""; poll();
+        token = r.token; localStorage.setItem(tokenKey, token); errorMsg = ""; live.reconnect(streamUrl());
       } catch (e) { errorMsg = e.message; render(); }
     };
     btn.onclick = go;
@@ -190,7 +228,7 @@ function renderGame() {
     </div>
     <div class="side">
       ${renderTurn()}
-      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v)}</div></section>
+      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section>
     </div>
   </div>`;
 }
@@ -258,7 +296,7 @@ function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
   const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [])}</div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [])}</div><div id="streams" class="streams"${gameLangAttr()}></div></section></div>`;
 }
 
 function typing() {
@@ -266,7 +304,12 @@ function typing() {
   return a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT");
 }
 // Poll on a timer. While the person is typing, keep the page still unless a new turn arrives.
-setInterval(poll, 1500);
+const live = liveConnect(streamUrl(), {
+  state: onSnapshot,
+  speech: (s) => { speeches.update(s); updateStreams(); },
+  poll,
+  status: setConn,
+});
 function tickTimer() {
   const timer = document.getElementById("timer");
   if (timer && state && state.turn && state.turn.deadline) {
@@ -277,7 +320,6 @@ function tickTimer() {
   }
 }
 setInterval(tickTimer, 1000);
-poll();
 </script>
 </body>
 </html>

@@ -48,6 +48,8 @@ Open the printed link. Everything the CLI does is on one page:
 - **Current game.** A game with no people starts right away. With people, share the `/play` link; start when you're ready or let it start when the seats fill. Watch live with every private view and each player's reasoning, watch as a public spectator, or stop the game.
 - **Replays** lists saved games in `games/` and opens them in the replay viewer.
 
+**Real-time streaming.** Pages get updates pushed by the server (server-sent events) the moment something happens, instead of polling, and AI players' speeches appear word by word as the model writes them (Anthropic and OpenAI-compatible APIs, streamed). Each viewer only receives what they may see: wolf chat streams only to wolves and the moderator view, and an AI's private assessment and notes are never streamed, only its speech. Screen readers hear each speech once it is finished, not every word. If a stream can't be opened, the pages fall back to polling.
+
 The admin link is the only way into setup, so keep it private. People who join only see `/play`.
 
 **Accessibility.** The pages work with a keyboard alone (skip link, visible focus, real buttons and form labels everywhere) and with screen readers: polls no longer redraw the page unless something changed, focus and the text cursor are kept when it does, new game events are read out through a polite live region, "your turn" is announced right away, and the move timer speaks at 60 and 15 seconds instead of ticking. Colours meet WCAG AA contrast in both dark and light mode (the page follows the system setting) and high-contrast mode; motion is turned off for people who ask for reduced motion. The pages pass axe-core's WCAG 2.1 AA checks.

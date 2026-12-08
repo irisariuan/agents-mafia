@@ -17,6 +17,7 @@ import type {
   RoleName,
   Rules,
   Team,
+  Visibility,
   Winner,
 } from "./types.ts";
 
@@ -24,8 +25,28 @@ import type {
 export interface Agent {
   /** Label for logs, e.g. "anthropic/claude-opus-5-5". Never shown to other players. */
   readonly label: string;
-  decide(view: PlayerView, request: DecisionRequest): Promise<AgentResult>;
+  /** hooks.onSpeech, when given, may be called with the speech written so far while the agent is still deciding. */
+  decide(view: PlayerView, request: DecisionRequest, hooks?: DecideHooks): Promise<AgentResult>;
 }
+
+export interface DecideHooks {
+  /** The speech so far (the whole text, not a delta). "" means start over, e.g. on a retry. */
+  onSpeech?: (textSoFar: string) => void;
+}
+
+/** A speech being written right now. Seen by the same players who will see the finished speech. */
+export interface SpeechStream {
+  actor: PlayerId;
+  /** Display label, e.g. "Alex (P2)". */
+  speaker: string;
+  kind: DecisionKind;
+  day: number;
+  visibility: Visibility;
+  text: string;
+  done: boolean;
+}
+
+const SPEECH_KINDS: DecisionKind[] = ["speak", "last_words", "wolf_chat"];
 
 export interface AgentResult {
   decision: Decision;
@@ -209,13 +230,25 @@ export class Game {
     let meta: Partial<BrainEntry> = {};
     let fallback = false;
     let error: string | undefined;
+    let streamed = false;
+    const visibility = req.kind === "wolf_chat" ? WOLVES : PUBLIC;
+    const stream = (text: string, done: boolean) => {
+      const s: SpeechStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, visibility, text: text.slice(0, this.rules.maxSpeechChars), done };
+      for (const l of this.streamListeners) l(s);
+    };
+    const hooks: DecideHooks | undefined =
+      SPEECH_KINDS.includes(req.kind) && this.streamListeners.length
+        ? { onSpeech: (text) => { streamed = true; stream(text, false); } }
+        : undefined;
     try {
-      const res = await p.agent.decide(view, req);
+      const res = await p.agent.decide(view, req, hooks);
       decision = res.decision ?? {};
       meta = res.meta ?? {};
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       decision = {};
+    } finally {
+      if (streamed) stream("", true);
     }
     const problem = this.checkDecision(req, decision);
     if (problem) {
@@ -287,6 +320,12 @@ export class Game {
   // ---------- main loop ----------
 
   private stopped = false;
+  private streamListeners: ((s: SpeechStream) => void)[] = [];
+
+  /** Listen to speeches as they are written. Check s.visibility before showing one to a player. */
+  onStream(listener: (s: SpeechStream) => void): void {
+    this.streamListeners.push(listener);
+  }
 
   /** Stop the game before its next move. run() then rejects. */
   stop(): void {
