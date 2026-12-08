@@ -52,7 +52,8 @@ export const MentionProvider = MentionContext.Provider;
 
 /**
  * A player mention. It shows the seat's icon and the name; the seat id (and the role, where roles may be
- * shown) slide out on hover, keyboard focus, a tap, or while that player is selected. The details stay in
+ * shown) slide out on hover, keyboard focus, a tap, or while that player is selected. The title variant
+ * (a speaker heading a speech) always shows them. The details stay in
  * the button's text, so screen readers always hear them.
  */
 export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "title"; you?: boolean }) {

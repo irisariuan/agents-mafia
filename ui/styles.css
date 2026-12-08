@@ -142,6 +142,8 @@
   .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
   /* Title variant: the speaker's chip heading a speech. */
   .chip-title { @apply text-[1em] font-semibold px-2.5 py-0.5 leading-normal; }
+  /* A title chip always shows the seat id and role (when roles may be shown); no hover needed. */
+  .chip-title .chip-more { grid-template-columns: 1fr; opacity: 1; transition: none; }
   .chip-team:hover { border-color: var(--wolf); }
   .chip.wolf .chip-role { @apply text-wolf; }
   .hl { @apply rounded outline-2 outline-accent outline-offset-2; }
