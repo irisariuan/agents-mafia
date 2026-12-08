@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Header, MAX_PERSONALITY_CHARS, PersonalityPicker } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
-import { formatDate, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
+import { formatDate, gameLangName, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
 
 const ADMIN = "werewolf.admin." + location.host;
 const SETUP = "werewolf.setup";
@@ -721,7 +721,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
               <select id="language" aria-describedby="langHint" value={form.language} onChange={(e) => set("language", e.target.value)}>
                 {opts.languages.map((l: any) => (
                   <option key={l.code} value={l.code}>
-                    {l.name}
+                    {gameLangName(l.code, l.name)}
                   </option>
                 ))}
                 <option value="__other">{t("otherOption")}</option>
@@ -775,7 +775,9 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
               <select id="effort" value={form.effort} onChange={(e) => set("effort", e.target.value)}>
                 <option value="">{t("effortDefault")}</option>
                 {["low", "medium", "high", "xhigh", "max"].map((x) => (
-                  <option key={x}>{x}</option>
+                  <option key={x} value={x}>
+                    {t("effort_" + x)}
+                  </option>
                 ))}
               </select>
             </div>
@@ -1359,7 +1361,7 @@ function Memories({ api, opts }: { api: Api; opts: any }) {
               <tr key={m.id}>
                 <td>{formatDate(m.createdAt)}</td>
                 <td>{m.model}</td>
-                <td>{m.role}</td>
+                <td>{roleName(m.role)}</td>
                 <td>
                   {t(m.won ? "won" : "lost")}
                   {m.pickedAs === "winner" ? ` (${t("winnersPick")})` : ""}

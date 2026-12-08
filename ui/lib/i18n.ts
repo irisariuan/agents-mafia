@@ -94,6 +94,11 @@ export const presetRoles = (roles: Record<string, number> | undefined) =>
     .filter(([, n]) => n)
     .map(([r, n]) => `${roleName(r)} ×${n}`)
     .join(t("listSep"));
+/** Game text as plain words, for screen reader announcements: glossary terms ([[seer]]) become their names, @P3 becomes P3. */
+export const plainText = (text: string) =>
+  text.replace(/\[\[([a-z_]+)\]\]/g, (m, id: string) => (UI.en?.["term_" + id] ? t("term_" + id) : m)).replace(/@(P\d{1,2})\b/g, "$1");
+/** A game language's name in the interface language; a language typed by hand keeps the server's name or its code. */
+export const gameLangName = (code: string, fallback?: string) => (UI.en?.["gamelang_" + code] ? t("gamelang_" + code) : fallback || code);
 export const teamName = (team: string) => t(team === "wolves" ? "wolves" : team === "neutral" ? "neutral" : "village");
 
 /** The moderator's instructions for a turn, in the interface language when we have them. */

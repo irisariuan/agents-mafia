@@ -6,7 +6,8 @@ import { Badge, deadOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, 
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
-import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
+import { gameLangName, langTag, plainText, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
+import { OUTPUT_LABELS, OUTPUT_SECTIONS } from "./lib/output-labels.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
 import { replyFields } from "./lib/partial-json.ts";
 import { useSmoothText } from "./lib/smooth.ts";
@@ -224,7 +225,7 @@ function Replay(props: {
   useEffect(() => {
     if (live && seen.current && result.events.length > seen.current) {
       const fresh = result.events.slice(seen.current).filter((e) => visibleTo(result, e, seeAs));
-      if (fresh.length) announce(fresh.slice(-3).map((e) => e.text).join(" "));
+      if (fresh.length) announce(plainText(fresh.slice(-3).map((e) => e.text).join(" ")));
     }
     seen.current = result.events.length;
   }, [result]);
@@ -272,7 +273,7 @@ function Replay(props: {
             </>
           ) : null}
           <p className="text-muted">
-            {t("seedLabel", { seed: result.seed })} · {t("gameLanguageShort", { lang: result.rules.language })}
+            {t("seedLabel", { seed: result.seed })} · {t("gameLanguageShort", { lang: gameLangName(result.rules.language) })}
           </p>
         </section>
         <section className="panel">
@@ -410,7 +411,6 @@ function BrainPanel({ brainOf, at, children }: { brainOf: string | null; at: { d
   );
 }
 
-const KNOWN_OUTPUT = ["speech", "target", "target2", "action", "raiseHand", "interrupt", "longSpeech", "run", "withdraw", "destruct", "direction", "thinking", "notes", "nativeThinking"];
 const actionName = (a: string) => (a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a);
 
 /** A block of model text that scrolls on its own when it's long. Mentions show as name chips. */
@@ -471,9 +471,6 @@ function Entry({ b, gl, now }: { b: BrainEntry; gl: string; now?: boolean }) {
   );
 }
 
-/** The fields shown as their own sections, after the move. */
-const SECTIONS = ["thinking", "notes", "nativeThinking"];
-
 /**
  * A decision's fields, labelled: the move (speech, target, action, say-more, interrupt, long speech),
  * token use, then the assessment, notes and model thinking. Player ids and @mentions become name
@@ -498,17 +495,13 @@ function DecisionFields({ o, open, usage, gl }: { o: Record<string, unknown>; op
     ]);
   if (typeof o.action === "string") rows.push([t("outAction"), actionName(o.action)]);
   if (o.target !== undefined && (o.action === undefined || o.action === "poison")) rows.push([t("outTarget"), <Value v={o.target} gl={gl} />]);
-  if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), t(o.raiseHand ? "yes" : "no")]);
-  if (typeof o.interrupt === "boolean") rows.push([t("outInterrupt"), t(o.interrupt ? "yes" : "no")]);
-  if (typeof o.longSpeech === "boolean") rows.push([t("outLongSpeech"), t(o.longSpeech ? "yes" : "no")]);
   if (o.target2 !== undefined) rows.push([t("outTarget2"), <Value v={o.target2} gl={gl} />]);
-  if (typeof o.run === "boolean") rows.push([t("outRun"), t(o.run ? "yes" : "no")]);
-  if (typeof o.withdraw === "boolean") rows.push([t("outWithdraw"), t(o.withdraw ? "yes" : "no")]);
-  if (typeof o.destruct === "boolean") rows.push([t("outDestruct"), t(o.destruct ? "yes" : "no")]);
+  for (const k of ["raiseHand", "interrupt", "longSpeech", "run", "withdraw", "destruct"])
+    if (typeof o[k] === "boolean") rows.push([t(OUTPUT_LABELS[k]!), t(o[k] ? "yes" : "no")]);
   if (typeof o.direction === "string") rows.push([t("outDirection"), o.direction === "clockwise" || o.direction === "counterclockwise" ? t(o.direction) : o.direction]);
-  // Moves added later (new decision kinds) still show, by their field name.
+  // A field this panel has no label for yet still shows, by its field name (tests/i18n.test.ts keeps OUTPUT_LABELS complete).
   for (const [k, v] of Object.entries(o)) {
-    if (KNOWN_OUTPUT.includes(k) || SECTIONS.includes(k) || v === undefined || v === "") continue;
+    if (OUTPUT_LABELS[k] || OUTPUT_SECTIONS.includes(k) || v === undefined || v === "") continue;
     rows.push([
       k,
       <>
