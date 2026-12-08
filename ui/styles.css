@@ -297,11 +297,11 @@
   .chip.chip-known.chip-private > .chip-lock-tab {
     display: inline-flex; align-items: center; align-self: stretch; position: relative;
     margin-block: calc(-1 * var(--g) - 1px); margin-inline: -1px var(--g);
-    padding-inline: calc(.3em + 1px) .25em; border-radius: 999px 0 0 999px;
+    padding-inline: round(.3em, 1px); border-radius: 999px 0 0 999px;
     border: 1px dashed var(--pc); border-inline-end: 0;
     background: var(--panel); color: var(--pc);
   }
-  .chip.chip-known.chip-private > .chip-lock-tab > .chip-lock { margin: 0; color: var(--pc); }
+  .chip.chip-known.chip-private > .chip-lock-tab > .chip-lock { display: block; width: round(.85em, 1px); height: round(.85em, 1px); margin: 0; color: var(--pc); }
   .order-dir { width: .8em; height: .8em; vertical-align: -.05em; margin-left: .05em; }
   .order-dir.flip { transform: rotate(180deg); }
   .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
