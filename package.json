@@ -4,18 +4,29 @@
   "description": "A Werewolf (Mafia) game where every player is an LLM agent",
   "type": "module",
   "private": true,
-  "bin": { "werewolf": "src/cli.ts" },
+  "bin": {
+    "werewolf": "src/cli.ts"
+  },
   "scripts": {
     "werewolf": "bun run src/cli.ts",
+    "dev": "bun run src/cli.ts ui --dev",
+    "build": "bun run scripts/build.ts",
+    "start": "bun run src/cli.ts ui --prebuilt",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
-    "openai": "^7.71.0"
+    "openai": "^7.71.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "bun-plugin-tailwind": "^0.1.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.6.0"
   }
 }

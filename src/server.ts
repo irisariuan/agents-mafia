@@ -647,13 +647,10 @@ export interface RoomServerOptions {
   createKey?: string;
   maxRooms?: number;
   outDir?: string;
-  webDir?: string;
   /** Base URL to put in invite links (e.g. a tunnel or the LAN address), instead of the address the host used. */
   publicUrl?: string;
   /** Addresses other machines can probably reach this server on, used for invite links when the host is on localhost. */
   lanUrls?: string[];
-  /** Pages to serve. Defaults to play.html at "/". */
-  homePage?: string;
   /** Memory settings for rooms people create from the start page. */
   memory?: RoomMemory;
 }
@@ -842,33 +839,18 @@ export class RoomServer {
     }
   }
 
-  /** Full handler for `werewolf serve`: the API plus the player pages. */
+  /** Full handler for `werewolf serve`: the API. The pages are routes of the web server (see src/pages.ts). */
   async handle(req: Request): Promise<Response> {
     const api = await this.handleApi(req);
     if (api) return api;
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
-    const page = servePage(url.pathname, this.opts.webDir ?? "web", this.opts.homePage ?? "play.html");
-    return page ?? new Response("Not found", { status: 404 });
+    return new Response("Not found", { status: 404 });
   }
 
   shutdown() {
     for (const r of this.rooms.values()) r.shutdown();
   }
-}
-
-/** Static pages shared by `serve` and the admin app. "/" is the given home page. */
-export function servePage(path: string, webDir: string, home: string): Response | null {
-  const html = "text/html; charset=utf-8";
-  if (path === "/") return file(`${webDir}/${home}`, html);
-  if (path === "/play" || /^\/r\/[A-Za-z0-9]{1,12}\/?$/.test(path)) return file(`${webDir}/play.html`, html);
-  if (path === "/viewer") return file(`${webDir}/viewer.html`, html);
-  if (path === "/i18n.js") return file(`${webDir}/i18n.js`, "text/javascript; charset=utf-8");
-  return null;
-}
-
-function file(path: string, type: string): Response {
-  return new Response(Bun.file(path), { headers: { "content-type": type, "referrer-policy": "no-referrer" } });
 }
 
 export class HttpError extends Error {

@@ -3,3 +3,4 @@ games/*
 !games/.gitkeep
 .env
 *.local.json
+dist/

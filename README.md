@@ -9,7 +9,7 @@ A Werewolf (Mafia) game where the players are LLM agents, with seats open to rea
 - **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
 - **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines and role names are translated for English, Simplified Chinese (`zh`), Traditional Chinese as used in Taiwan (`zh-TW`), Japanese (`ja`) and Korean (`ko`); for those languages agents are also told the local role names and wording (Taiwan terms for `zh-TW`, for example). The browser pages come in the same five languages.
 - **Real players, many rooms:** `werewolf serve` hosts game rooms that friends on other machines join with a six-letter code or an invite link. Each person plays a seat with exactly the view an agent would get, and AI players fill the rest. Several games run at once.
-- **Replays:** every game is saved as JSON. `web/viewer.html` replays it from any player's point of view, next to that player's private reasoning.
+- **Replays:** every game is saved as JSON. The web app's replay viewer (`/viewer`) replays it from any player's point of view, next to that player's private reasoning.
 
 ## Quick start
 
@@ -52,7 +52,17 @@ Open the printed link. Everything the CLI does is on one page:
 
 The admin link is the only way into setup, so keep it private. People who join only see their room's pages.
 
-**Accessibility.** The pages work with a keyboard alone (skip link, visible focus, real buttons and form labels everywhere) and with screen readers: polls no longer redraw the page unless something changed, focus and the text cursor are kept when it does, new game events are read out through a polite live region, "your turn" is announced right away, and the move timer speaks at 60 and 15 seconds instead of ticking. Colours meet WCAG AA contrast in both dark and light mode (the page follows the system setting) and high-contrast mode; motion is turned off for people who ask for reduced motion. The pages pass axe-core's WCAG 2.1 AA checks.
+**Working on the pages.** The browser pages are React apps styled with Tailwind CSS, in `ui/`. Bun bundles them itself, so there is no separate frontend server:
+
+```sh
+bun run dev                    # the web app with hot reload: edits in ui/ show up at once, keeping the page's state
+bun run build                  # production build of the pages into dist/web (minified)
+bun run start                  # the web app on that build (same as: bun run werewolf ui --prebuilt)
+```
+
+Without a build, `werewolf ui` and `werewolf serve` bundle the pages when they start. `--dev` and `--prebuilt` work with `serve` too.
+
+**Accessibility.** The pages work with a keyboard alone (skip link, visible focus, real buttons and form labels everywhere) and with screen readers: updates change only what changed, so focus and the text cursor stay put, new game events are read out through a polite live region, "your turn" is announced right away, and the move timer speaks at 60 and 15 seconds instead of ticking. Colours meet WCAG AA contrast in both dark and light mode (the page follows the system setting) and high-contrast mode; motion is turned off for people who ask for reduced motion. The pages pass axe-core's WCAG 2.1 AA checks.
 
 ## Roles and setups
 
@@ -192,8 +202,10 @@ src/
   providers/   Anthropic and OpenAI-compatible adapters, registry and discovery
   setup.ts     config + CLI flags -> Game
   server.ts    multiplayer rooms: codes, host controls, seats, play and spectate API for people
+  pages.ts     the page routes for Bun's web server (hot reload with --dev, or a production build)
   cli.ts       play, serve, batch, models, setups, roles, languages, check
-web/           play.html (start page, room lobby, play, spectate), viewer.html (replays), i18n.js
+ui/            the browser pages (React + Tailwind): app.tsx (admin app), play.tsx (start page, room lobby, play,
+               spectate), viewer.tsx (replays and the live moderator view), components/, lib/ (strings in 5 languages)
 tests/         rules, isolation, LLM agent, providers (against a local mock), server
 ```
 

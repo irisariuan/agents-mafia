@@ -48,15 +48,6 @@ describe("web app", () => {
     expect((await call(app, "/api/admin/rooms", undefined, null)).status).toBe(403);
   });
 
-  test("serves the pages", async () => {
-    const app = new AppServer({ adminKey: "k" });
-    for (const p of ["/", "/play", "/viewer", "/i18n.js"]) {
-      const r = await call(app, p, undefined, null);
-      expect(r.status).toBe(200);
-    }
-    expect((await call(app, "/", undefined, null)).text).toContain("Skip to main content");
-  });
-
   test("keys typed in the UI are used but never sent back, and are saved only when remembered", async () => {
     const dir = await tempDir();
     const savePath = join(dir, "werewolf.local.json");

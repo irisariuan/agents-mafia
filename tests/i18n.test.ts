@@ -5,6 +5,8 @@ import { hasModeratorTranslation, moderatorLanguage, translator } from "../src/e
 import { languageNote, minimalSystemPrompt, systemPrompt } from "../src/agents/prompts.ts";
 import type { RoleName } from "../src/engine/types.ts";
 import { ScriptAgent } from "./helpers.ts";
+import { UI } from "../ui/lib/strings.ts";
+import { langTag, matchLang } from "../ui/lib/i18n.ts";
 
 const deal: RoleName[] = ["werewolf", "seer", "witch", "guard", "hunter", "idiot", "villager"];
 
@@ -81,12 +83,8 @@ describe("agent prompts", () => {
 });
 
 describe("web interface strings", () => {
-  // Load web/i18n.js's string tables without a browser.
-  const src = readFileSync(new URL("../web/i18n.js", import.meta.url), "utf8").replace(/const BASE_CSS[\s\S]*$/, "");
-  const g = globalThis as any;
-  g.localStorage ??= { getItem: () => null, setItem: () => {} };
-  g.navigator ??= { language: "ja-JP", languages: ["ja-JP"] };
-  const lib = new Function(`${src}; return { UI, UI_LANGS, matchLang, langTag };`)();
+  // The browser pages' string tables (ui/lib) load without a browser.
+  const lib = { UI, langTag, matchLang };
   const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
 
   test("every interface language has every string, with the same placeholders", () => {
@@ -102,7 +100,7 @@ describe("web interface strings", () => {
     const gameSrc = readFileSync(new URL("../src/engine/game.ts", import.meta.url), "utf8");
     const keys = [...gameSrc.matchAll(/"(prompt_\w+)"/g)].map((m) => m[1]!);
     expect(keys.length).toBeGreaterThan(5);
-    for (const k of keys) expect(lib.UI.ja[k]).toBeTruthy();
+    for (const k of keys) expect(lib.UI.ja?.[k]).toBeTruthy();
   });
 
   test("lang attributes use BCP 47 tags", () => {

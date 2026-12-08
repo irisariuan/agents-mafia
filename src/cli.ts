@@ -67,6 +67,8 @@ Options for serve (plus the play options above):
   --auto-start           Start as soon as all human seats are filled
   --open                 Let anyone who can reach the server create rooms (their AI seats use your API keys)
   --max-rooms <n>        Rooms open at once (default 50)
+  --dev                  Serve the pages with hot reload while you edit ui/ (also for ui)
+  --prebuilt[=dir]       Serve the pages from a production build (bun run build; default dist/web) (also for ui)
 
 Options for ui:
   --port <n>             Port (default 3000)
@@ -92,7 +94,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "no-reflect", "clear", "native-thinking"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "no-reflect", "clear", "native-thinking", "open", "dev", "prebuilt"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -271,7 +273,7 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   );
   const fallbacks = Object.values(result.brains).flatMap((b) => b.entries).filter((e) => e.fallback).length;
   console.log(`\nWinner: ${result.winner} after ${result.days} days. Tokens in/out: ${tokens.in}/${tokens.out}. Fallback moves: ${fallbacks}.`);
-  console.log(`Saved ${file}. Open web/viewer.html and load it to replay with private views.`);
+  console.log(`Saved ${file}. Open /viewer in the web app (bun run werewolf ui) and load it to replay with private views.`);
 }
 
 /** Addresses on this computer's networks that friends on the same network can open. */
@@ -324,7 +326,7 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
     autoStart: args.has("auto-start"),
     memory,
   });
-  Bun.serve({ hostname, port, idleTimeout: 0, fetch: (req) => server.handle(req) });
+  await servePages(args, { hostname, port, home: "play", fetch: (req) => server.handle(req) });
   const base = (publicUrl ?? lan[0] ?? `http://localhost:${port}`).replace(/\/+$/, "");
   console.log(`${COLORS.bold}Werewolf rooms on ${base}/${COLORS.reset}`);
   console.log(`Room ${room.code}: ${room.totalSeats} seats, ${room.settings.humanSeats} open to people, language ${room.settings.language}.`);
@@ -336,13 +338,30 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
   if (!publicUrl) console.log(`Players outside your network need a tunnel or port forward; pass its address with --public-url.`);
 }
 
+/** Starts the web server: the browser pages as routes, and the API for everything else. */
+async function servePages(args: ReturnType<typeof parseArgs>, o: { hostname: string; port: number; home: "app" | "play"; fetch: (req: Request) => Promise<Response> }) {
+  const { pageRoutes, prebuiltRoutes, devOptions } = await import("./pages.ts");
+  const dev = args.has("dev");
+  // --prebuilt serves dist/web; --prebuilt=<dir> another build folder.
+  const dir = args.one("prebuilt");
+  const prebuilt = dir ? (dir === "true" ? "dist/web" : dir) : null;
+  Bun.serve({
+    hostname: o.hostname,
+    port: o.port,
+    idleTimeout: 0,
+    routes: (prebuilt && !dev ? prebuiltRoutes(o.home, prebuilt) : pageRoutes(o.home)) as Record<string, Bun.HTMLBundle | ((req: Request) => Response)>,
+    development: devOptions(dev),
+    fetch: o.fetch,
+  });
+}
+
 async function cmdUi(args: ReturnType<typeof parseArgs>) {
   const { AppServer } = await import("./app.ts");
   const config = await loadConfig(args.one("config"));
   const { port, hostname, lan, publicUrl } = listenOptions(args);
   const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", publicUrl, lanUrls: lan, memoryPath: args.one("memory-file") ?? DEFAULT_MEMORY_FILE });
   await app.load();
-  Bun.serve({ hostname, port, idleTimeout: 0, fetch: (req) => app.handle(req) });
+  await servePages(args, { hostname, port, home: "app", fetch: (req) => app.handle(req) });
   console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
   console.log(`Open that link to set up and run games. Keep it private: it can start games with your API keys.`);
   console.log(`Each game gets its own room with an invite link; players on other machines open it to join.`);

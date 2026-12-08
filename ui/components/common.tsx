@@ -1,0 +1,407 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { GameEvent } from "../../src/engine/types.ts";
+import { langTag, roleName, setLang, t, UI_LANGS, useLang } from "../lib/i18n.ts";
+import type { SpeechChunk } from "../lib/live.ts";
+
+export interface Player {
+  id: string;
+  name: string;
+  role?: string;
+  team?: string;
+}
+
+// ---------- seat colors and icons ----------
+
+// Each seat gets a stable color and icon (from its seat number), the same in every view and replay.
+const PLAYER_ICONS = ["★", "●", "▲", "◆", "■", "♠", "♣", "♥", "✿", "☾", "☀", "✚"];
+export function playerStyle(id: string) {
+  const n = Math.max(0, (parseInt(String(id).replace(/\D/g, ""), 10) || 1) - 1);
+  return { color: `var(--pc${n % 12})`, icon: PLAYER_ICONS[(n + Math.floor(n / 12) * 5) % 12]! };
+}
+// In the moderator view a seat's icon shows its role instead; plain villagers keep their seat icon.
+// Players and spectators only ever get seat icons, so icons never give a role away.
+export const ROLE_ICONS: Record<string, string> = { werewolf: "🐺", seer: "🔮", witch: "🧪", hunter: "🏹", guard: "🛡", idiot: "🃏" };
+
+const pcStyle = (id: string) => ({ "--pc": playerStyle(id).color }) as React.CSSProperties;
+
+/** The colored icon for a seat. Pass role only where roles may be shown (moderator view). */
+export function PlayerMark({ id, role }: { id: string; role?: string | null }) {
+  const roleIcon = role ? ROLE_ICONS[role] : undefined;
+  return (
+    <span className={roleIcon ? "pmark role" : "pmark"} style={pcStyle(id)} aria-hidden="true">
+      {roleIcon ?? playerStyle(id).icon}
+    </span>
+  );
+}
+
+// ---------- mentions ----------
+
+export interface MentionCtx {
+  players: Player[];
+  /** Roles beside names: only in the moderator view and after the game. */
+  showRoles?: boolean;
+  /** The chip's tooltip string key: "chipShow" (highlight in the table) or "chipBrain". */
+  chipHint?: string;
+  onPick?: (id: string) => void;
+}
+
+const MentionContext = createContext<MentionCtx>({ players: [] });
+export const MentionProvider = MentionContext.Provider;
+
+export function Chip({ p }: { p: Player }) {
+  const ctx = useContext(MentionContext);
+  const showRole = ctx.showRoles && p.role;
+  return (
+    <button
+      type="button"
+      className={ctx.showRoles && p.team === "wolves" ? "chip wolf" : "chip"}
+      style={pcStyle(p.id)}
+      title={t(ctx.chipHint ?? "chipShow", { name: p.name })}
+      lang={langTag(useLang())}
+      onClick={() => ctx.onPick?.(p.id)}
+    >
+      <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
+      {p.name} <span className="chip-sub">{p.id}</span>
+      {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
+    </button>
+  );
+}
+
+const reEsc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Text with player mentions turned into chips. Mentions are @P3 (what players write) and "Alex (P3)"
+ * (how the moderator names players).
+ */
+export function Mentioned({ text }: { text: string | null | undefined }) {
+  const { players } = useContext(MentionContext);
+  const s = String(text ?? "");
+  if (!players.length || !s) return <>{s}</>;
+  const byId = new Map(players.map((p) => [p.id.toUpperCase(), p]));
+  const labels = players.map((p) => `${reEsc(p.name)} \\(${reEsc(p.id)}\\)`).sort((a, b) => b.length - a.length);
+  const re = new RegExp(`(${labels.join("|")})|@(P\\d+)(?!\\d)`, "gi");
+  const out: ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) {
+    let p: Player | undefined;
+    if (m[2]) p = byId.get(m[2].toUpperCase());
+    else {
+      const id = /\((P\d+)\)$/i.exec(m[1]!);
+      p = id ? byId.get(id[1]!.toUpperCase()) : undefined;
+    }
+    if (!p) continue;
+    out.push(s.slice(last, m.index), <Chip key={m.index} p={p} />);
+    last = m.index + m[0].length;
+  }
+  out.push(s.slice(last));
+  return <>{out}</>;
+}
+
+// ---------- log lines ----------
+
+/** The chip in front of a log line that isn't public. A private line says whose it is; meId reads as "you". */
+export function EventTag({ e, players, meId }: { e: GameEvent; players?: Player[]; meId?: string | null }) {
+  const lang = langTag(useLang());
+  const v = e.visibility;
+  // Tags are interface text inside a log that is in the game's language.
+  if (v.kind === "team") return <span className="tag text-wolf" lang={lang}>{t("wolvesOnly")}</span>;
+  if (v.kind === "players") {
+    const who = v.ids
+      .map((id) => {
+        if (id === meId) return t("you");
+        const p = players?.find((x) => x.id === id);
+        return p ? `${p.name} (${p.id})` : id;
+      })
+      .join(", ");
+    return <span className="tag text-priv" lang={lang}>{t("privateTo", { who })}</span>;
+  }
+  if (v.kind === "moderator") return <span className="tag text-muted" lang={lang}>{t("moderator")}</span>;
+  return null;
+}
+
+export function EventLine({ e, players, meId }: { e: GameEvent; players?: Player[]; meId?: string | null }) {
+  return (
+    <div className={e.type === "phase" ? "ev ev-phase" : "ev"}>
+      <EventTag e={e} players={players} meId={meId} />
+      <Mentioned text={e.text} />
+    </div>
+  );
+}
+
+/** Speeches being written right now. */
+export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: string }) {
+  return (
+    <div lang={lang || undefined}>
+      {lines.map((s) => (
+        <div key={`${s.actor}:${s.channel}`} className="ev ev-streaming" aria-busy={s.done ? undefined : true}>
+          {s.channel === "wolves" ? <span className="tag text-wolf">{t("wolvesOnly")}</span> : null}
+          <span className="text-muted">
+            <Mentioned text={t(s.channel === "wolves" ? "wolvesSpeaking" : "speakingNow", { name: s.speaker })} />
+          </span>{" "}
+          <Mentioned text={s.text} />
+          {s.done ? null : (
+            <span className="caret" aria-hidden="true">
+              ▍
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A log that stays scrolled to the end when the reader was already there, and keeps its place otherwise.
+ */
+export function LogBox({
+  id = "log",
+  lang,
+  children,
+  count,
+  className = "log",
+  follow = true,
+}: {
+  id?: string;
+  lang?: string;
+  children: ReactNode;
+  count: number;
+  className?: string;
+  /** Start at the end and follow new lines (live), or start at the top (replays). */
+  follow?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(follow);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [count]);
+  return (
+    <div
+      ref={ref}
+      id={id}
+      className={className}
+      role="log"
+      tabIndex={0}
+      aria-labelledby={`${id}Title`}
+      lang={lang || undefined}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+// ---------- page frame ----------
+
+export function LanguagePicker() {
+  const lang = useLang();
+  return (
+    <label className="flex items-center gap-1.5 text-[.9rem] text-muted">
+      {t("uiLanguage")}
+      <select value={lang} onChange={(e) => setLang(e.target.value)}>
+        {UI_LANGS.map(([code, label, tag]) => (
+          <option key={code} value={code} lang={tag}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function Header({ title, mainId = "main", children }: { title: string; mainId?: string; children?: ReactNode }) {
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+  return (
+    <>
+      <a className="skip" href={`#${mainId}`}>
+        {t("skip")}
+      </a>
+      <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2.5">
+        <h1 className="flex-1 text-xl">{title}</h1>
+        {children}
+        <LanguagePicker />
+      </header>
+    </>
+  );
+}
+
+export function ConnStatus({ on }: { on: boolean | null }) {
+  return (
+    <span className={on ? "conn-on text-[.85rem] text-muted" : "text-[.85rem] text-muted"} role="status">
+      {on === null ? "" : on ? t("connLive") : t("connRetry")}
+    </span>
+  );
+}
+
+// ---------- @ autocomplete ----------
+
+/**
+ * A textarea with @ autocomplete: typing @ and part of a name or seat lists matching players; arrows pick,
+ * Enter or Tab inserts @P3, Escape closes. Uses a listbox with aria-activedescendant (a textarea can't
+ * take the combobox role), and says how many players match.
+ */
+export function MentionTextarea({
+  id,
+  value,
+  onChange,
+  players,
+  className,
+  describedBy,
+  announce,
+  ...rest
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  players: Player[];
+  className?: string;
+  describedBy?: string;
+  announce: (msg: string) => void;
+} & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "value" | "id">) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const [matches, setMatches] = useState<Player[]>([]);
+  const [active, setActive] = useState(0);
+  const start = useRef(-1);
+  const pendingCaret = useRef<number | null>(null);
+  const listId = `${id}-mentions`;
+  const hintId = `${id}-mention-hint`;
+
+  useEffect(() => {
+    if (pendingCaret.current !== null && ref.current) {
+      ref.current.setSelectionRange(pendingCaret.current, pendingCaret.current);
+      pendingCaret.current = null;
+    }
+  });
+  useEffect(() => {
+    document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, matches, listId]);
+
+  const close = () => setMatches([]);
+  const pick = (i: number) => {
+    const p = matches[i];
+    const el = ref.current;
+    if (!p || !el) return;
+    const caret = el.selectionStart;
+    const before = value.slice(0, start.current) + `@${p.id} `;
+    pendingCaret.current = before.length;
+    onChange(before + value.slice(caret));
+    close();
+    announce(t("mentionAdded", { name: p.name }));
+  };
+  const onInput = (v: string, caret: number) => {
+    onChange(v);
+    const m = /(^|[\s(（,，、])@([^\s@]{0,20})$/u.exec(v.slice(0, caret));
+    if (!m) return close();
+    start.current = caret - m[2]!.length - 1;
+    const q = m[2]!.toLowerCase();
+    const next = players.filter((p) => !q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().startsWith(q)).slice(0, 8);
+    if (next.length !== matches.length) announce(next.length ? t("mentionMatches", { n: next.length }) : t("mentionNone"));
+    setMatches(next);
+    setActive(0);
+  };
+  const open = matches.length > 0;
+  return (
+    <>
+      <textarea
+        {...rest}
+        ref={ref}
+        id={id}
+        className={className}
+        value={value}
+        aria-controls={listId}
+        aria-activedescendant={open ? `${listId}-${active}` : undefined}
+        aria-describedby={[describedBy, hintId].filter(Boolean).join(" ")}
+        onChange={(e) => onInput(e.target.value, e.target.selectionStart)}
+        onKeyDown={(e) => {
+          if (!open) return;
+          if (e.key === "ArrowDown") setActive((active + 1) % matches.length);
+          else if (e.key === "ArrowUp") setActive((active - 1 + matches.length) % matches.length);
+          else if (e.key === "Enter" || e.key === "Tab") pick(active);
+          else if (e.key === "Escape") {
+            close();
+            e.stopPropagation();
+          } else return;
+          e.preventDefault();
+        }}
+        onBlur={() => setTimeout(close, 150)}
+      />
+      <ul id={listId} className="mention-list" role="listbox" aria-label={t("mentionList")} hidden={!open}>
+        {matches.map((p, i) => (
+          <li
+            key={p.id}
+            role="option"
+            id={`${listId}-${i}`}
+            aria-selected={i === active}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              pick(i);
+            }}
+          >
+            {p.name} ({p.id})
+          </li>
+        ))}
+      </ul>
+      <p id={hintId} className="hint">
+        {t("mentionHint")}
+      </p>
+    </>
+  );
+}
+
+// ---------- model requests that failed after the automatic retries ----------
+
+export interface Failure {
+  id: number;
+  player: string;
+  name: string;
+  kind: string;
+  day: number;
+  model: string;
+  error: string;
+  attempts: number;
+  retryable: boolean;
+  since: number;
+  deadline: number;
+}
+
+/** Each failed request waits for a choice: try again, skip with the default move, or stop the game. */
+export function FailurePrompts({ list, onChoose }: { list: Failure[]; onChoose: (id: number, choice: "retry" | "skip" | "stop") => Promise<void> }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  useLang();
+  return (
+    <div role="alert" aria-live="assertive" className="mx-auto flex max-w-[1300px] flex-col gap-2 px-4 empty:hidden">
+      {list.map((f) => (
+        <div key={f.id} className="panel mt-3 border-wolf">
+          <p className="m-0 font-bold">{t("requestFailed", { name: f.name, id: f.player, model: f.model, n: f.attempts })}</p>
+          <p className="my-1 text-muted">{f.error}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(["retry", "skip", "stop"] as const).map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={c === "retry" ? "btn-primary" : c === "stop" ? "btn-danger" : undefined}
+                disabled={busy === f.id}
+                onClick={async () => {
+                  setBusy(f.id);
+                  try {
+                    await onChoose(f.id, c);
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                {t(c === "retry" ? "failRetry" : c === "skip" ? "failSkip" : "failStop")}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

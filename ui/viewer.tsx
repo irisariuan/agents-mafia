@@ -1,0 +1,496 @@
+// The replay viewer, and the moderator's live view of a running game (?live=1).
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
+import { EventLine, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
+import { announce } from "./lib/a11y.ts";
+import { langTag, roleName, t, useLang } from "./lib/i18n.ts";
+import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
+
+const params = new URLSearchParams(location.search);
+const adminKey = localStorage.getItem("werewolf.admin." + location.host);
+const live = params.has("live");
+// The admin can watch any of their rooms; without ?room= it is the one they last looked at.
+const roomQuery = (sep: string) => (params.get("room") ? sep + "room=" + encodeURIComponent(params.get("room")!) : "");
+
+async function fetchJson(url: string) {
+  const res = await fetch(url, { headers: adminKey ? { "x-admin-key": adminKey } : {} });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+interface Result {
+  winner: string;
+  days: number;
+  seed: number;
+  rules: { language: string };
+  players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string }[];
+  events: GameEvent[];
+  brains: Record<string, { notebook: string; entries: BrainEntry[] }>;
+  sayTokens?: { channel: string; max: number; left: Record<string, number> } | null;
+}
+
+function App() {
+  useLang();
+  const [result, setResult] = useState<Result | null>(null);
+  const [error, setError] = useState("");
+  const [seeAs, setSeeAs] = useState("all");
+  const [brainOf, setBrainOf] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [lines, setLines] = useState<SpeechChunk[]>([]);
+  const [drafts, setDrafts] = useState<Map<string, DraftChunk>>(new Map());
+  const [failures, setFailures] = useState<Failure[]>([]);
+  const speeches = useRef(new SpeechLines());
+
+  const load = (r: Result) => {
+    setResult((prev) => {
+      if (!prev) setBrainOf(r.players[0]?.id ?? null);
+      return r;
+    });
+  };
+
+  useEffect(() => {
+    if (live) {
+      const onLive = (d: any) => {
+        if (d.error && !d.status) return setError(d.error);
+        setError("");
+        setStatus(d.status);
+        speeches.current.dropDone();
+        setLines(speeches.current.list());
+        setDrafts((m) => new Map([...m].filter(([, v]) => !v.done)));
+        setFailures(d.failures || []);
+        if (d.result) load(d.result);
+      };
+      const conn = liveConnect(adminKey ? "/api/admin/live/stream?admin=" + encodeURIComponent(adminKey) + roomQuery("&") : null, {
+        state: onLive,
+        speech: (s) => {
+          speeches.current.update(s);
+          setLines(speeches.current.list());
+        },
+        draft: (d) =>
+          setDrafts((m) => {
+            const next = new Map(m);
+            if (d.done) {
+              const cur = next.get(d.actor);
+              if (cur) next.set(d.actor, { ...cur, done: true });
+            } else next.set(d.actor, d);
+            return next;
+          }),
+        poll: () => fetchJson("/api/admin/live" + roomQuery("?")).then(onLive, (e) => setError(e.message)),
+      });
+      return () => conn.close();
+    }
+    const fromSession = localStorage.getItem("werewolf.lastResult");
+    if (params.get("file")) fetchJson("/api/games/" + encodeURIComponent(params.get("file")!)).then(load, (e) => setError(e.message));
+    else if (params.get("log"))
+      fetch(params.get("log")!)
+        .then((r) => r.json())
+        .then(load, (e) => setError(e.message));
+    else if (fromSession) load(JSON.parse(fromSession));
+  }, []);
+
+  const title = live ? `${t("title")} · ${t("live")}` : t("replayTitle");
+  return (
+    <>
+      <Header title={title} mainId="app">
+        {live ? null : (
+          <label className="flex items-center gap-1.5 text-[.9rem] text-muted">
+            {t("loadLog")}
+            <input
+              type="file"
+              id="fileInput"
+              className="max-w-64 text-[.9rem]"
+              accept=".json,application/json"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                try {
+                  setResult(null);
+                  setSeeAs("all");
+                  load(JSON.parse(await f.text()));
+                } catch (ex: any) {
+                  setError(ex.message);
+                }
+              }}
+            />
+          </label>
+        )}
+      </Header>
+      <FailurePrompts
+        list={failures}
+        onChoose={async (id, choice) => {
+          try {
+            const res = await fetch("/api/admin/game/failure", {
+              method: "POST",
+              headers: { "content-type": "application/json", "x-admin-key": adminKey || "" },
+              body: JSON.stringify({ room: params.get("room") || undefined, id, choice }),
+            });
+            if (!res.ok) setError((await res.json().catch(() => ({}))).error || res.statusText);
+          } catch (e: any) {
+            setError(e.message);
+          }
+        }}
+      />
+      <main id="app" tabIndex={-1} className="mx-auto grid max-w-[1300px] gap-3.5 p-4 lg:grid-cols-[300px_1fr_380px]">
+        {error ? (
+          <p className="error col-span-full" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {result ? (
+          <Replay
+            result={result}
+            seeAs={seeAs}
+            setSeeAs={(v) => {
+              setSeeAs(v);
+              if (v !== "all" && v !== "public") setBrainOf(v);
+            }}
+            brainOf={brainOf}
+            setBrainOf={setBrainOf}
+            over={!live || status === "over"}
+            lines={lines}
+            drafts={drafts}
+          />
+        ) : error ? null : (
+          <p className="text-muted">{live ? t("liveWaiting") : t("loadLog")}</p>
+        )}
+      </main>
+    </>
+  );
+}
+
+function visibleTo(result: Result, e: GameEvent, id: string) {
+  if (id === "all") return true;
+  const v = e.visibility;
+  if (v.kind === "public") return true;
+  if (id === "public") return false;
+  const p = result.players.find((x) => x.id === id);
+  if (v.kind === "team") return !!p && p.team === v.team;
+  if (v.kind === "players") return v.ids.includes(id);
+  return false;
+}
+
+const sumUsage = (entries: BrainEntry[]) =>
+  entries.reduce((a, b) => ({ in: a.in + (b.usage?.inputTokens ?? 0), out: a.out + (b.usage?.outputTokens ?? 0) }), { in: 0, out: 0 });
+
+function Replay(props: {
+  result: Result;
+  seeAs: string;
+  setSeeAs: (v: string) => void;
+  brainOf: string | null;
+  setBrainOf: (v: string) => void;
+  over: boolean;
+  lines: SpeechChunk[];
+  drafts: Map<string, DraftChunk>;
+}) {
+  const { result, seeAs, brainOf, setBrainOf, over, lines, drafts } = props;
+  const gl = langTag(result.rules.language);
+  const events = result.events.filter((e) => visibleTo(result, e, seeAs));
+  const brain = brainOf ? result.brains[brainOf] : undefined;
+  const bp = result.players.find((p) => p.id === brainOf);
+  // Show a speech in progress only to the view that would see the finished speech.
+  const seer = result.players.find((x) => x.id === seeAs);
+  const shown = lines.filter((s) => seeAs === "all" || s.channel === "public" || (seer && seer.team === "wolves"));
+
+  // Announce new log lines (live), for the selected view.
+  const seen = useRef(0);
+  useEffect(() => {
+    if (live && seen.current && result.events.length > seen.current) {
+      const fresh = result.events.slice(seen.current).filter((e) => visibleTo(result, e, seeAs));
+      if (fresh.length) announce(fresh.slice(-3).map((e) => e.text).join(" "));
+    }
+    seen.current = result.events.length;
+  }, [result]);
+
+  const pickBrain = (id: string) => {
+    const p = result.players.find((x) => x.id === id);
+    if (!p) return;
+    setBrainOf(id);
+    requestAnimationFrame(() => document.getElementById("brain")?.focus());
+    announce(t("showingBrain", { name: `${p.name} (${p.id})` }));
+  };
+
+  const decidingText = (id: string) => {
+    const d = drafts.get(id);
+    return d && !d.done ? `${t("deciding")}: ${t("kind_" + d.kind)}…` : "";
+  };
+
+  return (
+    // Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
+    <MentionProvider value={{ players: result.players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain }}>
+      <div className="flex flex-col gap-3.5">
+        <section className="panel" aria-label={t("gameOver")}>
+          {over ? (
+            <>
+              <h2 className="panel-title">{t("gameOver")}</h2>
+              <p>
+                <b>{t("winner", { w: t(result.winner) })}</b>
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="panel-title">{t("live")}</h2>
+              <p className="font-bold text-wolf">{t("day", { n: result.days })}</p>
+            </>
+          )}
+          <p className="text-muted">
+            {t("seedLabel", { seed: result.seed })} · {t("gameLanguageShort", { lang: result.rules.language })}
+          </p>
+        </section>
+        <section className="panel">
+          <h2 className="panel-title">
+            <label htmlFor="seeAs">{t("seeAs")}</label>
+          </h2>
+          <select id="seeAs" className="w-full" value={seeAs} onChange={(e) => props.setSeeAs(e.target.value)}>
+            <option value="all">{t("everyone")}</option>
+            <option value="public">{t("publicOnly")}</option>
+            {result.players.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.id}) · {roleName(p.role)}
+              </option>
+            ))}
+          </select>
+        </section>
+        <section className="panel" aria-labelledby="rolesTitle">
+          <h2 id="rolesTitle" className="panel-title">
+            {t("roles")}
+          </h2>
+          <ul className="m-0 list-none p-0">
+            {result.players.map((p) => {
+              const u = result.brains[p.id] ? sumUsage(result.brains[p.id]!.entries) : { in: 0, out: 0 };
+              const st = result.sayTokens;
+              return (
+                <li key={p.id} className="my-0.5">
+                  <button
+                    type="button"
+                    className={`w-full border-transparent bg-transparent px-2 py-1 text-left aria-pressed:border-accent aria-pressed:bg-sel ${p.alive ? "" : "dead"}`}
+                    aria-pressed={p.id === brainOf}
+                    onClick={() => setBrainOf(p.id)}
+                  >
+                    <PlayerMark id={p.id} role={p.role} />
+                    <span className={p.team === "wolves" ? "text-wolf" : ""}>
+                      {p.name} ({p.id}) · {roleName(p.role)}
+                    </span>
+                    {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
+                    <br />
+                    <span className="text-muted">
+                      {p.agent}
+                      {u.in || u.out ? ` · ${t("tokensUsed", { in: u.in, out: u.out })}` : ""}
+                      {st && st.left[p.id] !== undefined
+                        ? ` · ${t("sayTokensLeft", { n: st.left[p.id], max: st.max })}${st.channel === "wolves" ? ` (${t("wolfChatShort")})` : ""}`
+                        : ""}
+                    </span>{" "}
+                    <span className="text-[.85rem] text-accent">{decidingText(p.id)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      </div>
+      <section className="panel" aria-labelledby="logTitle">
+        <h2 id="logTitle" className="panel-title">
+          {t("log")}
+        </h2>
+        <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live}>
+          {events.map((e) => (
+            <EventLine key={e.seq} e={e} players={result.players} meId={seeAs} />
+          ))}
+        </LogBox>
+        {live ? <StreamLines lines={shown} lang={gl} /> : null}
+      </section>
+      <BrainPanel brainOf={brainOf}>
+        {brain && bp ? (
+          <>
+            <h2 id="brainTitle" className="panel-title">
+              {t("brain")}: <PlayerMark id={bp.id} role={bp.role} />
+              {bp.name} ({bp.id})
+            </h2>
+            <BrainBody brain={brain} gl={gl} />
+            {live ? <Draft d={drafts.get(bp.id)} gl={gl} /> : null}
+          </>
+        ) : null}
+      </BrainPanel>
+    </MentionProvider>
+  );
+}
+
+/** The brain panel scrolls on its own instead of growing past the screen, and follows a live decision at its end. */
+function BrainPanel({ brainOf, children }: { brainOf: string | null; children: React.ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const atEnd = useRef(false);
+  const last = useRef(brainOf);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (last.current !== brainOf) {
+      el.scrollTop = 0;
+      last.current = brainOf;
+    } else if (live && atEnd.current) el.scrollTop = el.scrollHeight;
+  });
+  return (
+    <section
+      ref={ref}
+      id="brain"
+      tabIndex={0}
+      aria-labelledby="brainTitle"
+      className="panel self-start overscroll-contain overflow-auto max-lg:max-h-[75vh] lg:sticky lg:top-3 lg:max-h-[calc(100vh-110px)]"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      }}
+    >
+      {children}
+    </section>
+  );
+}
+
+const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "thinking", "notes", "nativeThinking"];
+const actionName = (a: string) => (a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a);
+
+/** A block of model text that scrolls on its own when it's long. */
+function Pre({ text, gl, mentions = true }: { text: string; gl: string; mentions?: boolean }) {
+  const long = text.length > 600;
+  return (
+    <pre
+      lang={gl || undefined}
+      tabIndex={long ? 0 : undefined}
+      className={`mt-1 mb-0 whitespace-pre-wrap font-mono text-sm leading-normal wrap-anywhere text-text ${long ? "max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
+    >
+      {mentions ? <Mentioned text={text} /> : text}
+    </pre>
+  );
+}
+
+function BrainBody({ brain, gl }: { brain: { notebook: string; entries: BrainEntry[] }; gl: string }) {
+  const u = sumUsage(brain.entries);
+  return (
+    <>
+      <p className="text-muted">{t("decisionsSummary", { n: brain.entries.length, in: u.in, out: u.out, f: brain.entries.filter((e) => e.fallback).length })}</p>
+      <details className="mt-1.5">
+        <summary className="text-muted">{t("notebook")}</summary>
+        <Pre text={brain.notebook || "—"} gl={gl} />
+      </details>
+      {brain.entries.map((b, i) => (
+        <Entry key={i} b={b} gl={gl} />
+      ))}
+    </>
+  );
+}
+
+/** One decision, with every detail the log keeps: the move, tokens, model, problems, thinking and notes. */
+function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
+  const o: Record<string, any> = b.output || {};
+  const rows: [string, React.ReactNode][] = [];
+  const label = (id: unknown) => {
+    if (id === null || id === undefined) return t("none");
+    return String(id);
+  };
+  if (o.speech)
+    rows.push([
+      t("outSpeech"),
+      <span lang={gl || undefined}>
+        “<Mentioned text={o.speech} />”
+      </span>,
+    ]);
+  if (o.action) rows.push([t("outAction"), actionName(o.action)]);
+  if (o.target !== undefined && (o.action === undefined || o.action === "poison")) rows.push([t("outTarget"), <TargetLabel id={o.target} fallback={label(o.target)} />]);
+  if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), t(o.raiseHand ? "yes" : "no")]);
+  if (typeof o.interrupt === "boolean") rows.push([t("outInterrupt"), t(o.interrupt ? "yes" : "no")]);
+  // Moves added later (new decision kinds) still show, by their field name.
+  for (const [k, v] of Object.entries(o)) {
+    if (KNOWN_OUTPUT.includes(k) || v === undefined || v === null || v === "") continue;
+    rows.push([k, <span lang={gl || undefined}>{typeof v === "string" ? v : JSON.stringify(v)}</span>]);
+  }
+  if (b.usage && (b.usage.inputTokens || b.usage.outputTokens)) rows.push([t("tokensHeader"), t("tokensUsed", { in: b.usage.inputTokens ?? 0, out: b.usage.outputTokens ?? 0 })]);
+  return (
+    <div className="border-b border-line py-2">
+      <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-base">
+        <span>
+          {t("day", { n: b.day })} · {t("kind_" + b.kind)}
+        </span>
+        {b.fallback ? <span className="tag text-wolf">{t("fallback")}</span> : null}
+        <span className="text-muted">{b.model ? t("modelLabel", { model: b.model }) : ""}</span>
+      </h3>
+      {b.error ? <p className="error">{t("errorLabel", { error: b.error })}</p> : null}
+      {rows.length ? (
+        <dl className="mt-1.5 mb-0 grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-0.5">
+          {rows.map(([k, v], i) => (
+            <div key={i} className="contents">
+              <dt className="text-muted">{k}</dt>
+              <dd className="m-0 wrap-anywhere">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {b.thinking ? (
+        <details open className="mt-1.5">
+          <summary className="text-muted">{t("assessment")}</summary>
+          <Pre text={b.thinking} gl={gl} />
+        </details>
+      ) : null}
+      {b.nativeThinking ? (
+        <details className="mt-1.5">
+          <summary className="text-muted">{t("modelThinking")}</summary>
+          <Pre text={b.nativeThinking} gl={gl} mentions={false} />
+        </details>
+      ) : null}
+      {b.notes ? (
+        <details className="mt-1.5">
+          <summary className="text-muted">{t("notesAfter")}</summary>
+          <Pre text={b.notes} gl={gl} />
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+/** A target as "Name (P3)", via the mention chips' player list. */
+function TargetLabel({ id, fallback }: { id: unknown; fallback: string }) {
+  if (typeof id !== "string") return <>{fallback}</>;
+  return <Mentioned text={`@${id}`} />;
+}
+
+/** Live: the selected player's decision in progress. A finished one stays until the next snapshot brings its entry. */
+function Draft({ d, gl }: { d: DraftChunk | undefined; gl: string }) {
+  const refs = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    for (const pre of refs.current?.querySelectorAll("pre") ?? []) pre.scrollTop = pre.scrollHeight;
+  });
+  if (!d) return null;
+  const pre = "mt-1 mb-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-line px-2 py-1.5 font-mono text-sm wrap-anywhere";
+  return (
+    <div ref={refs} className="my-2 rounded-lg border border-accent px-2.5 py-2" aria-busy={d.done ? undefined : true}>
+      <h3 className="text-base">{t("decidingNow", { kind: t("kind_" + d.kind) })}</h3>
+      {d.thinking ? (
+        <>
+          <p className="text-muted">{t("modelThinking")}</p>
+          <pre className={pre} lang={gl || undefined}>
+            {d.thinking}
+          </pre>
+        </>
+      ) : null}
+      {d.text ? (
+        <>
+          <p className="text-muted">{t("rawReply")}</p>
+          <pre className={pre} lang={gl || undefined}>
+            {d.text}
+            {d.done ? null : (
+              <span className="caret" aria-hidden="true">
+                ▍
+              </span>
+            )}
+          </pre>
+        </>
+      ) : !d.thinking && !d.done ? (
+        <p className="text-muted">{t("waitingForPerson")}</p>
+      ) : null}
+    </div>
+  );
+}
+
+// With the dev server (--dev), edits re-render in place and keep the page's state (React Fast Refresh).
+const root = document.getElementById("root")!;
+if (import.meta.hot) (import.meta.hot.data.root ??= createRoot(root)).render(<App />);
+else createRoot(root).render(<App />);

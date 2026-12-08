@@ -1,0 +1,1134 @@
+// The admin app: providers and keys, game setup, the games running, replays and memories.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Header } from "./components/common.tsx";
+import { announce, copyText } from "./lib/a11y.ts";
+import { formatDate, roleName, t, teamName, useLang } from "./lib/i18n.ts";
+
+const ADMIN = "werewolf.admin." + location.host;
+const SETUP = "werewolf.setup";
+
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+function makeApi(key: string | null) {
+  return async function api<T = any>(path: string, body?: unknown): Promise<T> {
+    const res = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", "x-admin-key": key || "" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(data.error || res.statusText, res.status);
+    return data as T;
+  };
+}
+type Api = ReturnType<typeof makeApi>;
+
+const focusSoon = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+
+// Secrets arrive in the link (?admin=). Keep the key in this browser and take it out of the address bar.
+function initialKey(): string | null {
+  const urlKey = new URLSearchParams(location.search).get("admin");
+  if (urlKey) {
+    localStorage.setItem(ADMIN, urlKey);
+    history.replaceState(null, "", location.pathname + location.hash);
+  }
+  return localStorage.getItem(ADMIN);
+}
+
+interface ModelGroup {
+  provider: string;
+  models: { id: string; displayName?: string }[];
+  error?: string;
+}
+
+function App() {
+  useLang();
+  const [adminKey, setAdminKey] = useState(initialKey);
+  const api = useMemo(() => makeApi(adminKey), [adminKey]);
+  const [opts, setOpts] = useState<any>(null);
+  const [models, setModels] = useState<ModelGroup[]>([]);
+  const [loginError, setLoginError] = useState("");
+  const [needLogin, setNeedLogin] = useState(false);
+
+  useEffect(() => {
+    if (!adminKey) return setNeedLogin(true);
+    let gone = false;
+    (async () => {
+      try {
+        const o = await api("/api/admin/options");
+        const m = await api<ModelGroup[]>("/api/admin/models");
+        if (gone) return;
+        setOpts(o);
+        setModels(m);
+        setNeedLogin(false);
+      } catch (e: any) {
+        if (gone) return;
+        setLoginError(e.status === 403 ? t("adminBad") : e.message);
+        setNeedLogin(true);
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [adminKey, api]);
+
+  const refreshOptions = useCallback(async () => setOpts(await api("/api/admin/options")), [api]);
+
+  return (
+    <>
+      <Header title={t("title")}>
+        {opts ? (
+          <nav aria-label={t("navLabel")}>
+            <ul className="m-0 flex list-none flex-wrap gap-x-3.5 gap-y-1 p-0">
+              {(
+                [
+                  ["providers", "navProviders"],
+                  ["setup", "navSetup"],
+                  ["game", "navGame"],
+                  ["replays", "navReplays"],
+                  ["memories", "navMemories"],
+                ] as const
+              ).map(([id, key]) => (
+                <li key={id}>
+                  <a className="inline-block px-0.5 py-1.5" href={`#${id}`}>
+                    {t(key)}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ) : null}
+      </Header>
+      <main id="main" tabIndex={-1} className="mx-auto flex max-w-[1000px] flex-col gap-4.5 p-4">
+        {needLogin && !opts ? (
+          <Login
+            error={loginError}
+            onKey={(k) => {
+              localStorage.setItem(ADMIN, k);
+              setLoginError("");
+              setAdminKey(k);
+            }}
+          />
+        ) : null}
+        {opts ? (
+          <>
+            <Providers api={api} opts={opts} refresh={refreshOptions} onModels={setModels} />
+            <Setup api={api} opts={opts} models={models} />
+            <CurrentGame api={api} />
+            <Replays api={api} />
+            <Memories api={api} opts={opts} />
+          </>
+        ) : null}
+      </main>
+    </>
+  );
+}
+
+function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+  return (
+    <section className="panel" id={id} aria-labelledby={`${id}Title`} tabIndex={-1}>
+      <h2 id={`${id}Title`} className="mb-2 text-lg">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function Login({ error, onKey }: { error: string; onKey: (k: string) => void }) {
+  const [v, setV] = useState("");
+  useEffect(() => void focusSoon("adminInput"), []);
+  return (
+    <Section id="login" title={t("adminTitle")}>
+      <p className="hint" id="loginHelp">
+        {t("adminHelp")}
+      </p>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          let key = v.trim();
+          try {
+            key = new URL(key).searchParams.get("admin") || key;
+          } catch {}
+          onKey(key);
+        }}
+      >
+        <div className="field min-w-[220px] flex-1">
+          <label htmlFor="adminInput">{t("adminKey")}</label>
+          <input id="adminInput" autoComplete="off" required aria-describedby="loginHelp loginError" value={v} onChange={(e) => setV(e.target.value)} />
+        </div>
+        <button className="btn-primary" type="submit">
+          {t("adminGo")}
+        </button>
+      </form>
+      <p id="loginError" className="error" role="alert">
+        {error}
+      </p>
+    </Section>
+  );
+}
+
+// ---------- providers ----------
+
+function keyText(p: any) {
+  if (p.key === "ui") return t("keyFromUi");
+  if (p.key === "env") return t("keyFromEnv", { env: p.apiKeyEnv || "" });
+  if (p.key === "not-needed") return t("keyNotNeeded");
+  return t("keyNone");
+}
+
+function Providers({ api, opts, refresh, onModels }: { api: Api; opts: any; refresh: () => Promise<void>; onModels: (m: ModelGroup[]) => void }) {
+  const [finding, setFinding] = useState(false);
+  const [status, setStatus] = useState("");
+  const [errors, setErrors] = useState<ModelGroup[]>([]);
+  const findModels = async () => {
+    setFinding(true);
+    setStatus(t("findingModels"));
+    try {
+      const m = await api<ModelGroup[]>("/api/admin/models", {});
+      setStatus(t("modelsFound", { n: m.reduce((a, g) => a + g.models.length, 0) }));
+      setErrors(m.filter((g) => g.error));
+      await refresh();
+      onModels(m);
+    } catch (e: any) {
+      setStatus(e.message);
+    }
+    setFinding(false);
+  };
+  return (
+    <Section id="providers" title={t("providersTitle")}>
+      <p className="hint">{t("providersHelp")}</p>
+      {opts.providers.map((p: any) => (
+        <ProviderCard key={p.name} p={p} api={api} refresh={refresh} />
+      ))}
+      <AddProvider api={api} refresh={refresh} />
+      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+        <button className="btn-primary" id="findModels" type="button" disabled={finding} aria-busy={finding || undefined} onClick={findModels}>
+          {t("findModels")}
+        </button>
+        <span role="status" className="text-muted">
+          {status}
+        </span>
+      </div>
+      <ul className="error my-1.5 pl-5">
+        {errors.map((m) => (
+          <li key={m.provider}>{t("modelsError", { provider: m.provider, error: m.error })}</li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function ProviderCard({ p, api, refresh }: { p: any; api: Api; refresh: () => Promise<void> }) {
+  const id = "pk-" + p.name;
+  const [key, setKey] = useState("");
+  const [remember, setRemember] = useState(!!p.remembered);
+  useEffect(() => setRemember(!!p.remembered), [p.remembered]);
+  const act = async (body: any, done: string, focus?: string) => {
+    try {
+      await api("/api/admin/provider", { name: p.name, ...body });
+      await refresh();
+      announce(done);
+      if (focus) focusSoon(focus);
+    } catch (e: any) {
+      announce(e.message, true);
+    }
+  };
+  return (
+    <div className="mb-2.5 rounded-lg border border-line px-3.5 py-2.5" role="group" aria-labelledby={`${id}-h`}>
+      <h3 id={`${id}-h`} className="mb-1 text-[1.05rem]">
+        {p.name}
+      </h3>
+      <p className="hint">
+        {t("address")}: {p.baseURL}
+      </p>
+      <p className="my-1.5" id={`${id}-status`}>
+        <span className={p.key === "none" ? "" : "text-ok"}>{keyText(p)}</span>
+        {p.models ? (
+          <>
+            {" · "}
+            {p.models.error ? <span className="error">{p.models.error}</span> : t("modelsCount", { n: p.models.count })}
+          </>
+        ) : null}
+      </p>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const body: any = { remember };
+          if (key.trim()) body.apiKey = key;
+          await act(body, t("keySaved", { name: p.name }));
+          setKey("");
+        }}
+      >
+        <div className="field min-w-[220px] flex-1">
+          <label htmlFor={id}>{t("apiKeyFor", { name: p.name })}</label>
+          <input id={id} type="password" autoComplete="off" spellCheck={false} aria-describedby={`${id}-status`} value={key} onChange={(e) => setKey(e.target.value)} />
+        </div>
+        <div className="field-inline">
+          <input type="checkbox" id={`${id}-rem`} checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          <label htmlFor={`${id}-rem`}>{t("remember")}</label>
+        </div>
+        <button type="submit">{t("saveKey")}</button>
+        {p.key === "ui" ? (
+          <button type="button" onClick={() => act({ apiKey: "" }, t("keyCleared", { name: p.name }), id)}>
+            {t("clearKey")}
+          </button>
+        ) : null}
+        {p.custom ? (
+          <button type="button" className="btn-danger" onClick={() => act({ remove: true }, t("providerRemoved", { name: p.name }), "findModels")}>
+            {t("removeProvider")}
+          </button>
+        ) : null}
+      </form>
+    </div>
+  );
+}
+
+function AddProvider({ api, refresh }: { api: Api; refresh: () => Promise<void> }) {
+  const empty = { name: "", type: "openai", baseURL: "", apiKey: "", remember: false };
+  const [f, setF] = useState(empty);
+  const set = (k: keyof typeof empty, v: any) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <details className="mb-2.5 rounded-lg border border-line px-3.5 py-2.5">
+      <summary>{t("addProvider")}</summary>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const name = f.name.trim().toLowerCase();
+          try {
+            await api("/api/admin/provider", { ...f, name });
+            setF(empty);
+            await refresh();
+            announce(t("providerAdded", { name }));
+            focusSoon("pk-" + name);
+          } catch (err: any) {
+            announce(err.message, true);
+          }
+        }}
+      >
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="field">
+            <label htmlFor="npName">{t("providerName")}</label>
+            <input id="npName" required pattern="[a-z0-9][a-z0-9_\-]{0,30}" autoComplete="off" spellCheck={false} value={f.name} onChange={(e) => set("name", e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="npType">{t("providerType")}</label>
+            <select id="npType" value={f.type} onChange={(e) => set("type", e.target.value)}>
+              <option value="openai">{t("typeOpenai")}</option>
+              <option value="anthropic">{t("typeAnthropic")}</option>
+            </select>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="field min-w-[220px] flex-1">
+            <label htmlFor="npUrl">{t("baseUrl")}</label>
+            <input id="npUrl" type="url" placeholder="http://localhost:1234/v1" spellCheck={false} value={f.baseURL} onChange={(e) => set("baseURL", e.target.value)} />
+          </div>
+          <div className="field min-w-[220px] flex-1">
+            <label htmlFor="npKey">{t("apiKeyFor", { name: "" }).trim()}</label>
+            <input id="npKey" type="password" autoComplete="off" value={f.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
+          </div>
+        </div>
+        <div className="field-inline">
+          <input type="checkbox" id="npRemember" checked={f.remember} onChange={(e) => set("remember", e.target.checked)} />
+          <label htmlFor="npRemember">{t("remember")}</label>
+        </div>
+        <button type="submit">{t("add")}</button>
+      </form>
+    </details>
+  );
+}
+
+// ---------- game setup ----------
+
+/** A model choice: a known model, the scripted bot, or a model id typed in by hand. */
+interface Pick {
+  sel: string;
+  typed: string;
+}
+const pickValue = (p: Pick) => (p.sel === "__typed" ? p.typed.trim() || "bot" : p.sel);
+function toPick(v: unknown, models: ModelGroup[]): Pick {
+  if (v && typeof v === "object" && "sel" in (v as any)) return v as Pick;
+  const s = typeof v === "string" ? v : "";
+  if (!s || s === "bot") return { sel: "bot", typed: "" };
+  return models.some((m) => m.models.some((x) => `${m.provider}/${x.id}` === s)) ? { sel: s, typed: "" } : { sel: "__typed", typed: s };
+}
+
+interface Form {
+  preset: string;
+  roles: Record<string, string>;
+  language: string;
+  languageOther: string;
+  humanSeats: string;
+  turnSeconds: string;
+  autoStart: boolean;
+  modelAll: Pick;
+  effort: string;
+  nativeThinking: boolean;
+  perSeat: boolean;
+  seats: Pick[];
+  shuffle: boolean;
+  rules: Record<string, string | boolean>;
+  seed: string;
+  memoryAgents: string;
+  memoriesEach: string;
+  reflect: boolean;
+}
+
+function initialForm(opts: any, models: ModelGroup[]): Form {
+  let s: any = {};
+  try {
+    s = JSON.parse(localStorage.getItem(SETUP) || "{}");
+  } catch {}
+  const preset = s.roles ? (s.preset ?? "") : opts.presets.find((p: any) => p.key === "12") ? "12" : opts.presets[0].key;
+  const roles = s.roles || opts.presets.find((p: any) => p.key === preset)?.roles || {};
+  const rules: Record<string, string | boolean> = {};
+  for (const [k, def] of Object.entries<any>(opts.rules)) {
+    if (k === "language") continue;
+    const v = s.rules && k in s.rules ? s.rules[k] : def;
+    rules[k] = typeof def === "boolean" ? !!v : String(v);
+  }
+  const language = opts.languages.some((l: any) => l.code === s.language) || s.language === "__other" ? s.language : "en";
+  return {
+    preset,
+    roles: Object.fromEntries(opts.roles.map((r: any) => [r.name, String(roles[r.name] || 0)])),
+    language,
+    languageOther: s.languageOther || "",
+    humanSeats: String(s.humanSeats ?? 0),
+    turnSeconds: String(s.turnSeconds ?? 300),
+    autoStart: !!s.autoStart,
+    modelAll: toPick(s.modelAll || opts.defaultModel || "bot", models),
+    effort: s.effort || "",
+    nativeThinking: !!s.nativeThinking,
+    perSeat: !!s.perSeat,
+    seats: (s.seats || []).map((x: unknown) => toPick(x, models)),
+    shuffle: s.shuffle !== false,
+    rules,
+    seed: s.seed || "",
+    memoryAgents: String(s.memoryAgents ?? 0),
+    memoriesEach: String(s.memoriesEach ?? (opts.memoriesEachDefault || 3)),
+    reflect: s.reflect !== false,
+  };
+}
+
+function ModelPicker({ id, label, value, models, onChange }: { id: string; label: string; value: Pick; models: ModelGroup[]; onChange: (p: Pick) => void }) {
+  return (
+    <>
+      <div className="field min-w-[220px] flex-1">
+        <label htmlFor={id}>{label}</label>
+        <select
+          id={id}
+          value={value.sel}
+          onChange={(e) => {
+            onChange({ ...value, sel: e.target.value });
+            if (e.target.value === "__typed") focusSoon(id + "Typed");
+          }}
+        >
+          <option value="bot">{t("bot")}</option>
+          {models
+            .filter((m) => m.models.length)
+            .map((m) => (
+              <optgroup key={m.provider} label={m.provider}>
+                {m.models.map((x) => (
+                  <option key={x.id} value={`${m.provider}/${x.id}`}>
+                    {x.displayName && x.displayName !== x.id ? `${x.displayName} (${x.id})` : x.id}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          {value.sel !== "bot" && value.sel !== "__typed" && !models.some((m) => m.models.some((x) => `${m.provider}/${x.id}` === value.sel)) ? (
+            <option value={value.sel}>{value.sel}</option>
+          ) : null}
+          <option value="__typed">{t("otherModel")}</option>
+        </select>
+      </div>
+      {value.sel === "__typed" ? (
+        <div className="field min-w-[220px] flex-1">
+          <label htmlFor={id + "Typed"}>{t("typedModel")}</label>
+          <input id={id + "Typed"} spellCheck={false} placeholder="openrouter/meta-llama/llama-4" value={value.typed} onChange={(e) => onChange({ ...value, typed: e.target.value })} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[] }) {
+  const [form, setForm] = useState<Form>(() => initialForm(opts, models));
+  const [check, setCheck] = useState<any>(null);
+  const [checkError, setCheckError] = useState("");
+  const [error, setError] = useState("");
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  const players = opts.roles.reduce((a: number, r: any) => a + (Number(form.roles[r.name]) || 0), 0);
+  const humans = Number(form.humanSeats) || 0;
+  const aiSeats = Math.max(0, players - humans);
+  const seats = Array.from({ length: aiSeats }, (_, i) => form.seats[i] ?? form.modelAll);
+  const rolesNum = () => Object.fromEntries(opts.roles.map((r: any) => [r.name, Number(form.roles[r.name]) || 0]));
+  const rulesNum = () =>
+    Object.fromEntries(
+      Object.entries(form.rules).map(([k, v]) => [k, typeof v === "boolean" || opts.ruleChoices[k] ? v : Number(v)]),
+    );
+
+  // Save the form in this browser, so it comes back next time.
+  useEffect(() => {
+    localStorage.setItem(SETUP, JSON.stringify({ ...form, seats }));
+  });
+
+  // Ask the server whether the setup works, a moment after the last change.
+  const checkKey = JSON.stringify([form.roles, form.rules]);
+  useEffect(() => {
+    const timer = setTimeout(async () => {
+      try {
+        setCheck(await api("/api/admin/check", { roles: rolesNum(), rules: rulesNum() }));
+        setCheckError("");
+      } catch (e: any) {
+        setCheckError(e.message);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [checkKey]);
+
+  const matchingPreset = (roles: Record<string, string>) =>
+    opts.presets.find((p: any) => opts.roles.every((x: any) => (p.roles[x.name] || 0) === (Number(roles[x.name]) || 0)))?.key ?? "";
+
+  const choosePreset = (key: string) => {
+    const p = opts.presets.find((x: any) => x.key === key);
+    if (!p) return set("preset", key);
+    const rules = { ...form.rules };
+    for (const [k, def] of Object.entries<any>(opts.rules)) {
+      if (!(k in rules)) continue;
+      const v = p.rules && k in p.rules ? p.rules[k] : def;
+      rules[k] = typeof def === "boolean" ? !!v : String(v);
+    }
+    setForm((f) => ({ ...f, preset: key, roles: Object.fromEntries(opts.roles.map((r: any) => [r.name, String(p.roles[r.name] || 0)])), rules }));
+  };
+
+  const lang = opts.languages.find((l: any) => l.code === form.language);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const effort = form.effort || undefined;
+    const all = pickValue(form.modelAll);
+    const seatList = seats.map((s) => ({ model: form.perSeat ? pickValue(s) : all, effort, showThinking: form.nativeThinking }));
+    const language = form.language === "__other" ? form.languageOther.trim() : form.language;
+    try {
+      await api("/api/admin/game", {
+        roles: rolesNum(),
+        rules: rulesNum(),
+        language,
+        humanSeats: humans,
+        turnSeconds: Number(form.turnSeconds),
+        autoStart: form.autoStart,
+        seats: seatList,
+        shuffleSeats: form.shuffle,
+        seed: form.seed,
+        memoryAgents: Number(form.memoryAgents) || 0,
+        memoriesEach: Number(form.memoriesEach) || 0,
+        reflect: form.reflect,
+      });
+      announce(humans > 0 ? t("gameCreated") : t("gameStarted"));
+      window.dispatchEvent(new Event("werewolf:game"));
+      document.getElementById("gameTitle")?.scrollIntoView();
+      focusSoon("game");
+    } catch (ex: any) {
+      setError(ex.message);
+    }
+  };
+
+  const num = (id: keyof Form, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} type="number" min={0} inputMode="numeric" value={form[id] as string} onChange={(e) => set(id, e.target.value as any)} {...extra} />
+    </div>
+  );
+  const box = (id: keyof Form, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <div className="field-inline">
+      <input type="checkbox" id={id} checked={form[id] as boolean} onChange={(e) => set(id, e.target.checked as any)} {...extra} />
+      <label htmlFor={id}>{label}</label>
+    </div>
+  );
+  const row = "flex flex-wrap items-end gap-2";
+
+  return (
+    <Section id="setup" title={t("setupTitle")}>
+      <form noValidate onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="preset">{t("preset")}</label>
+          <select id="preset" value={form.preset} onChange={(e) => choosePreset(e.target.value)}>
+            {opts.presets.map((p: any) => (
+              <option key={p.key} value={p.key}>
+                {p.name}: {p.description}
+              </option>
+            ))}
+            <option value="">{t("custom")}</option>
+          </select>
+        </div>
+
+        <fieldset>
+          <legend>{t("rolesLegend")}</legend>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-4.5 gap-y-2.5">
+            {opts.roles.map((r: any) => (
+              <div key={r.name} className="grid grid-cols-[1fr_90px] items-center gap-x-2.5 gap-y-0.5">
+                <label htmlFor={`role-${r.name}`}>
+                  {roleName(r.name)} <span className="text-muted">({teamName(r.team)})</span>
+                </label>
+                <input
+                  id={`role-${r.name}`}
+                  type="number"
+                  min={0}
+                  max={50}
+                  inputMode="numeric"
+                  aria-describedby={`role-${r.name}-hint checkResult`}
+                  value={form.roles[r.name]}
+                  onChange={(e) => {
+                    const roles = { ...form.roles, [r.name]: e.target.value };
+                    setForm((f) => ({ ...f, roles, preset: matchingPreset(roles) }));
+                  }}
+                />
+                <p className="hint col-span-full" id={`role-${r.name}-hint`}>
+                  {String(r.summary)
+                    .replace(/^You are (a |an |the )?/i, "")
+                    .replace(/^\w/, (c) => c.toUpperCase())}
+                </p>
+              </div>
+            ))}
+          </div>
+          <div id="checkResult" aria-live="polite" aria-atomic="true">
+            {checkError ? (
+              <p>{checkError}</p>
+            ) : check ? (
+              <>
+                <p>
+                  <b>{t("players", { n: check.players })}</b>
+                  {check.errors.length ? null : (
+                    <>
+                      {" · "}
+                      <span className="text-ok">{t("setupOk")}</span>
+                    </>
+                  )}
+                </p>
+                {check.errors.length || check.warnings.length ? (
+                  <ul className="my-1.5 pl-5">
+                    {check.errors.map((e: string) => (
+                      <li key={"e" + e} className="error">
+                        {t("problem")}: {e}
+                      </li>
+                    ))}
+                    {check.warnings.map((w: string) => (
+                      <li key={"w" + w}>
+                        {t("warning")}: {w}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("languageLegend")}</legend>
+          <div className={row}>
+            <div className="field">
+              <label htmlFor="language" className="sr-only">
+                {t("languageLegend")}
+              </label>
+              <select id="language" aria-describedby="langHint" value={form.language} onChange={(e) => set("language", e.target.value)}>
+                {opts.languages.map((l: any) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+                <option value="__other">{t("otherOption")}</option>
+              </select>
+            </div>
+            {form.language === "__other" ? (
+              <div className="field min-w-[220px] flex-1">
+                <label htmlFor="languageOther">{t("languageOther")}</label>
+                <input id="languageOther" maxLength={40} value={form.languageOther} onChange={(e) => set("languageOther", e.target.value)} />
+              </div>
+            ) : null}
+          </div>
+          <p className="hint" id="langHint">
+            {lang && lang.moderatorTranslated ? "" : t("moderatorEnglish")}
+          </p>
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("seatsLegend")}</legend>
+          <div className={row}>
+            {num("humanSeats", t("humanSeats"), { max: players, "aria-describedby": "humanHint" })}
+            {num("turnSeconds", t("turnSeconds"))}
+          </div>
+          <p className="hint" id="humanHint">
+            {t("humanSeatsHelp")}
+          </p>
+          {box("autoStart", t("autoStart"))}
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("modelsLegend")}</legend>
+          {models.some((m) => m.models.length) ? null : <p className="hint">{t("noModelsYet")}</p>}
+          <div className={row}>
+            <ModelPicker id="modelAll" label={t("modelAll")} value={form.modelAll} models={models} onChange={(p) => set("modelAll", p)} />
+            <div className="field">
+              <label htmlFor="effort">{t("effort")}</label>
+              <select id="effort" value={form.effort} onChange={(e) => set("effort", e.target.value)}>
+                <option value="">{t("effortDefault")}</option>
+                {["low", "medium", "high", "xhigh", "max"].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {box("nativeThinking", t("nativeThinking"), { "aria-describedby": "nativeThinkingHint" })}
+          <p className="hint" id="nativeThinkingHint">
+            {t("nativeThinkingHint")}
+          </p>
+          {box("perSeat", t("perSeat"), { "aria-controls": "seatList" })}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-4 gap-y-2" id="seatList" hidden={!form.perSeat}>
+            {seats.map((s, i) => (
+              <div key={i}>
+                <ModelPicker
+                  id={`seat${i}`}
+                  label={t("seatN", { n: i + 1 })}
+                  value={s}
+                  models={models}
+                  onChange={(p) => {
+                    const next = [...seats];
+                    next[i] = p;
+                    set("seats", next);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+          {box("shuffle", t("shuffle"))}
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("memoriesLegend")}</legend>
+          <div className={row}>
+            {num("memoryAgents", t("memoryAgents"), { max: 50, "aria-describedby": "memoriesHint" })}
+            {num("memoriesEach", t("memoriesEach"), { max: 50 })}
+          </div>
+          <p className="hint" id="memoriesHint">
+            {t("memoriesHelp", { n: opts.memoryCount || 0 })}
+          </p>
+          {box("reflect", t("reflect"))}
+        </fieldset>
+
+        <details>
+          <summary>{t("rulesLegend")}</summary>
+          {Object.entries(form.rules).map(([k, v]) => {
+            const id = "rule-" + k;
+            const setRule = (x: string | boolean) => set("rules", { ...form.rules, [k]: x });
+            if (opts.ruleChoices[k])
+              return (
+                <div key={k} className="field">
+                  <label htmlFor={id}>{t("rule_" + k)}</label>
+                  <select id={id} value={String(v)} onChange={(e) => setRule(e.target.value)}>
+                    {opts.ruleChoices[k].map((c: string) => (
+                      <option key={c} value={c}>
+                        {t("choice_" + c)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            if (typeof v === "boolean")
+              return (
+                <div key={k} className="field-inline">
+                  <input type="checkbox" id={id} checked={v} onChange={(e) => setRule(e.target.checked)} />
+                  <label htmlFor={id}>{t("rule_" + k)}</label>
+                </div>
+              );
+            return (
+              <div key={k} className="field">
+                <label htmlFor={id}>{t("rule_" + k)}</label>
+                <input id={id} type="number" min={0} inputMode="numeric" value={v} onChange={(e) => setRule(e.target.value)} />
+              </div>
+            );
+          })}
+          {num("seed", t("seed"))}
+        </details>
+
+        <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+          <button className="btn-primary" type="submit" aria-describedby="checkResult">
+            {humans > 0 ? t("createGame") : t("createAndStart")}
+          </button>
+        </div>
+        <p className="error" role="alert">
+          {error}
+        </p>
+      </form>
+    </Section>
+  );
+}
+
+// ---------- current game and rooms ----------
+
+function statusText(g: any) {
+  if (!g) return t("noGame");
+  if (g.status === "lobby") return t("statusLobby", { joined: g.joined.length, humans: g.humanSeats });
+  if (g.status === "running") return t("statusRunning");
+  if (g.reflecting) return t("statusReflecting");
+  return t("statusOver") + (g.error ? " " + g.error : "");
+}
+
+function CurrentGame({ api }: { api: Api }) {
+  const [game, setGame] = useState<any>(undefined);
+  const [rooms, setRooms] = useState<any[]>([]);
+  const [inviteBase, setInviteBase] = useState(location.origin);
+  const last = useRef<string | undefined>(undefined);
+
+  const show = useCallback((g: any) => {
+    const key = JSON.stringify(g);
+    if (last.current !== undefined && key !== last.current) {
+      announce(statusText(g));
+      if (g && g.status === "over") window.dispatchEvent(new Event(g.reflecting ? "werewolf:over" : "werewolf:lessons"));
+    }
+    last.current = key;
+    setGame(g);
+  }, []);
+  const poll = useCallback(async () => {
+    try {
+      show(await api("/api/admin/game"));
+    } catch {}
+    try {
+      setRooms(await api("/api/admin/rooms"));
+    } catch {}
+  }, [api, show]);
+
+  useEffect(() => {
+    fetch("/api/server")
+      .then((r) => r.json())
+      .then((d) => d.inviteBase && setInviteBase(d.inviteBase))
+      .catch(() => {});
+    void poll();
+    const timer = setInterval(poll, 2000);
+    window.addEventListener("werewolf:game", poll);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("werewolf:game", poll);
+    };
+  }, [poll]);
+
+  const g = game;
+  const call = async (path: string, done: string) => {
+    try {
+      const r = await api(path, { room: g.code });
+      announce(done);
+      show(r.game);
+    } catch (e: any) {
+      announce(e.message, true);
+    }
+  };
+  const joinUrl = g ? `${inviteBase}/r/${g.code}` : "";
+  const hostUrl = g ? `${joinUrl}?host=${g.hostKey}` : "";
+  const room = g ? encodeURIComponent(g.code) : "";
+  const stop = () => confirm(t("stopConfirm")) && call("/api/admin/game/stop", t("stopped"));
+  const file = g && g.savedFile ? String(g.savedFile).split("/").pop() : null;
+
+  return (
+    <Section id="game" title={t("gameTitle")}>
+      {g ? (
+        <p>
+          {t("roomTitle", { code: g.code })}
+          {g.spectators ? ` · ${t("watchers", { n: g.spectators })}` : ""}
+        </p>
+      ) : null}
+      {game === undefined ? null : (
+        <p className="my-1.5">
+          <b>{statusText(g)}</b>
+        </p>
+      )}
+      {g && g.status === "lobby" ? (
+        <>
+          <p>{t("joinLink")}:</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="code-link" id="joinUrl">
+              {joinUrl}
+            </code>
+            <button type="button" aria-describedby="joinUrl" onClick={() => copyText(joinUrl, t("copied"))}>
+              {t("copy")}
+            </button>
+          </div>
+          <p>{t("hostLink")}:</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => copyText(hostUrl, t("copied"))}>
+              {t("copy")}
+            </button>{" "}
+            <a href={hostUrl} target="_blank" rel="noopener">
+              {t("openHostPage")}
+            </a>
+          </div>
+          {g.members?.length ? (
+            <p>
+              {t("joined")}:{" "}
+              {g.members
+                .map((m: any) => `${m.name}${m.seat != null ? ` (${t("seatNumber", { n: m.seat })})` : ""}${m.connected ? "" : ` · ${t("offline")}`}`)
+                .join(", ")}
+            </p>
+          ) : null}
+          <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+            <button className="btn-primary" type="button" aria-describedby="startHint" onClick={() => call("/api/admin/game/start", t("gameStarted"))}>
+              {t("startNow")}
+            </button>
+            <button type="button" className="btn-danger" onClick={stop}>
+              {t("stopGame")}
+            </button>
+          </div>
+          <p className="hint" id="startHint">
+            {t("startNowHelp")}
+          </p>
+        </>
+      ) : null}
+      {g && g.status === "running" ? (
+        <>
+          <ul>
+            <li>
+              <a href={`/viewer?live=1&room=${room}`} target="_blank" rel="noopener">
+                {t("watchLive")}
+              </a>
+            </li>
+            <li>
+              <a href={`/r/${room}?spectate`} target="_blank" rel="noopener">
+                {t("watchPublic")}
+              </a>
+            </li>
+          </ul>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+            <button type="button" className="btn-danger" onClick={stop}>
+              {t("stopGame")}
+            </button>
+          </div>
+        </>
+      ) : null}
+      {g && g.status === "over" && file ? (
+        <p>
+          <a href={`/viewer?file=${encodeURIComponent(file)}`} target="_blank" rel="noopener">
+            {t("openReplay")}
+          </a>
+        </p>
+      ) : null}
+
+      <h3 className="mt-4 mb-1 text-base">{t("roomsTitle")}</h3>
+      {rooms.length ? (
+        <table>
+          <caption className="sr-only">{t("roomsTitle")}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("roomCode")}</th>
+              <th scope="col">{t("colStatus")}</th>
+              <th scope="col">{t("colPlayers")}</th>
+              <th scope="col">
+                <span className="sr-only">{t("viewRoom")}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rooms.map((r) => (
+              <tr key={r.code}>
+                <td>
+                  <code>{r.code}</code>
+                </td>
+                <td>{statusText(r)}</td>
+                <td>{r.totalSeats}</td>
+                <td>
+                  {r.current ? (
+                    <span className="text-muted">{t("showing")}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const x = await api("/api/admin/game/select", { room: r.code });
+                          show(x.game);
+                          void poll();
+                        } catch (e: any) {
+                          announce(e.message, true);
+                        }
+                      }}
+                    >
+                      {t("viewRoom")}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-muted">{t("noGame")}</p>
+      )}
+    </Section>
+  );
+}
+
+// ---------- replays ----------
+
+function Replays({ api }: { api: Api }) {
+  const [list, setList] = useState<any[] | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try {
+      setList(await api("/api/games"));
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }, [api]);
+  useEffect(() => {
+    void load();
+    window.addEventListener("werewolf:over", load);
+    window.addEventListener("werewolf:lessons", load);
+    return () => {
+      window.removeEventListener("werewolf:over", load);
+      window.removeEventListener("werewolf:lessons", load);
+    };
+  }, [load]);
+  return (
+    <Section id="replays" title={t("replaysTitle")}>
+      <button type="button" onClick={load}>
+        {t("refresh")}
+      </button>
+      {error ? (
+        <p className="error">{error}</p>
+      ) : list && !list.length ? (
+        <p className="text-muted">{t("noReplays")}</p>
+      ) : list ? (
+        <table>
+          <caption className="sr-only">{t("replaysTitle")}</caption>
+          <thead>
+            <tr>
+              {["colDate", "colWinner", "colDays", "colPlayers", "colLanguage", "colOpen"].map((k) => (
+                <th key={k} scope="col">
+                  {t(k)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((g) => (
+              <tr key={g.file}>
+                <td>{formatDate(g.modified)}</td>
+                <td>{g.winner ? t(g.winner) : "—"}</td>
+                <td>{g.days ?? "—"}</td>
+                <td>{g.players ?? "—"}</td>
+                <td>{g.language ?? "—"}</td>
+                <td>
+                  <a href={`/viewer?file=${encodeURIComponent(g.file)}`} target="_blank" rel="noopener" aria-label={`${t("open")}: ${formatDate(g.modified)}`}>
+                    {t("open")}
+                  </a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </Section>
+  );
+}
+
+// ---------- memories ----------
+
+function Memories({ api, opts }: { api: Api; opts: any }) {
+  const [list, setList] = useState<any[] | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try {
+      setList((await api("/api/admin/memories")).memories);
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }, [api]);
+  useEffect(() => {
+    void load();
+    window.addEventListener("werewolf:lessons", load);
+    return () => window.removeEventListener("werewolf:lessons", load);
+  }, [load]);
+  const act = async (path: string, body: unknown, done: string) => {
+    try {
+      await api(path, body);
+      await load();
+      announce(done);
+      focusSoon("refreshMemories");
+    } catch (e: any) {
+      announce(e.message, true);
+    }
+  };
+  const n = list ? list.length : opts.memoryCount || 0;
+  return (
+    <Section id="memories" title={t("memoriesTitle")}>
+      <p className="hint">{t("memoriesIntro")}</p>
+      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+        <button type="button" id="refreshMemories" onClick={load}>
+          {t("refresh")}
+        </button>
+        <button type="button" className="btn-danger" disabled={!n} onClick={() => confirm(t("clearMemoriesConfirm", { n })) && act("/api/admin/memories/clear", {}, t("memoriesCleared"))}>
+          {t("clearMemories")}
+        </button>
+      </div>
+      {error ? (
+        <p className="error">{error}</p>
+      ) : list && !list.length ? (
+        <p className="text-muted">{t("noMemories")}</p>
+      ) : list ? (
+        <table>
+          <caption className="sr-only">{t("memoriesTitle")}</caption>
+          <thead>
+            <tr>
+              {["colDate", "colModel", "colRole", "colResult", "colLesson"].map((k) => (
+                <th key={k} scope="col">
+                  {t(k)}
+                </th>
+              ))}
+              <th scope="col">
+                <span className="sr-only">{t("deleteMemory")}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((m) => (
+              <tr key={m.id}>
+                <td>{formatDate(m.createdAt)}</td>
+                <td>{m.model}</td>
+                <td>{m.role}</td>
+                <td>
+                  {t(m.won ? "won" : "lost")}
+                  {m.pickedAs === "winner" ? ` (${t("winnersPick")})` : ""}
+                </td>
+                <td className="whitespace-pre-wrap">{m.lesson}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    aria-label={t("deleteMemoryLabel", { date: formatDate(m.createdAt) })}
+                    onClick={() => act("/api/admin/memories/delete", { id: m.id }, t("memoryDeleted"))}
+                  >
+                    {t("deleteMemory")}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </Section>
+  );
+}
+
+// With the dev server (--dev), edits re-render in place and keep the page's state (React Fast Refresh).
+const root = document.getElementById("root")!;
+if (import.meta.hot) (import.meta.hot.data.root ??= createRoot(root)).render(<App />);
+else createRoot(root).render(<App />);
