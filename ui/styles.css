@@ -49,7 +49,10 @@
 
 @layer base {
   html { scroll-behavior: smooth; }
-  body { @apply m-0 bg-bg text-text font-sans text-base leading-normal; }
+  body { @apply m-0 bg-bg text-text font-sans text-base leading-[1.65]; }
+  /* Chinese, Japanese and Korean text reads better with a little more room between lines. */
+  :lang(zh), :lang(ja), :lang(ko) { line-height: 1.85; }
+  p { @apply my-2; }
   select, input, textarea, button {
     @apply font-[inherit] text-text bg-field border border-edge rounded-md px-2.5 py-1.5 min-h-9;
   }
@@ -65,7 +68,7 @@
   fieldset { @apply border border-line rounded-lg px-3.5 pt-2.5 pb-3.5 mb-3.5; }
   legend { @apply font-bold px-1.5; }
   table { @apply w-full border-collapse; }
-  th, td { @apply text-left px-2 py-1.5 border-b border-line; }
+  th, td { @apply text-left px-2.5 py-2.5 border-b border-line align-top; }
   th { @apply text-muted font-semibold; }
   summary { @apply cursor-pointer; }
 }
@@ -80,15 +83,15 @@
   .skip { @apply absolute left-2 -top-16 z-10 rounded-md bg-accent px-3 py-2 font-semibold text-on-accent; }
   .skip:focus { @apply top-2; }
   .panel { @apply bg-panel border border-line rounded-lg px-3.5 py-3; }
-  .panel-title { @apply text-[.95rem] mb-2 text-muted font-bold uppercase tracking-wide; }
+  .panel-title { @apply text-[.95rem] mb-3 text-muted font-bold uppercase tracking-wide; }
   .hint { @apply text-muted text-[.9rem] m-0; }
-  .field { @apply flex flex-col gap-1 my-2; }
-  .field-inline { @apply flex flex-row items-center gap-2 my-2; }
-  .tag { @apply text-xs px-1.5 py-px rounded mr-1.5 border border-current align-[1px]; }
+  .field { @apply flex flex-col gap-1.5 my-3; }
+  .field-inline { @apply flex flex-row items-center gap-2 my-3; }
+  .tag { @apply text-xs px-1.5 py-px rounded mr-2 border border-current align-[1px]; }
   .log { @apply max-h-[65vh] overflow-auto; }
-  .ev { @apply py-0.5 border-b border-dashed border-line whitespace-pre-wrap; }
-  .ev-phase { @apply text-accent font-semibold border-b-0 pt-2.5; }
-  .ev-streaming { @apply border-b-0 border-l-3 border-l-accent pl-2 mt-1.5; }
+  .ev { @apply py-2 border-b border-dashed border-line whitespace-pre-wrap; }
+  .ev-phase { @apply text-accent font-semibold border-b-0 pt-4 pb-1; }
+  .ev-streaming { @apply border-b-0 border-l-3 border-l-accent pl-3 mt-2; }
   .dead { @apply line-through text-muted; }
   .error { @apply text-wolf font-semibold; }
   .caret { @apply text-accent; animation: blink 1s steps(1) infinite; }
@@ -96,14 +99,14 @@
 
   /* A seat's colored icon. Decorative: the name and seat id are always written beside it. */
   .pmark {
-    @apply inline-block size-[1.3em] leading-[1.3em] text-center rounded-full text-[.8em] mr-1 align-[.05em] font-sans;
+    @apply inline-block size-[1.3em] leading-[1.3em] text-center rounded-full text-[.8em] mr-1.5 align-[.05em] font-sans;
     background: var(--pc);
     color: var(--pmfg);
   }
   .pmark.role { @apply text-[.75em]; }
   /* A player mention: a button with the seat's color as its border. */
   .chip {
-    @apply inline min-h-0 px-1.5 mx-px rounded-full text-[.95em] leading-snug bg-transparent border text-text cursor-pointer whitespace-nowrap py-0;
+    @apply inline min-h-0 px-1.5 mx-0.5 rounded-full text-[.95em] leading-snug bg-transparent border text-text cursor-pointer whitespace-nowrap py-0;
     border-color: var(--pc, var(--edge));
   }
   .chip:hover { @apply border-accent; }
