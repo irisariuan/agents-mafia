@@ -410,7 +410,7 @@ function BrainPanel({ brainOf, at, children }: { brainOf: string | null; at: { d
   );
 }
 
-const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "longSpeech", "thinking", "notes", "nativeThinking"];
+const KNOWN_OUTPUT = ["speech", "target", "target2", "action", "raiseHand", "interrupt", "longSpeech", "run", "withdraw", "destruct", "direction", "thinking", "notes", "nativeThinking"];
 const actionName = (a: string) => (a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a);
 
 /** A block of model text that scrolls on its own when it's long. Mentions show as name chips. */
@@ -501,6 +501,11 @@ function DecisionFields({ o, open, usage, gl }: { o: Record<string, unknown>; op
   if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), t(o.raiseHand ? "yes" : "no")]);
   if (typeof o.interrupt === "boolean") rows.push([t("outInterrupt"), t(o.interrupt ? "yes" : "no")]);
   if (typeof o.longSpeech === "boolean") rows.push([t("outLongSpeech"), t(o.longSpeech ? "yes" : "no")]);
+  if (o.target2 !== undefined) rows.push([t("outTarget2"), <Value v={o.target2} gl={gl} />]);
+  if (typeof o.run === "boolean") rows.push([t("outRun"), t(o.run ? "yes" : "no")]);
+  if (typeof o.withdraw === "boolean") rows.push([t("outWithdraw"), t(o.withdraw ? "yes" : "no")]);
+  if (typeof o.destruct === "boolean") rows.push([t("outDestruct"), t(o.destruct ? "yes" : "no")]);
+  if (typeof o.direction === "string") rows.push([t("outDirection"), o.direction === "clockwise" || o.direction === "counterclockwise" ? t(o.direction) : o.direction]);
   // Moves added later (new decision kinds) still show, by their field name.
   for (const [k, v] of Object.entries(o)) {
     if (KNOWN_OUTPUT.includes(k) || SECTIONS.includes(k) || v === undefined || v === "") continue;

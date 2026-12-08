@@ -138,7 +138,7 @@ class Parser {
 }
 
 /** The reply's field names (what the model writes) mapped to the names the brain log uses. */
-const FIELD_NAMES: Record<string, string> = { assessment: "thinking", raise_hand: "raiseHand", long_speech: "longSpeech" };
+const FIELD_NAMES: Record<string, string> = { assessment: "thinking", raise_hand: "raiseHand", long_speech: "longSpeech", second_target: "target2" };
 
 /** A reply in the brain log's shape: assessment becomes thinking, snake_case moves become camelCase. */
 export function replyFields(text: string): { fields: Record<string, unknown>; open: Set<string>; found: boolean } {
