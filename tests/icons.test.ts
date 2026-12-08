@@ -77,8 +77,8 @@ describe("generated icons", () => {
     expect(labelled).toContain('aria-label="Private"');
   });
 
-  test("a dead seat gets the wolf scratch over its icon", () => {
-    const html = renderToStaticMarkup(createElement(MarkWithCross, { id: "P3", dead: true }));
+  test("a seat killed by the wolves gets the wolf scratch over its icon", () => {
+    const html = renderToStaticMarkup(createElement(MarkWithCross, { id: "P3", dead: "wolves" }));
     expect(html.match(new RegExp(ICON_PATHS.scratch.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length).toBe(1);
   });
 });

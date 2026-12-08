@@ -5,6 +5,7 @@ import type { GameEvent } from "../src/engine/types.ts";
 import {
   ConnStatus,
   deadOf,
+  deathsNow,
   speechOrderOf,
   EventLine,
   FailurePrompts,
@@ -1059,6 +1060,7 @@ function Game(props: Ctx) {
   const me = v.me;
   const order = speakOrderOf(v.events);
   const exSheriffs = exSheriffsOf(v.events);
+  const causes = deathsNow(v.events);
   const [notes, setNotes] = useState<string | null>(null);
   const notesValue = notes ?? state.notes ?? "";
   const offline = new Set((state.members || []).filter((m: any) => !m.connected && m.seatId).map((m: any) => m.seatId));
@@ -1099,7 +1101,7 @@ function Game(props: Ctx) {
               {v.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === me.id ? "text-accent" : ""}`}>
                   <OrderTag so={order} id={p.id} speaking={lines.find((l: SpeechChunk) => !l.done && l.channel === "public")?.actor ?? null} />
-                  <MarkWithCross id={p.id} role={knownRole(knows.get(p.id))} dead={!p.alive} />
+                  <MarkWithCross id={p.id} role={knownRole(knows.get(p.id))} dead={!p.alive && (causes.get(p.id) ?? true)} />
                   {p.name} ({p.id}){p.id === me.id ? ` · ${t("you")}` : ""}
                   <KnownTag k={knows.get(p.id)} />
                   <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={exSheriffs} />
@@ -1469,6 +1471,7 @@ function Spectate(props: Ctx) {
   const order = speakOrderOf(events);
   const sheriff = sheriffOf(events);
   const exSheriffs = exSheriffsOf(events);
+  const causes = deathsNow(events);
   return (
     <>
       <RoomBar {...props} />
@@ -1484,7 +1487,7 @@ function Spectate(props: Ctx) {
             {(state.players || []).map((p: any) => (
               <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={p.alive ? "" : "dead"}>
                 <OrderTag so={order} id={p.id} speaking={lines.find((l: SpeechChunk) => !l.done && l.channel === "public")?.actor ?? null} />
-                <MarkWithCross id={p.id} role={knownRole(knows.get(p.id))} dead={!p.alive} />
+                <MarkWithCross id={p.id} role={knownRole(knows.get(p.id))} dead={!p.alive && (causes.get(p.id) ?? true)} />
                 {p.name} ({p.id})
                 <KnownTag k={knows.get(p.id)} />
                 <SheriffMark id={p.id} sheriff={sheriff} ex={exSheriffs} />

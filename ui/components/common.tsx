@@ -169,40 +169,72 @@ export function OrderTag({ so, id, speaking }: { so: SpeakOrder | null; id: stri
 }
 
 /**
- * Who is out as of one line of a game log. Chips inside a log line use this instead of the
- * players' current state, so a replay shows each player alive until the line where they die.
+ * How a player died, as far as the reader of a log knows it. Night deaths are announced without a
+ * cause, so a player sees "night" unless they saw the kill themselves (the wolves' target, which the
+ * Witch is also told, and her poison); the moderator's log has the true cause (night_resolution). Day deaths are public.
  */
-const DeadAsOf = createContext<Set<string> | null>(null);
+export type DeathCause = "wolves" | "poison" | "night" | "heartbreak" | "vote" | "shot" | "duel" | "selfdestruct" | "explode" | "out";
 
-/** Seats a log event takes out of the game. */
-function deathsIn(e: GameEvent): string[] {
-  const d = (e.data ?? {}) as Record<string, unknown>;
-  const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
-  if (e.type === "death") return ids(d.ids);
-  if (e.type === "vote_result") return ids(d.eliminated);
-  if (e.type === "hunter_shot") return ids(d.target);
-  // Roles added later can mark the seats they take out with data.dead.
-  return ids(d.dead);
+/**
+ * Who is out as of one line of a game log, and how they died. Chips inside a log line use this instead
+ * of the players' current state, so a replay shows each player alive until the line where they die.
+ */
+const DeadAsOf = createContext<Map<string, DeathCause> | null>(null);
+
+const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
+
+/** For each event, the seats that are out once it has happened and how they died (keyed by seq). */
+export function deadAsOf(events: GameEvent[]): Map<number, Map<string, DeathCause>> {
+  const out = new Map<number, Map<string, DeathCause>>();
+  let dead = new Map<string, DeathCause>();
+  // What this reader learned about tonight's deaths before dawn.
+  let truth = new Map<string, DeathCause>();
+  let wolfTarget: string | null = null;
+  const poisoned = new Set<string>();
+  for (const e of events) {
+    const d = (e.data ?? {}) as Record<string, unknown>;
+    const now: [string, DeathCause][] = [];
+    if (e.type === "night_resolution") {
+      truth = new Map();
+      for (const x of Array.isArray(d.deaths) ? (d.deaths as { id?: unknown; cause?: unknown }[]) : []) {
+        if (typeof x?.id === "string" && typeof x.cause === "string") truth.set(x.id, x.cause as DeathCause);
+      }
+    } else if (e.type === "wolf_target") wolfTarget = typeof d.target === "string" ? d.target : null;
+    // The Witch is told whom the wolves attacked.
+    else if (e.type === "witch_info" && typeof d.victim === "string") wolfTarget = d.victim;
+    else if (e.type === "witch_action" && d.action === "poison" && typeof d.target === "string") poisoned.add(d.target);
+    else if (e.type === "death") {
+      for (const id of idsOf(d.ids)) now.push([id, truth.get(id) ?? (poisoned.has(id) ? "poison" : id === wolfTarget ? "wolves" : "night")]);
+      truth = new Map();
+      wolfTarget = null;
+      poisoned.clear();
+    } else if (e.type === "vote_result") for (const id of idsOf(d.eliminated)) now.push([id, "vote"]);
+    else if (e.type === "hunter_shot") for (const id of idsOf(d.target)) now.push([id, "shot"]);
+    else if (e.type === "knight_duel") for (const id of idsOf(d.dead)) now.push([id, "duel"]);
+    else if (e.type === "heartbreak") for (const id of idsOf(d.dead ?? d.id)) now.push([id, "heartbreak"]);
+    else if (e.type === "self_destruct") for (const id of idsOf(d.dead)) now.push([id, "selfdestruct"]);
+    else if (e.type === "white_wolf_explode") for (const id of idsOf(d.dead)) now.push([id, id === e.actor ? "selfdestruct" : "explode"]);
+    // Roles added later can mark the seats they take out with data.dead.
+    else for (const id of idsOf(d.dead)) now.push([id, "out"]);
+    const fresh = now.filter(([id]) => !dead.has(id));
+    if (fresh.length) dead = new Map([...dead, ...fresh]);
+    out.set(e.seq, dead);
+  }
+  return out;
 }
 
-const deadCache = new WeakMap<GameEvent[], Map<number, Set<string>>>();
+const deadCache = new WeakMap<GameEvent[], Map<number, Map<string, DeathCause>>>();
 /** deadAsOf, worked out once per event list. */
-export function deadOf(events: GameEvent[]): Map<number, Set<string>> {
+export function deadOf(events: GameEvent[]): Map<number, Map<string, DeathCause>> {
   let m = deadCache.get(events);
   if (!m) deadCache.set(events, (m = deadAsOf(events)));
   return m;
 }
 
-/** For each event, the seats that are out once it has happened (keyed by seq). */
-export function deadAsOf(events: GameEvent[]): Map<number, Set<string>> {
-  const out = new Map<number, Set<string>>();
-  let dead = new Set<string>();
-  for (const e of events) {
-    const now = deathsIn(e);
-    if (now.length) dead = new Set([...dead, ...now]);
-    out.set(e.seq, dead);
-  }
-  return out;
+/** Who is out at the end of these events, and how. */
+export function deathsNow(events: GameEvent[]): Map<string, DeathCause> {
+  const last = events[events.length - 1];
+  return (last && deadOf(events).get(last.seq)) || new Map();
 }
 
 // ---------- seat colors and icons ----------
@@ -281,14 +313,38 @@ export function KnownMarks({ k }: { k: Known }) {
   );
 }
 
-/** A seat's icon, with a wolf scratch over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
-export function MarkWithCross({ id, role, dead }: { id: string; role?: string | null; dead: boolean }) {
+/** The mark drawn over a dead seat's icon, one per cause of death (see DeathCause). */
+export const DEATH_ICONS: Record<DeathCause, IconName> = {
+  wolves: "scratch",
+  poison: "death-poison",
+  night: "death-night",
+  heartbreak: "death-heartbreak",
+  vote: "death-vote",
+  shot: "death-shot",
+  duel: "death-duel",
+  selfdestruct: "term-self_destruct",
+  explode: "death-explode",
+  out: "death-out",
+};
+
+/** "dead", with how they died when the reader knows it (for screen readers and tooltips). */
+export function deathText(cause: DeathCause): string {
+  return cause === "out" ? t("dead") : `${t("dead")} (${t(`death_${cause}`)})`;
+}
+
+/**
+ * A seat's icon, with a mark over its corner once the player is out: claws for a wolf kill, a poison
+ * bottle, a tombstone for a night death of unknown cause, and so on. `dead` is the cause (true when it
+ * isn't known). Decorative, like the icon: say it in words beside it (deathText).
+ */
+export function MarkWithCross({ id, role, dead }: { id: string; role?: string | null; dead: boolean | DeathCause | undefined }) {
+  const cause: DeathCause | null = !dead ? null : dead === true ? "out" : dead;
   return (
     <span className={role && ROLE_ICONS[role] ? "chip-mark role" : "chip-mark"}>
       <PlayerMark id={id} role={role} />
-      {dead ? (
-        <svg className="chip-x" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d={ICON_PATHS.scratch} />
+      {cause ? (
+        <svg className="chip-x" data-cause={cause} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d={ICON_PATHS[DEATH_ICONS[cause]]} />
         </svg>
       ) : null}
     </span>
@@ -345,7 +401,8 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const active = !!ctx.activeId && ctx.activeId === p.id;
   const asOf = useContext(DeadAsOf);
   const known = ctx.players.find((x) => x.id === p.id);
-  const dead = asOf ? asOf.has(p.id) : (p.alive ?? known?.alive) === false;
+  const cause: DeathCause | undefined = asOf ? asOf.get(p.id) : (p.alive ?? known?.alive) === false ? "out" : undefined;
+  const dead = !!cause;
   // Grow the chip in line when its details fit on the rest of its line. When they don't, growing
   // would push the chip onto the next line, away from the pointer, and it would flicker back and
   // forth; then the details float in a small card instead.
@@ -383,8 +440,8 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       aria-label={
         priv
           ? you
-            ? t("privateYou") + (dead ? `, ${t("dead")}` : "")
-            : t("privateFor", { who: `${p.name}, ${p.id}${shownRole ? `, ${roleName(shownRole)}` : ""}${k?.check ? `, ${t(k.check === "bad" ? "checkedBad" : "checkedGood")}` : ""}${dead ? `, ${t("dead")}` : ""}` })
+            ? t("privateYou") + (cause ? `, ${deathText(cause)}` : "")
+            : t("privateFor", { who: `${p.name}, ${p.id}${shownRole ? `, ${roleName(shownRole)}` : ""}${k?.check ? `, ${t(k.check === "bad" ? "checkedBad" : "checkedGood")}` : ""}${cause ? `, ${deathText(cause)}` : ""}` })
           : undefined
       }
       title={title ? t(ctx.chipHint ?? "chipShow", { name: p.name }) : undefined}
@@ -414,7 +471,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       {priv ? (
         <Icon name="lock" className="chip-lock" />
       ) : null}
-      <MarkWithCross id={p.id} role={markRole} dead={dead} />
+      <MarkWithCross id={p.id} role={markRole} dead={cause} />
       {you ? t("you") : p.name}
       {k && !title ? <KnownMarks k={k} /> : null}
       <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={ctx.exSheriffs} />
@@ -439,7 +496,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
           </span>
         </span>
       )}
-      {dead ? <span className="sr-only">, {t("dead")}</span> : null}
+      {cause ? <span className="sr-only">, {deathText(cause)}</span> : null}
       {tip && !title ? <ChipTip at={tip} lang={lang} hint={t(ctx.chipHint ?? "chipShow", { name: p.name })}>{details}</ChipTip> : null}
     </button>
   );
@@ -820,8 +877,8 @@ function speechParts(e: GameEvent, players: Player[] | undefined) {
   return { p, note: head.slice(label.length).replace(/[:：]\s*$/, "").trim(), speech };
 }
 
-/** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a wolf scratch for them. */
-export function EventLine({ e, players, meId, dead, order }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Set<string>; order?: SpeechOrder }) {
+/** One log line. `dead` is who is out as of this line and how (see deadAsOf); chips show a death mark for them. */
+export function EventLine({ e, players, meId, dead, order }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Map<string, DeathCause>; order?: SpeechOrder }) {
   if (dead)
     return (
       <DeadAsOf.Provider value={dead}>

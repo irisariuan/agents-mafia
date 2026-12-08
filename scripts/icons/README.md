@@ -18,3 +18,4 @@ and copy each `out/<name>.svg` path into `ui/lib/icons.ts` (paths there are roun
 | B | term-good_side, term-gods, term-side_kill, term-claim · (unused), role-guard, term-wolf_chat, term-vote_out · term-abstain, term-last_words, term-peaceful_night, term-lovers |
 | C | term-run_for_sheriff, term-withdraw, term-self_destruct, term-no_kill · term-self_knife, person, seat-moon, seat-sun · seat-heart, seat-spade, seat-club, seat-diamond |
 | D | seat-flower, seat-leaf, seat-key, seat-bell · seat-feather, seat-acorn, seat-mushroom, seat-anchor · seat-drop, seat-tree, arrow-down, seat-bolt |
+| E | death-night, death-poison, (unused), death-heartbreak · death-vote, death-duel, death-explode, (unused) · death-out, (unused), (unused), death-shot |
