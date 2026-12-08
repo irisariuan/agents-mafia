@@ -13,7 +13,7 @@ export const DEFAULT_RULES: Rules = {
   wolfChatRounds: 1,
   speechRounds: 1,
   followUps: true,
-  sayTokens: 0,
+  sayTokens: 6,
   maxFollowUpRounds: 5,
   interruptCost: 1,
   longSpeechCost: 1,

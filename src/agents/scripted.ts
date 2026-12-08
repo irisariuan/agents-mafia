@@ -34,7 +34,7 @@ export class ScriptedAgent implements Agent {
         {
           const seer = view.me.role === "seer" && checks.length > 0;
           const raiseHand = this.rng.next() < (seer ? 0.4 : 0.15);
-          const interrupt = raiseHand && !!req.interruptCost && seer && this.rng.next() < 0.5;
+          const interrupt = raiseHand && !!(req.canInterrupt || req.interruptCost) && seer && this.rng.next() < 0.5;
           return { decision: { raiseHand, ...(interrupt ? { interrupt } : {}) } };
         }
       case "interrupt": {

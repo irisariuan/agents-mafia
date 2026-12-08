@@ -32,6 +32,7 @@ import {
   KnownMarks,
   exSheriffsOf,
   SheriffMark,
+  TokensPill,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
@@ -1020,12 +1021,21 @@ function TokensBadge({ st, id }: { st: any; id: string }) {
   if (!st || st.left[id] === undefined) return null;
   return (
     <>
-      {" · "}
-      <span className="text-muted">
-        {t("sayTokensLeft", { n: st.left[id], max: st.max })}
-        {st.next?.[id] !== undefined ? ` · ${t("sayTokensNext", { n: st.next[id] })}` : ""}
-      </span>
+      {" "}
+      <TokensPill st={st} id={id} />
     </>
+  );
+}
+
+/** The player's own say tokens, always in view during a conversation with a token limit. */
+function MySayTokens({ st, id }: { st: any; id: string }) {
+  if (!st || st.left[id] === undefined) return null;
+  const n = st.left[id];
+  const c = st.next?.[id] ?? 1;
+  return (
+    <p className={`mb-1 font-bold ${n < c ? "text-wolf" : ""}`} title={t("sayTokensTip")}>
+      {t(st.channel === "wolves" ? "mySayTokensWolves" : "mySayTokens", { n, max: st.max, c })}
+    </p>
   );
 }
 
@@ -1186,9 +1196,11 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
     setLong(false);
     setPicked([]);
   }, [turnId]);
+  const myTokens = <MySayTokens st={state.view.sayTokens} id={state.view.me.id} />;
   if (!turn)
     return (
       <div className="panel">
+        {myTokens}
         <p className="text-muted">{state.view.me.alive ? t("waitTurn") : t("dead")}</p>
       </div>
     );
@@ -1258,13 +1270,13 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         <p>
           {t("raiseHandHelp")}
           {r.tokensLeft != null ? " " + t("tokensLeft", { n: r.tokensLeft, c: r.speechCost ?? 1 }) : ""}
-          {r.interruptCost ? " " + t("interruptHelp", { n: r.interruptCost }) : ""}
+          {r.interruptCost ? " " + t("interruptHelp", { n: r.interruptCost }) : r.canInterrupt ? " " + t("interruptFreeHelp") : ""}
         </p>
         <div className={choices}>
           <button className="btn-primary" disabled={busy} onClick={() => act({ raise_hand: true })}>
             {t("raiseHand")}
           </button>
-          {r.interruptCost ? (
+          {r.canInterrupt || r.interruptCost ? (
             <button disabled={busy} onClick={() => act({ raise_hand: true, interrupt: true })}>
               {t("interrupt")}
             </button>
@@ -1278,7 +1290,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
   } else if (r.kind === "interrupt") {
     body = (
       <>
-        <p>{t("interruptNowHelp", { n: r.interruptCost, left: r.tokensLeft })}</p>
+        <p>{r.interruptCost ? t("interruptNowHelp", { n: r.interruptCost, left: r.tokensLeft }) : t("interruptNowFreeHelp")}</p>
         <div className={choices}>
           <button disabled={busy} onClick={() => act({ interrupt: true })}>
             {t("interrupt")}
@@ -1402,6 +1414,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
       <h2 id="turnTitle" className="panel-title">
         {t("yourTurn")} {turn.deadline ? <Timer deadline={turn.deadline} /> : null}
       </h2>
+      {myTokens}
       <p id="turnPrompt">{turnPrompt(r)}</p>
       {body}
     </section>

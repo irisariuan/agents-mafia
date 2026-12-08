@@ -54,6 +54,10 @@ interface Conversation {
   spoken: Map<PlayerId, number>;
   /** Extra say tokens the current turn costs on top of the speech itself (an interrupt's surcharge). */
   surcharge: number;
+  /** Follow-up rounds have begun. Without a token limit, interrupts are only offered from then on. */
+  followUp: boolean;
+  /** Without a token limit: who has interrupted in the current follow-up round (one interrupt each per round, so it always ends). */
+  interrupted: Set<PlayerId>;
 }
 
 export interface Agent {
@@ -191,6 +195,12 @@ export interface GameResult {
   brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }>;
   /** Live only: say tokens left in the conversation in progress (moderator view). */
   sayTokens?: SayTokens | null;
+  /**
+   * Say tokens over time (moderator view), for replays: each entry holds the counts from the event
+   * with that seq on, until the next entry. null = no conversation with a token limit in progress.
+   * Set only when the game had a token limit.
+   */
+  sayTokenLog?: { seq: number; tokens: SayTokens | null }[];
   /** Memories from past games that some players started with. Set only when memories were handed out. */
   memoriesGiven?: Record<PlayerId, { id: string; lesson: string }[]>;
   /** Lessons written after the game (added by the host once the game is over). */
@@ -243,6 +253,9 @@ export class Game {
   private brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }> = {};
   /** The conversation in progress (day discussion or wolf chat), for say tokens; null between them. */
   private currentConv: Conversation | null = null;
+  /** Say tokens as they stood after each event that changed them (see GameResult.sayTokenLog). */
+  private tokenLog: { seq: number; tokens: SayTokens | null }[] = [];
+  private lastTokens = "null";
   private failureHandler?: (f: HostFailure) => Promise<FailureChoice>;
   private failureSeq = 0;
   // Private role state
@@ -278,6 +291,15 @@ export class Game {
     this.seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31);
     this.rng = new Rng(this.seed);
     this.t = translator(this.rules.language);
+    // Record say tokens whenever an event finds them changed, so replays can show them at any point.
+    if (this.rules.sayTokens > 0)
+      this.log.onEvent((e) => {
+        const tokens = this.sayTokensFor("moderator");
+        const key = JSON.stringify(tokens);
+        if (key === this.lastTokens) return;
+        this.lastTokens = key;
+        this.tokenLog.push({ seq: e.seq, tokens });
+      });
 
     const deck: RoleName[] = [];
     for (const r of ROLE_NAMES) for (let i = 0; i < (this.roles[r] ?? 0); i++) deck.push(r);
@@ -1174,7 +1196,9 @@ export class Game {
     if (!this.rules.followUps) return;
     const { order, channel, tokens, limited } = conv;
     const visibility = channel === "wolves" ? WOLVES : PUBLIC;
+    conv.followUp = true;
     for (let round = 0; round < this.rules.maxFollowUpRounds; round++) {
+      conv.interrupted.clear();
       const eligible = order.filter((p) => this.present(p) && (!limited || (tokens.get(p.id) ?? 0) >= this.nextCost(conv, p.id)));
       if (!eligible.length) break;
       const answers = await Promise.all(
@@ -1182,7 +1206,8 @@ export class Game {
           const left = limited ? tokens.get(p.id)! : null;
           const next = this.nextCost(conv, p.id);
           const cost = next + this.rules.interruptCost;
-          const canInterrupt = left !== null && this.rules.interruptCost > 0 && left >= cost;
+          // Without a token limit, interrupting is free in follow-up rounds.
+          const canInterrupt = this.rules.interruptCost > 0 && (left === null || left >= cost);
           const d = await this.ask(p.id, {
             kind: "raise_hand",
             day: this.day,
@@ -1194,13 +1219,18 @@ export class Game {
               (left !== null
                 ? ` Your next speech costs ${tokensWord(next)} of your ${left}; each speech costs one more than your last. ${resetText(channel)} Decide whether to spend them now or save them.`
                 : "") +
-              (canInterrupt ? ` Or set "interrupt" to true to spend ${cost} instead and speak before everyone else who asks.` : ""),
+              (canInterrupt
+                ? left !== null
+                  ? ` Or set "interrupt" to true to spend ${cost} instead and speak before everyone else who asks.`
+                  : ` Or set "interrupt" to true to speak before everyone else who asks.`
+                : ""),
             promptKey: channel === "wolves" ? "prompt_raise_hand_wolves" : "prompt_raise_hand_day",
             tokensLeft: left,
             ...(left !== null ? { speechCost: next } : {}),
-            ...(canInterrupt ? { interruptCost: cost } : {}),
+            ...(canInterrupt ? { canInterrupt: true, ...(left !== null ? { interruptCost: cost } : {}) } : {}),
           });
           const interrupt = canInterrupt && d.interrupt === true;
+          if (interrupt) conv.interrupted.add(p.id);
           return { id: p.id, raise: d.raiseHand === true || interrupt, interrupt };
         }),
       );
@@ -1227,7 +1257,16 @@ export class Game {
 
   /** Start a conversation (one day's discussion or one night's wolf chat). Say tokens reset here. */
   private conversation(order: PlayerState[], channel: "day" | "wolves"): Conversation {
-    return (this.currentConv = { order, channel, limited: this.rules.sayTokens > 0, tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])), spoken: new Map(), surcharge: 0 });
+    return (this.currentConv = {
+      order,
+      channel,
+      limited: this.rules.sayTokens > 0,
+      tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])),
+      spoken: new Map(),
+      surcharge: 0,
+      followUp: false,
+      interrupted: new Set(),
+    });
   }
 
   /** What a player's next speech in this conversation costs: 1 for the first, 2 for the second, and so on. */
@@ -1240,23 +1279,26 @@ export class Game {
    * conversation who can afford their next speech plus `interruptCost` tokens is asked (all at once, so it adds one
    * round-trip of latency, not one per player) whether they want to speak next. Those who do
    * pay the cost and speak in seat order; after them, the others get the same chance again.
-   * Only runs when say tokens are limited and interruptCost > 0, so it always ends.
+   * Runs only when interruptCost > 0. With say tokens limited, interrupts cost tokens, so it always
+   * ends. Without a limit, interrupts are free but only offered in follow-up rounds, once per player
+   * per round, so it ends too.
    */
   private async say(conv: Conversation, id: PlayerId, speech: () => Promise<boolean>) {
     // A pass adds nothing to react to, so nobody is asked whether to interrupt it.
     if (!(await speech())) return;
     const extra = this.rules.interruptCost;
-    if (!conv.limited || extra <= 0) return;
+    if (extra <= 0 || (!conv.limited && !conv.followUp)) return;
     const costOf = (pid: PlayerId) => this.nextCost(conv, pid) + extra;
+    const canAfford = (pid: PlayerId) => (conv.limited ? (conv.tokens.get(pid) ?? 0) >= costOf(pid) : !conv.interrupted.has(pid));
     let last = id;
     for (;;) {
       if (this.checkWin()) return;
-      const eligible = conv.order.filter((p) => this.present(p) && p.id !== last && (conv.tokens.get(p.id) ?? 0) >= costOf(p.id));
+      const eligible = conv.order.filter((p) => this.present(p) && p.id !== last && canAfford(p.id));
       if (!eligible.length) return;
       const lastName = this.label(last);
       const answers = await Promise.all(
         eligible.map(async (p) => {
-          const left = conv.tokens.get(p.id)!;
+          const left = conv.limited ? conv.tokens.get(p.id)! : null;
           const cost = costOf(p.id);
           const d = await this.ask(p.id, {
             kind: "interrupt",
@@ -1264,17 +1306,22 @@ export class Game {
             prompt:
               `${lastName} just finished speaking${conv.channel === "wolves" ? " in the wolves' private chat" : ""}. ` +
               "Bring your plan up to date with what was just said: refresh your assessment and notes (claims, suspicions, who you now intend to vote for, your next night action if you have one). " +
-              `Then choose whether to interrupt and speak next, before anyone else. It costs ${tokensWord(cost)} of your ${left} (your next speech's price plus ${extra} for cutting in). ${resetText(conv.channel)} ` +
+              "Then choose whether to interrupt and speak next, before anyone else. " +
+              (left !== null
+                ? `It costs ${tokensWord(cost)} of your ${left} (your next speech's price plus ${extra} for cutting in). ${resetText(conv.channel)} `
+                : "It is free, but you can interrupt only once per follow-up round. ") +
               "Only interrupt if it cannot wait; otherwise set interrupt to false.",
             promptKey: conv.channel === "wolves" ? "prompt_interrupt_wolves" : "prompt_interrupt_day",
             tokensLeft: left,
-            interruptCost: cost,
+            canInterrupt: true,
+            ...(left !== null ? { interruptCost: cost } : {}),
           });
           return d.interrupt === true ? p.id : null;
         }),
       );
       const ids = answers.filter((x): x is PlayerId => x !== null);
       if (!ids.length) return;
+      for (const x of ids) conv.interrupted.add(x);
       this.emit("interrupted", conv.channel === "wolves" ? WOLVES : PUBLIC, this.t("interrupting", { names: ids.map((x) => this.label(x)).join(", ") }), {
         data: { ids, after: last, channel: conv.channel },
       });
@@ -1821,6 +1868,7 @@ export class Game {
       events: this.log.events,
       brains: this.brains,
       ...(this.currentConv?.limited ? { sayTokens: this.sayTokensFor("moderator") } : {}),
+      ...(this.tokenLog.length ? { sayTokenLog: this.tokenLog.map((x) => ({ ...x })) } : {}),
       ...(this.memoriesGiven ? { memoriesGiven: this.memoriesGiven } : {}),
     };
   }

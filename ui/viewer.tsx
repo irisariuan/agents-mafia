@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, deathsNow, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, TokensPill, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, deathsNow, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, TokensPill, type Failure, type SayTokensView } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
@@ -11,6 +11,7 @@ import { OUTPUT_LABELS, OUTPUT_SECTIONS } from "./lib/output-labels.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
 import { replyFields } from "./lib/partial-json.ts";
 import { useSmoothText } from "./lib/smooth.ts";
+import { tokensAt, tokensSeenBy } from "./lib/tokens.ts";
 
 const params = new URLSearchParams(location.search);
 const adminKey = localStorage.getItem("werewolf.admin." + location.host);
@@ -29,12 +30,13 @@ interface Result {
   winner: string;
   days: number;
   seed: number;
-  rules: { language: string };
+  rules: { language: string; showSayTokens?: boolean };
   players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string; sheriff?: boolean; style?: string }[];
   events: GameEvent[];
   brains: Record<string, { notebook: string; entries: BrainEntry[] }>;
   lovers?: [string, string];
-  sayTokens?: { channel: string; max: number; left: Record<string, number>; next?: Record<string, number> } | null;
+  sayTokens?: SayTokensView | null;
+  sayTokenLog?: { seq: number; tokens: SayTokensView | null }[];
 }
 
 function App() {
@@ -221,6 +223,11 @@ function Replay(props: {
   const seer = result.players.find((x) => x.id === seeAs);
   const so = speakOrderOf(upTo);
   const shown = lines.filter((s) => seeAs === "all" || s.channel === "public" || (seer && seer.team === "wolves" && seer.role !== "hidden_wolf"));
+  // Say tokens: live, the counts now; in a replay, as they stood at the line being read (or the end).
+  // Seen as a player, only the counts that player could see.
+  const lastSeq = (shownAt ?? result.events[result.events.length - 1])?.seq ?? -1;
+  const tokensAll = live && !at ? result.sayTokens : tokensAt(result.sayTokenLog, lastSeq);
+  const tokens = tokensSeenBy(tokensAll, seeAs, !!result.rules.showSayTokens);
 
   // Announce new log lines (live), for the selected view.
   const seen = useRef(0);
@@ -298,7 +305,6 @@ function Replay(props: {
           </h2>
           <ul className="players-list -mx-1.5 my-0 list-none p-1.5" tabIndex={0} aria-labelledby="rolesTitle">
             {players.map((p) => {
-              const st = result.sayTokens;
               return (
                 <li key={p.id} className="my-1">
                   <button
@@ -320,7 +326,7 @@ function Replay(props: {
                     <span className="text-muted">
                       <span title={p.agent}>{shortModel(p.agent)}</span>
                     </span>
-                    {at ? null : <TokensPill st={st} id={p.id} />}{" "}
+                    <TokensPill st={tokens} id={p.id} />{" "}
                     <span className="text-[.85rem] text-accent">{decidingText(p.id)}</span>
                   </button>
                 </li>

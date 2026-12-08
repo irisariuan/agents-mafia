@@ -69,7 +69,7 @@ export interface Rules {
   showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */
   longSpeechCost: number;
-  /** Extra say tokens an interrupt costs on top of the speech's own cost. 0 = no interrupts. Needs sayTokens > 0. */
+  /** Extra say tokens an interrupt costs on top of the speech's own cost. 0 = no interrupts. With sayTokens 0, interrupts are free but only offered in follow-up rounds, once per player per round. */
   interruptCost: number;
   /** Max characters per speech; longer speeches are cut. */
   maxSpeechChars: number;
@@ -209,7 +209,9 @@ export interface DecisionRequest {
   maxChars?: number;
   /** Speech requests: extra say tokens a long speech (double maxChars) costs, when this player can afford it. */
   longSpeechCost?: number;
-  /** Say tokens an interrupt would cost in all (next speech + surcharge), when this player can afford one; otherwise absent. */
+  /** The player may interrupt now (raise_hand: skip the queue; interrupt: speak next). */
+  canInterrupt?: boolean;
+  /** With say tokens limited: what an interrupt would cost in all (next speech + surcharge). Absent when interrupting is free or not offered. */
   interruptCost?: number;
   /** Speech requests: the player may pass (say nothing this turn). */
   canPass?: boolean;
