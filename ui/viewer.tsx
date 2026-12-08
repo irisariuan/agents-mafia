@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { Badge, deadOf, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, TokensPill, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, deathsNow, speechOrderOf, Icon, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, TokensPill, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf } from "../src/engine/knowledge.ts";
@@ -194,13 +194,15 @@ function Replay(props: {
   const { result, seeAs, brainOf, setBrainOf, over, lines, drafts } = props;
   const gl = langTag(result.rules.language);
   const events = result.events.filter((e) => visibleTo(result, e, seeAs));
-  const dead = deadOf(result.events);
+  // Deaths as this reader knows them: a player's view shows only the causes that player saw.
+  const dead = deadOf(events);
   // A replay follows the log: the line being read sets who is alive, who holds the badge, who an AI
   // plays for, and which day the brain panel shows. Live games (and the end of a replay) show now.
   const [cursor, setCursor] = useState<number | null>(null);
   const at = !live && cursor !== null && cursor < events.length - 1 ? events[cursor] : undefined;
   const upTo = at ? result.events.filter((e) => e.seq <= at.seq) : result.events;
   const deadNow = at ? dead.get(at.seq) : undefined;
+  const causes = deadNow ?? deathsNow(events);
   const sheriffId = sheriffOf(upTo);
   const exSheriffs = exSheriffsOf(upTo);
   // Seen as a player, chips show only what that player had learned by this point of the log.
@@ -306,7 +308,7 @@ function Replay(props: {
                     onClick={() => setBrainOf(p.id)}
                   >
                     <OrderTag so={so} id={p.id} speaking={live ? (lines.find((l) => !l.done && l.channel === "public")?.actor ?? null) : null} />
-                    <MarkWithCross id={p.id} role={p.role} dead={!p.alive} />
+                    <MarkWithCross id={p.id} role={p.role} dead={!p.alive && (causes.get(p.id) ?? true)} />
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
                       {p.name} ({p.id}) · <span title={roleDesc(p.role)}>{roleName(p.role)}</span>
                     </span>
