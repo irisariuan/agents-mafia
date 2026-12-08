@@ -305,6 +305,8 @@ export class Room {
           this.reflecting = true;
           this.changed();
           try {
+            // Another process (the admin app, another game) may have changed the file since this room began.
+            await this.opts.memory.store.reload();
             result.reflections = await collectReflections(game, result, this.opts.memory.store);
             await save();
           } finally {
@@ -387,6 +389,18 @@ export class Room {
       players: r.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, alive: p.alive })),
       events: r.events.filter((e) => e.visibility.kind === "public"),
       sayTokens: this.game.sayTokensFor("public"),
+    };
+  }
+
+  /** The room's own facts: its lobby, plus what the server needs to list and expire it. */
+  info(): RoomInfo {
+    return {
+      ...this.lobby(),
+      hostKey: this.hostKey,
+      savedFile: this.savedFile ?? null,
+      createdAt: this.createdAt,
+      endedAt: this.endedAt ?? null,
+      lastActivity: this.lastActivity,
     };
   }
 
@@ -636,6 +650,170 @@ export class Room {
   }
 }
 
+/** A room's own facts, for the server and the admin app. */
+export type RoomInfo = ReturnType<Room["lobby"]> & {
+  hostKey: string;
+  savedFile: string | null;
+  createdAt: number;
+  endedAt: number | null;
+  lastActivity: number;
+};
+
+/** One request to a room: what a route needs, without the URL. */
+export interface RoomCall {
+  method: string;
+  /** The part after /api/rooms/CODE/ ("" for the room itself). Names starting with "_" are server-only. */
+  sub: string;
+  headers?: Headers;
+  query?: URLSearchParams;
+  body?: Record<string, unknown>;
+  signal?: AbortSignal;
+  /** Sent by this server itself (admin app, room list, shutdown), never straight from a browser. */
+  trusted?: boolean;
+}
+
+/**
+ * Every room route, in one place. Rooms in this process call it directly; game worker processes
+ * (src/worker.ts) call it for the requests the web server passes on to them.
+ */
+export function roomCall(room: Room, c: RoomCall): Response {
+  try {
+    const headers = c.headers ?? new Headers();
+    const body = c.body ?? {};
+    const token = headers.get("x-player-token");
+    const isHost = headers.get("x-host-key") === room.hostKey;
+    const host = () => {
+      if (!isHost) throw new HttpError(403, "Only the host can do that.");
+    };
+    if (c.sub.startsWith("_") && !c.trusted) throw new HttpError(404, "Not found");
+    switch (`${c.method} ${c.sub}`) {
+      case "GET ":
+        return json({ ...room.lobby(), isHost, ...room.hostExtras(isHost) });
+      case "POST join":
+        return json(room.join(body.name, body.seat));
+      case "POST seat":
+        return json(room.claimSeat(token, body.seat));
+      case "POST leave":
+        return json(room.leave(token));
+      case "GET state":
+        return json({ ...room.state(token), isHost, ...room.hostExtras(isHost) });
+      case "POST act":
+        return json(room.act(token, body.turnId, body.decision));
+      case "GET spectate":
+        return json({ ...room.spectate(headers.get("x-spectator-id")), isHost, ...room.hostExtras(isHost) });
+      case "GET stream": {
+        const spectatorId = headers.get("x-spectator-id");
+        const mode: WatchMode = token
+          ? { kind: "player", token }
+          : c.query?.has("spectate")
+            ? { kind: "spectator", id: spectatorId && /^[\w-]{8,64}$/.test(spectatorId) ? spectatorId : undefined }
+            : { kind: "lobby" };
+        return room.stream(mode, c.signal, isHost);
+      }
+      case "POST settings":
+        host();
+        return json(room.configure(body));
+      case "POST kick":
+        host();
+        return json(room.kick(body.member));
+      case "POST start":
+        host();
+        room.start(body.language);
+        return json({ ok: true });
+      case "POST stop":
+        host();
+        room.stop();
+        return json({ ok: true });
+      case "POST failure":
+        host();
+        return json(room.answerFailure(body.id, body.choice));
+      // ---- server-only ----
+      case "GET _info":
+        return json(room.info());
+      case "GET _moderate":
+        return json(room.moderate());
+      case "GET _watch":
+        return room.stream({ kind: "moderator" }, c.signal);
+      case "POST _start":
+        room.start(body.language);
+        return json({ ok: true });
+      case "POST _stop":
+        room.stop();
+        return json({ ok: true });
+      case "POST _failure":
+        return json(room.answerFailure(body.id, body.choice));
+      case "POST _close":
+        room.stop();
+        room.closeStreams();
+        return json({ ok: true });
+    }
+    throw new HttpError(404, "Not found");
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
+/** Reads a JSON request body, with a size limit. */
+export async function readBody(req: Request): Promise<Record<string, unknown>> {
+  if (req.method !== "POST") return {};
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) throw new HttpError(413, "Request too large.");
+  const text = await req.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
+  let body: unknown;
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    throw new HttpError(400, "Bad JSON.");
+  }
+  return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+}
+
+/**
+ * A room as the web server sees it: either a Room in this process, or a game worker process that
+ * runs one (see src/workers.ts). Everything goes through call(), so both work the same way.
+ */
+export interface RoomHandle {
+  readonly code: string;
+  readonly hostKey: string;
+  readonly createdAt: number;
+  /** The worker's process id; undefined for a room in this process. */
+  readonly pid?: number;
+  call(c: RoomCall): Promise<Response>;
+}
+
+class LocalRoom implements RoomHandle {
+  constructor(readonly room: Room) {}
+  get code() {
+    return this.room.code;
+  }
+  get hostKey() {
+    return this.room.hostKey;
+  }
+  get createdAt() {
+    return this.room.createdAt;
+  }
+  async call(c: RoomCall) {
+    return roomCall(this.room, c);
+  }
+}
+
+/** Sends a server-only request to a room and reads the JSON answer, turning errors into HttpError. */
+export async function callJson<T = any>(h: RoomHandle, method: string, sub: string, body?: Record<string, unknown>): Promise<T> {
+  const res = await h.call({ method, sub, body, trusted: true });
+  const data = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) throw new HttpError(res.status, data?.error ?? `Room request failed (${res.status}).`);
+  return data as T;
+}
+
+export interface WorkerSettings {
+  /** Folder for the workers' sockets, keys and logs. Created with owner-only access. */
+  runDir: string;
+  /** How long a finished room, or an untouched lobby, stays open (ms). */
+  ttlMs?: number;
+  /** A worker that hears nothing from any web server for this long closes once its game isn't running (ms). */
+  orphanMs?: number;
+}
+
 export interface RoomServerOptions {
   /** Config for rooms people create from the home page (providers, models, defaults). */
   config?: GameConfig;
@@ -653,15 +831,23 @@ export interface RoomServerOptions {
   lanUrls?: string[];
   /** Memory settings for rooms people create from the start page. */
   memory?: RoomMemory;
+  /**
+   * Run each room's game in its own process. Games then keep running when this server restarts,
+   * and a new server on the same runDir picks them up again (see attach()).
+   */
+  workers?: WorkerSettings;
 }
 
 /** How long a finished room, or a lobby nobody touches, stays around. */
-const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+export const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_BODY = 64 * 1024;
+/** How often the server checks on its worker processes. Each check also tells them a server is still there. */
+const CHECK_MS = 30_000;
 
 export class RoomServer {
   readonly createKey: string;
-  private rooms = new Map<string, Room>();
+  private rooms = new Map<string, RoomHandle>();
+  private checkTimer?: ReturnType<typeof setInterval>;
 
   constructor(private opts: RoomServerOptions = {}) {
     this.createKey = opts.createKey ?? randomBytes(12).toString("hex");
@@ -671,27 +857,87 @@ export class RoomServer {
     return this.rooms.size;
   }
 
+  get usesWorkers() {
+    return !!this.opts.workers;
+  }
+
+  /** A room in this process (tests and in-process servers). Rooms in worker processes are reached with handle(). */
   get(code: unknown): Room | undefined {
+    const h = this.rooms.get(normalizeCode(code));
+    return h instanceof LocalRoom ? h.room : undefined;
+  }
+
+  roomHandle(code: unknown): RoomHandle | undefined {
     return this.rooms.get(normalizeCode(code));
   }
 
-  list(): Room[] {
+  handles(): RoomHandle[] {
     return [...this.rooms.values()];
   }
 
-  /** Create a room from code (the CLI and the admin app use this). */
-  create(opts: Omit<RoomOptions, "code" | "outDir"> & { code?: string }): Room {
+  /** Rooms in this process. */
+  list(): Room[] {
+    return this.handles().flatMap((h) => (h instanceof LocalRoom ? [h.room] : []));
+  }
+
+  private newCode(code?: string) {
     this.sweep();
     if (this.rooms.size >= (this.opts.maxRooms ?? 50)) throw new HttpError(503, "This server has too many rooms open. Try again later.");
-    let code = opts.code;
     while (!code || this.rooms.has(code)) code = newRoomCode();
-    const room = new Room({ ...opts, code, outDir: this.opts.outDir });
-    this.rooms.set(room.code, room);
+    return code;
+  }
+
+  /** Create a room in this process. */
+  create(opts: Omit<RoomOptions, "code" | "outDir"> & { code?: string }): Room {
+    const room = new Room({ ...opts, code: this.newCode(opts.code), outDir: this.opts.outDir });
+    this.rooms.set(room.code, new LocalRoom(room));
     return room;
   }
 
+  /** Create a room: in its own worker process when this server uses them, else in this process. */
+  async open(opts: Omit<RoomOptions, "code" | "outDir"> & { code?: string }): Promise<RoomHandle> {
+    if (!this.opts.workers) return this.roomHandle(this.create(opts).code)!;
+    const code = this.newCode(opts.code);
+    // Check the settings here, so mistakes come back as a plain error instead of a failed process.
+    new Room({ ...opts, code });
+    const { spawnWorker } = await import("./workers.ts");
+    const h = await spawnWorker(this.opts.workers, { ...opts, code, outDir: this.opts.outDir }, () => this.rooms.delete(code));
+    this.rooms.set(code, h);
+    return h;
+  }
+
+  /**
+   * Pick up the game workers a previous server on the same runDir left running: their rooms, seats,
+   * tokens and turns are all still there. Then keep checking on them. Does nothing without workers.
+   */
+  async attach(): Promise<number> {
+    if (!this.opts.workers) return 0;
+    const { findWorkers } = await import("./workers.ts");
+    const found = await findWorkers(this.opts.workers, (code) => this.rooms.delete(code));
+    for (const h of found) if (!this.rooms.has(h.code)) this.rooms.set(h.code, h);
+    clearInterval(this.checkTimer);
+    this.checkTimer = setInterval(() => void this.check(), CHECK_MS);
+    this.checkTimer.unref?.();
+    return found.length;
+  }
+
+  /** Ask each worker how it is. Workers that are gone are dropped; the rest know a server is still there. */
+  async check() {
+    await Promise.all(
+      this.handles()
+        .filter((h) => !(h instanceof LocalRoom))
+        .map((h) => callJson(h, "GET", "_info").catch(() => {})),
+    );
+  }
+
+  /** Stop checking on workers, and leave them running for the next server (tests, restarts). */
+  detach() {
+    clearInterval(this.checkTimer);
+    this.checkTimer = undefined;
+  }
+
   /** Room created by a person from the home page. */
-  private createFromRequest(body: Record<string, unknown>) {
+  private async createFromRequest(body: Record<string, unknown>) {
     if (!this.opts.open && body.createKey !== this.createKey) throw new HttpError(403, "Creating rooms on this server needs the create link from whoever runs it.");
     const preset = String(body.preset ?? "");
     if (!PRESETS[preset]) throw new HttpError(400, `Pick a table size: ${Object.keys(PRESETS).join(", ")}.`);
@@ -700,7 +946,7 @@ export class RoomServer {
     const turn = body.turnSeconds === undefined ? 300 : Math.trunc(Number(body.turnSeconds));
     if (!Number.isFinite(turn) || turn < 0 || turn > 3600) throw new HttpError(400, "Seconds per move must be from 0 (no limit) to 3600.");
     const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 40) : "en";
-    const room = this.create({
+    const room = await this.open({
       config: { ...(this.opts.config ?? {}), preset, roles: undefined },
       overrides: { ...(this.opts.overrides ?? {}), preset, language },
       humanSeats,
@@ -711,20 +957,21 @@ export class RoomServer {
     const out: { code: string; hostKey: string; token?: string; id?: string } = { code: room.code, hostKey: room.hostKey };
     if (typeof body.name === "string" && body.name.trim()) {
       try {
-        Object.assign(out, room.join(body.name));
+        Object.assign(out, await callJson(room, "POST", "join", { name: body.name }));
       } catch (e) {
-        this.rooms.delete(room.code);
+        await this.remove(room.code);
         throw e;
       }
     }
     return out;
   }
 
-  /** Drop finished rooms and abandoned lobbies. Running games are never dropped. */
+  /** Drop finished rooms and abandoned lobbies in this process. Running games are never dropped. Workers do this themselves. */
   sweep(now = Date.now()) {
-    for (const [code, r] of this.rooms) {
-      const stale = r.status === "over" ? now - (r.endedAt ?? r.lastActivity) > ROOM_TTL_MS : r.status === "lobby" && now - r.lastActivity > ROOM_TTL_MS;
-      if (stale) {
+    for (const [code, h] of this.rooms) {
+      if (!(h instanceof LocalRoom)) continue;
+      const r = h.room;
+      if (isStale(r.info(), now)) {
         r.shutdown();
         r.closeStreams();
         this.rooms.delete(code);
@@ -732,11 +979,12 @@ export class RoomServer {
     }
   }
 
-  remove(code: string) {
-    const r = this.rooms.get(code);
-    r?.stop();
-    r?.closeStreams();
+  /** Close a room: stop its game, end its streams, and (for a worker) end the process. */
+  async remove(code: string) {
+    const h = this.rooms.get(code);
+    if (!h) return;
     this.rooms.delete(code);
+    await h.call({ method: "POST", sub: "_close", trusted: true }).catch(() => {});
   }
 
   /** Base URL for invite links, as seen from the request. */
@@ -757,7 +1005,7 @@ export class RoomServer {
     };
   }
 
-  private room(code: string): Room {
+  private room(code: string): RoomHandle {
     const r = this.rooms.get(code);
     if (!r) throw new HttpError(404, "No room with that code. Check the code, or the room may have closed.");
     return r;
@@ -769,71 +1017,13 @@ export class RoomServer {
     const path = url.pathname;
     if (path !== "/api/server" && !path.startsWith("/api/rooms")) return null;
     try {
-      let body: Record<string, unknown> = {};
-      if (req.method === "POST") {
-        if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) throw new HttpError(413, "Request too large.");
-        const text = await req.text();
-        if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
-        try {
-          body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-        } catch {
-          throw new HttpError(400, "Bad JSON.");
-        }
-        if (!body || typeof body !== "object") body = {};
-      }
+      const body = await readBody(req);
       if (req.method === "GET" && path === "/api/server") return json(this.serverInfo(req));
-      if (req.method === "POST" && path === "/api/rooms") return json(this.createFromRequest(body));
+      if (req.method === "POST" && path === "/api/rooms") return json(await this.createFromRequest(body));
       const m = path.match(/^\/api\/rooms\/([A-Za-z0-9]{1,12})(?:\/([a-z]+))?$/);
       if (!m) throw new HttpError(404, "Not found");
       const room = this.room(normalizeCode(m[1]));
-      const token = req.headers.get("x-player-token");
-      const isHost = req.headers.get("x-host-key") === room.hostKey;
-      const host = () => {
-        if (!isHost) throw new HttpError(403, "Only the host can do that.");
-      };
-      switch (`${req.method} ${m[2] ?? ""}`) {
-        case "GET ":
-          return json({ ...room.lobby(), isHost, ...room.hostExtras(isHost) });
-        case "POST join":
-          return json(room.join(body.name, body.seat));
-        case "POST seat":
-          return json(room.claimSeat(token, body.seat));
-        case "POST leave":
-          return json(room.leave(token));
-        case "GET state":
-          return json({ ...room.state(token), isHost, ...room.hostExtras(isHost) });
-        case "POST act":
-          return json(room.act(token, body.turnId, body.decision));
-        case "GET spectate":
-          return json({ ...room.spectate(req.headers.get("x-spectator-id")), isHost, ...room.hostExtras(isHost) });
-        case "GET stream": {
-          const spectatorId = req.headers.get("x-spectator-id");
-          const mode: WatchMode = token
-            ? { kind: "player", token }
-            : url.searchParams.has("spectate")
-              ? { kind: "spectator", id: spectatorId && /^[\w-]{8,64}$/.test(spectatorId) ? spectatorId : undefined }
-              : { kind: "lobby" };
-          return room.stream(mode, req.signal, isHost);
-        }
-        case "POST settings":
-          host();
-          return json(room.configure(body));
-        case "POST kick":
-          host();
-          return json(room.kick(body.member));
-        case "POST start":
-          host();
-          room.start(body.language);
-          return json({ ok: true });
-        case "POST stop":
-          host();
-          room.stop();
-          return json({ ok: true });
-        case "POST failure":
-          host();
-          return json(room.answerFailure(body.id, body.choice));
-      }
-      throw new HttpError(404, "Not found");
+      return await room.call({ method: req.method, sub: m[2] ?? "", headers: req.headers, query: url.searchParams, body, signal: req.signal });
     } catch (e) {
       return errorResponse(e);
     }
@@ -848,9 +1038,27 @@ export class RoomServer {
     return new Response("Not found", { status: 404 });
   }
 
-  shutdown() {
-    for (const r of this.rooms.values()) r.shutdown();
+  /** Close every room, worker processes included. To restart without closing games, use detach() and exit instead. */
+  async shutdown() {
+    this.detach();
+    const all = this.handles();
+    this.rooms.clear();
+    await Promise.all(
+      all.map((h) => {
+        if (h instanceof LocalRoom) {
+          h.room.shutdown();
+          return;
+        }
+        return h.call({ method: "POST", sub: "_close", trusted: true }).catch(() => {});
+      }),
+    );
   }
+}
+
+/** A finished room, or a lobby nobody has touched, past its time. Running games are never stale. */
+export function isStale(r: Pick<RoomInfo, "status" | "endedAt" | "lastActivity">, now = Date.now(), ttl = ROOM_TTL_MS): boolean {
+  if (r.status === "over") return now - (r.endedAt ?? r.lastActivity) > ttl;
+  return r.status === "lobby" && now - r.lastActivity > ttl;
 }
 
 export class HttpError extends Error {

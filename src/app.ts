@@ -10,7 +10,7 @@ import type { RoleCounts, Rules } from "./engine/types.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
 import { DEFAULT_MEMORIES_EACH, MemoryStore } from "./memory.ts";
-import { HttpError, Room, RoomServer, json } from "./server.ts";
+import { HttpError, RoomServer, callJson, json, type RoomHandle, type RoomInfo, type WorkerSettings } from "./server.ts";
 import type { GameConfig, PlayerConfig } from "./setup.ts";
 
 export interface AppOptions {
@@ -26,6 +26,15 @@ export interface AppOptions {
   lanUrls?: string[];
   /** File where experience memories are kept. null keeps them in memory only (tests). */
   memoryPath?: string | null;
+  /** Run each game in its own process, so games outlive a restart of this server (see src/workers.ts). */
+  workers?: WorkerSettings;
+}
+
+/** What the dev runner (src/dev.ts) keeps for this app between restarts: keys typed in the browser and fetched model lists. */
+export interface AppState {
+  providers: Record<string, ProviderConfig>;
+  custom: string[];
+  models: Record<string, { models: ModelInfo[]; error?: string; at: number }>;
 }
 
 interface Saved {
@@ -53,17 +62,37 @@ export class AppServer {
     this.providers = structuredClone({ ...DEFAULT_PROVIDERS, ...(opts.config?.providers ?? {}) });
     for (const name of Object.keys(opts.config?.providers ?? {})) if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
     // People can't create rooms here on their own: rooms spend the admin's API keys, so only the admin makes them.
-    this.rooms = new RoomServer({ outDir: this.outDir, publicUrl: opts.publicUrl, lanUrls: opts.lanUrls });
+    this.rooms = new RoomServer({ outDir: this.outDir, publicUrl: opts.publicUrl, lanUrls: opts.lanUrls, workers: opts.workers });
   }
 
-  private room(code?: unknown): Room | undefined {
-    if (typeof code === "string" && code) return this.rooms.get(code);
-    return this.current ? this.rooms.get(this.current) : undefined;
+  private room(code?: unknown): RoomHandle | undefined {
+    if (typeof code === "string" && code) return this.rooms.roomHandle(code);
+    return this.current ? this.rooms.roomHandle(this.current) : undefined;
+  }
+
+  /** Called when keys, providers or model lists change (the dev runner keeps them across restarts). */
+  onStateChange?: (state: AppState) => void;
+
+  exportState(): AppState {
+    return structuredClone({ providers: this.providers, custom: [...this.custom], models: this.models });
+  }
+
+  importState(s: AppState) {
+    if (!s || typeof s !== "object" || !s.providers) return;
+    this.providers = structuredClone(s.providers);
+    this.custom = new Set(s.custom ?? []);
+    this.models = structuredClone(s.models ?? {});
+  }
+
+  private stateChanged() {
+    this.onStateChange?.(this.exportState());
   }
 
   /** Load remembered keys and providers from savePath, if it exists. */
   async load(): Promise<void> {
     await this.memories.load();
+    // Games a previous run of this server left running (with workers) are picked up again.
+    if (await this.rooms.attach()) this.current = this.rooms.handles().sort((a, b) => b.createdAt - a.createdAt)[0]?.code;
     if (!this.opts.savePath) return;
     const f = Bun.file(this.opts.savePath);
     if (!(await f.exists())) return;
@@ -114,7 +143,8 @@ export class AppServer {
     }));
   }
 
-  options() {
+  async options() {
+    await this.memories.reload().catch(() => {});
     return {
       presets: Object.entries(PRESETS).map(([key, p]) => ({ key, ...p })),
       roles: ROLE_NAMES.map((r) => ({ name: r, team: ROLES[r].team, power: ROLES[r].power, summary: ROLES[r].summary })),
@@ -125,7 +155,7 @@ export class AppServer {
       defaultModel: this.opts.config?.defaultModel ?? null,
       memoryCount: this.memories.size,
       memoriesEachDefault: DEFAULT_MEMORIES_EACH,
-      game: this.gameSummary(),
+      game: await this.gameSummary(),
     };
   }
 
@@ -138,6 +168,7 @@ export class AppServer {
       delete this.models[name];
       this.custom.delete(name);
       await this.save();
+      this.stateChanged();
       return { ok: true };
     }
     let c = this.providers[name];
@@ -160,6 +191,7 @@ export class AppServer {
     }
     if (typeof body.remember === "boolean") c.remember = body.remember || undefined;
     await this.save();
+    this.stateChanged();
     return { ok: true, providers: this.providerList() };
   }
 
@@ -169,6 +201,7 @@ export class AppServer {
     for (const n of names) if (!this.providers[n]) throw new HttpError(400, `Unknown provider "${n}".`);
     const results = await reg.discover(names);
     for (const r of results) this.models[r.provider] = { models: r.models, error: r.error, at: Date.now() };
+    this.stateChanged();
     return this.modelList();
   }
 
@@ -183,8 +216,8 @@ export class AppServer {
     return { players: totalPlayers(roles), errors, warnings: errors.length ? [] : balanceWarnings(roles, rules) };
   }
 
-  private summary(room: Room) {
-    const l = room.lobby();
+  private async summary(room: RoomHandle) {
+    const l = await callJson<RoomInfo>(room, "GET", "_info");
     return {
       code: room.code,
       status: l.status,
@@ -197,24 +230,25 @@ export class AppServer {
       reflecting: l.reflecting,
       error: l.error ?? null,
       hostKey: room.hostKey,
-      savedFile: room.savedFile ?? null,
+      savedFile: l.savedFile,
       createdAt: room.createdAt,
+      pid: room.pid ?? null,
     };
   }
 
-  private gameSummary(code?: unknown) {
+  private async gameSummary(code?: unknown) {
     const room = this.room(code);
-    return room ? this.summary(room) : null;
+    return room ? this.summary(room).catch(() => null) : null;
   }
 
-  roomList() {
-    return this.rooms
-      .list()
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .map((r) => ({ ...this.summary(r), current: r.code === this.current }));
+  async roomList() {
+    const all = this.rooms.handles().sort((a, b) => b.createdAt - a.createdAt);
+    // A room whose process just ended is left out rather than failing the whole list.
+    const rows = await Promise.all(all.map((r) => this.summary(r).then((s) => ({ ...s, current: r.code === this.current }), () => null)));
+    return rows.filter((r) => r !== null);
   }
 
-  createGame(body: Record<string, unknown>) {
+  async createGame(body: Record<string, unknown>) {
     const roles = parseRoles(body.roles);
     const errors = validateSetup(roles);
     if (errors.length) throw new HttpError(400, errors.join(" "));
@@ -265,7 +299,7 @@ export class AppServer {
       defaultModel: seats.find((x) => x.model)?.model,
       shuffleSeats: body.shuffleSeats !== false,
     };
-    const room = this.rooms.create({
+    const room = await this.rooms.open({
       config,
       overrides: { language, seed },
       humanSeats,
@@ -275,8 +309,8 @@ export class AppServer {
       memory: { store: this.memories, settings: memorySettings, reflect: body.reflect !== false },
     });
     this.current = room.code;
-    if (humanSeats === 0) room.start();
-    return { ok: true, game: this.summary(room) };
+    if (humanSeats === 0) await callJson(room, "POST", "_start");
+    return { ok: true, game: await this.summary(room) };
   }
 
   async listGames() {
@@ -320,7 +354,7 @@ export class AppServer {
         }
         switch (`${req.method} ${path}`) {
           case "GET /api/admin/options":
-            return json(this.options());
+            return json(await this.options());
           case "POST /api/admin/provider":
             return json(await this.setProvider(body));
           case "POST /api/admin/models":
@@ -330,53 +364,57 @@ export class AppServer {
           case "POST /api/admin/check":
             return json(this.check(body));
           case "POST /api/admin/game":
-            return json(this.createGame(body));
+            return json(await this.createGame(body));
           case "GET /api/admin/game":
-            return json(this.gameSummary(url.searchParams.get("room")));
+            return json(await this.gameSummary(url.searchParams.get("room")));
           case "GET /api/admin/rooms":
-            return json(this.roomList());
+            return json(await this.roomList());
           case "POST /api/admin/game/select": {
             const room = this.room(body.room);
             if (!room) throw new HttpError(404, "No such room.");
             this.current = room.code;
-            return json({ ok: true, game: this.summary(room) });
+            return json({ ok: true, game: await this.summary(room) });
           }
           case "POST /api/admin/game/start": {
             const room = this.room(body.room);
             if (!room) throw new HttpError(409, "Set up a game first.");
-            room.start(body.language);
-            return json({ ok: true, game: this.summary(room) });
+            await callJson(room, "POST", "_start", { language: body.language });
+            return json({ ok: true, game: await this.summary(room) });
           }
           case "POST /api/admin/game/stop": {
             const room = this.room(body.room);
             if (!room) throw new HttpError(409, "No game to stop.");
-            room.stop();
-            return json({ ok: true, game: this.summary(room) });
+            await callJson(room, "POST", "_stop");
+            return json({ ok: true, game: await this.summary(room) });
           }
           case "POST /api/admin/game/failure": {
             const room = this.room(body.room);
             if (!room) throw new HttpError(409, "No game is running.");
-            return json(room.answerFailure(body.id, body.choice));
+            return json(await callJson(room, "POST", "_failure", { id: body.id, choice: body.choice }));
           }
           case "GET /api/admin/live/stream": {
             const room = this.room(url.searchParams.get("room"));
             if (!room) throw new HttpError(409, "No game has been set up yet.");
-            return room.stream({ kind: "moderator" }, req.signal);
+            return room.call({ method: "GET", sub: "_watch", signal: req.signal, trusted: true });
           }
           case "GET /api/admin/live": {
             const room = this.room(url.searchParams.get("room"));
             if (!room) return json({ status: "none", result: null });
-            return json(room.moderate());
+            return json(await callJson(room, "GET", "_moderate"));
           }
           case "GET /api/games":
             return json(await this.listGames());
           case "GET /api/admin/memories":
+            // Games in other processes add lessons to the same file.
+            await this.memories.reload();
             return json({ memories: this.memories.list().reverse() });
           case "POST /api/admin/memories/delete": {
+            await this.memories.reload();
             if (typeof body.id !== "string" || !(await this.memories.remove(body.id))) throw new HttpError(404, "No such memory.");
             return json({ ok: true, count: this.memories.size });
           }
           case "POST /api/admin/memories/clear":
+            await this.memories.reload();
             return json({ ok: true, deleted: await this.memories.clear() });
         }
         throw new HttpError(404, "Not found");
@@ -391,8 +429,9 @@ export class AppServer {
     }
   }
 
+  /** Close every room, worker processes included. */
   shutdown() {
-    this.rooms.shutdown();
+    return this.rooms.shutdown();
   }
 }
 

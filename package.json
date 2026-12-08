@@ -9,7 +9,7 @@
   },
   "scripts": {
     "werewolf": "bun run src/cli.ts",
-    "dev": "bun run src/cli.ts ui --dev",
+    "dev": "bun run src/dev.ts ui",
     "build": "bun run scripts/build.ts",
     "start": "bun run src/cli.ts ui --prebuilt",
     "test": "bun test",
