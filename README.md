@@ -89,6 +89,9 @@ Roles: werewolf, villager, seer, witch, hunter, guard, idiot. Rule switches (als
 | `nightLastWords` | `first_night` | Last words for night deaths: `never`, `first_night`, `always`. Voted-out players always speak. |
 | `wolfChatRounds` | `1` | Rounds of private wolf chat each night. |
 | `speechRounds` | `1` | Rounds of public speeches each day. |
+| `followUps` | `true` | After the speeches (and the wolf chat), ask every player who can speak whether they want to say more. Those who raise a hand speak in seat order, then everyone is asked again, until nobody raises a hand. Also `--no-follow-ups`. |
+| `sayTokens` | `0` | Extra speeches each player may make per conversation. Each follow-up speech costs one; they reset every day and every night. `0` means no limit. Also `--say-tokens <n>`. |
+| `maxFollowUpRounds` | `5` | Safety cap on ask-again rounds per conversation. |
 | `maxSpeechChars` | `800` | Longer speeches are cut. |
 | `maxDays` | `20` | Draw after this many days. |
 | `language` | `en` | What the agents speak. See `werewolf languages`. |

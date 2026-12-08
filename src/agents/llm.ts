@@ -50,6 +50,14 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     if (!d.speech?.trim()) throw new Error('"speech" must be a non-empty string');
     return d;
   }
+  if (req.kind === "raise_hand") {
+    const v = r.raise_hand ?? r.raiseHand;
+    if (typeof v === "boolean") d.raiseHand = v;
+    else if (v === "true" || v === "yes") d.raiseHand = true;
+    else if (v === "false" || v === "no") d.raiseHand = false;
+    else throw new Error('"raise_hand" must be true or false');
+    return d;
+  }
   if (req.kind === "witch_act") {
     const action = (str(r.action) ?? "none").toLowerCase();
     if (action !== "save" && action !== "poison" && action !== "none") throw new Error('"action" must be "save", "poison" or "none"');
