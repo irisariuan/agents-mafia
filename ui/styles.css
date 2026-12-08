@@ -154,7 +154,7 @@
   .brain-now { @apply border-l-3 border-l-accent pl-3 -ml-px; }
   .error { @apply text-wolf font-semibold; }
   .caret { @apply text-accent; animation: blink 1s steps(1) infinite; }
-  /* Streaming text: each newly revealed bit fades in. Reduced motion turns this off with every other animation. */
+  /* Streaming text: each newly revealed bit fades in from a blur. Reduced motion turns this off with every other animation. */
   .stream-in { animation: stream-in 380ms ease-out both; }
   /* A raw @P3 or [[term]] turning into its chip while a speech streams (see SwapIn). */
   .swap-in { display: inline-grid; vertical-align: bottom; overflow-x: clip; overflow-clip-margin: 4px; white-space: nowrap; }
@@ -329,5 +329,5 @@
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes live-in { from { transform: translateY(35%); opacity: 0; } }
 @keyframes live-out { to { transform: translateY(100%); opacity: 0; } }
-@keyframes stream-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes stream-in { from { opacity: 0; filter: blur(4px); } to { opacity: 1; filter: blur(0); } }
 @keyframes speaking { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
