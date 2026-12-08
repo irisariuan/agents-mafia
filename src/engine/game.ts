@@ -194,6 +194,7 @@ export const SPEAKING_STYLES = [
   "gruff and stubborn, sticks to a read once made",
   "upbeat and encouraging, cheers good plays",
   "habitual liar: bluffs and tells small lies even when on the good side, says them with a straight face, and changes the story when caught",
+  "furious and hot-tempered: loves to argue, needles people over their votes and claims, and tries to get them riled up (table banter only, never insults about real life)",
 ] as const;
 
 /** Most characters a speaking style may have. */
