@@ -309,6 +309,13 @@ export class AppServer {
       autoStart: !!body.autoStart && humanSeats > 0,
       allowSpectators: body.allowSpectators !== false,
       memory: { store: this.memories, settings: memorySettings, writers: this.writers(body) },
+      // AI stand-ins for people who leave: on unless the setup says otherwise; the host can change it in the room.
+      standIn: {
+        ...(typeof body.aiTakeover === "boolean" ? { enabled: body.aiTakeover } : {}),
+        ...(body.takeoverSeconds !== undefined && body.takeoverSeconds !== "" ? { seconds: Number(body.takeoverSeconds) } : {}),
+        ...(typeof body.takeoverModel === "string" && body.takeoverModel ? { model: body.takeoverModel } : {}),
+      },
+      ...(typeof body.seatTakeover === "boolean" ? { seatTakeover: body.seatTakeover } : {}),
     });
     this.current = room.code;
     if (humanSeats === 0) await callJson(room, "POST", "_start");

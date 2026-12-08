@@ -147,6 +147,8 @@
   .chip[data-open] { @apply bg-sel; }
   /* A player who is out: a red cross over their icon (the words "dead" are in the chip's text for screen readers). */
   .chip-mark { position: relative; display: inline-flex; }
+  .chip-ai { margin-inline-start: .2em; }
+  .standin-tag { @apply ml-1.5 inline-block rounded border border-line px-1.5 text-[.8rem] text-muted; }
   .chip-x {
     position: absolute; inset: 0; display: grid; place-items: center;
     color: var(--wolf); font-weight: 800; font-size: 1.15em; line-height: 1;

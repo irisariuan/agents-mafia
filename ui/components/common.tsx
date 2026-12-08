@@ -27,6 +27,44 @@ export function sheriffOf(events: GameEvent[]): string | null {
   return id;
 }
 
+/** Seats an AI is playing for a person who left or lost their connection, as of the end of these events. */
+export function standInsOf(events: GameEvent[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of events) {
+    if (!e.actor) continue;
+    if (e.type === "stand_in" && e.data?.standIn) out.add(e.actor);
+    else if (e.type === "stand_in" || e.type === "seat_handover") out.delete(e.actor);
+  }
+  return out;
+}
+
+/** Seats a person took over from an AI mid-game, with who plays them now. */
+export function handoversOf(events: GameEvent[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of events) if (e.type === "seat_handover" && e.actor && typeof e.data?.by === "string") out.set(e.actor, e.data.by);
+  return out;
+}
+
+/** "Played by NAME" beside a seat a person took over from an AI. */
+export function HandoverTag({ by }: { by: string }) {
+  return (
+    <span className="standin-tag">
+      <span aria-hidden="true">👤 </span>
+      {t("playedBy", { name: by })}
+    </span>
+  );
+}
+
+/** "AI playing for NAME" beside a seat whose person is away. The robot is decoration; the words are the label. */
+export function StandInTag({ name }: { name: string }) {
+  return (
+    <span className="standin-tag">
+      <span aria-hidden="true">🤖 </span>
+      {t("aiPlayingFor", { name })}
+    </span>
+  );
+}
+
 /** The sheriff's badge beside a name, with a text label for screen readers. */
 export function Badge() {
   return (
@@ -124,6 +162,10 @@ export interface MentionCtx {
   onPick?: (id: string) => void;
   /** The selected player (highlighted in the table, or whose brain is open): their chips stay expanded. */
   activeId?: string | null;
+  /** Seats an AI is playing for an absent person: their chips carry a robot. */
+  standIns?: Set<string>;
+  /** Seats a person took over from an AI, and who plays them now. */
+  handovers?: Map<string, string>;
 }
 
 const MentionContext = createContext<MentionCtx>({ players: [] });
@@ -225,6 +267,17 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       </span>
       {you ? t("you") : p.name}
       {p.sheriff ? <Badge /> : null}
+      {ctx.standIns?.has(p.id) ? (
+        <span className="chip-ai" title={t("aiPlayingFor", { name: p.name })}>
+          <span aria-hidden="true">🤖</span>
+          <span className="sr-only">, {t("aiPlayingFor", { name: p.name })}</span>
+        </span>
+      ) : ctx.handovers?.has(p.id) ? (
+        <span className="chip-ai" title={t("playedBy", { name: ctx.handovers.get(p.id)! })}>
+          <span aria-hidden="true">👤</span>
+          <span className="sr-only">, {t("playedBy", { name: ctx.handovers.get(p.id)! })}</span>
+        </span>
+      ) : null}
       {/* A title chip shows its details in line. Other chips sit inside running text, where growing
           could push them onto the next line and away from the pointer, so theirs float above the text. */}
       {title ? <span className="chip-more">{"\u00a0"}{details}</span> : <span className="sr-only"> {details}</span>}
