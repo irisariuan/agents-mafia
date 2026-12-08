@@ -1,6 +1,7 @@
 // Moderator announcements in the game's language.
-// English and Chinese are translated; any other language falls back to English
-// (agents are still told to speak the chosen language).
+// English, Simplified Chinese, Traditional Chinese (Taiwan), Japanese and Korean are
+// translated; any other language falls back to English (agents are still told to
+// speak the chosen language).
 
 type Params = Record<string, string | number>;
 type Table = Record<string, string>;
@@ -113,10 +114,184 @@ const zh: Table = {
   none: "无人",
 };
 
-const TABLES: Record<string, Table> = { en, zh, "zh-CN": zh, "zh-TW": zh };
+// Traditional Chinese with Taiwan wording and the terms Taiwanese players use.
+const zhTW: Table = {
+  game_start: "遊戲開始，共 {n} 名玩家：{names}。本局角色：{roles}。",
+  role_assigned: "你是 {name}（{id}）。你的身分：{role}。",
+  wolf_roster: "狼人是：{wolves}。",
+  night_falls: "第 {day} 夜，天黑請閉眼。",
+  day_breaks: "第 {day} 天，天亮請睜眼。",
+  vote_begins: "開始投票。請投票放逐一名玩家，或棄票。",
+  revote_begins: "{names} 平票。平票玩家再次發言，然後所有人在他們之中重新投票。",
+  wolf_chat: "{speaker}（狼隊頻道）：{text}",
+  wolf_vote: "{voter} 投票擊殺 {target}。",
+  wolf_target: "狼人決定擊殺 {target}。",
+  wolf_no_target: "狼人今晚空刀。",
+  guard_protect: "你今晚守護 {target}。",
+  guard_skip: "你今晚不守護任何人。",
+  witch_info_victim: "今晚被狼人襲擊的是 {victim}。",
+  witch_info_none: "今晚你不會得知誰被襲擊。",
+  witch_save: "你對 {target} 使用了解藥。",
+  witch_poison: "你對 {target} 使用了毒藥。",
+  witch_none: "你今晚沒有用藥。",
+  seer_result_wolf: "查驗結果：{target} 是狼人。",
+  seer_result_good: "查驗結果：{target} 是好人。",
+  peaceful_night: "昨晚是平安夜，沒有人死亡。",
+  deaths: "昨晚死亡的玩家：{names}。",
+  death_reveal_role: "{name} 的身分是{role}。",
+  death_reveal_team: "{name} 屬於{team}陣營。",
+  speech: "{speaker}：{text}",
+  last_words: "{speaker}（遺言）：{text}",
+  vote_cast: "{voter} 投票給 {target}。",
+  vote_abstain: "{voter} 棄票。",
+  vote_result: "票型：{tally}。",
+  eliminated: "{name} 被放逐。",
+  no_elimination: "無人被放逐。",
+  idiot_revealed: "{name} 翻牌為白癡，免於出局，但失去投票權。",
+  hunter_shot: "{hunter} 是獵人，開槍帶走了 {target}。",
+  hunter_no_shot: "{hunter} 沒有開槍。",
+  game_over: "遊戲結束。{winner}",
+  win_village: "好人勝利：所有狼人已出局。",
+  win_wolves: "狼人勝利。",
+  win_draw: "{days} 天後遊戲平手。",
+  roles_were: "身分公布：{roles}。",
+  team_wolves: "狼人",
+  team_village: "好人",
+  role_werewolf: "狼人",
+  hands_raised: "要求補充發言：{names}。",
+  no_hands: "無人要求補充發言。",
+  role_villager: "平民",
+  role_seer: "預言家",
+  role_witch: "女巫",
+  role_hunter: "獵人",
+  role_guard: "守衛",
+  role_idiot: "白癡",
+  none: "無人",
+};
+
+const ja: Table = {
+  game_start: "ゲームを開始します。参加者は {n} 人：{names}。この村の役職：{roles}。",
+  role_assigned: "あなたは {name}（{id}）です。あなたの役職：{role}。",
+  wolf_roster: "人狼は：{wolves}。",
+  night_falls: "{day} 日目の夜になりました。全員、目を閉じてください。",
+  day_breaks: "{day} 日目の朝になりました。",
+  vote_begins: "投票を始めます。追放したいプレイヤーを 1 人選ぶか、棄権してください。",
+  revote_begins: "{names} が同票です。同票のプレイヤーがもう一度話し、その中から全員で決選投票をします。",
+  wolf_chat: "{speaker}（人狼のみ）：{text}",
+  wolf_vote: "{voter} は {target} の襲撃に投票しました。",
+  wolf_target: "人狼は {target} を襲撃することにしました。",
+  wolf_no_target: "人狼は今夜、誰も襲撃しません。",
+  guard_protect: "今夜は {target} を護衛します。",
+  guard_skip: "今夜は誰も護衛しません。",
+  witch_info_victim: "今夜、人狼に襲撃されたのは {victim} です。",
+  witch_info_none: "今夜、誰が襲撃されたかは知らされません。",
+  witch_save: "{target} に蘇生薬を使いました。",
+  witch_poison: "{target} に毒薬を使いました。",
+  witch_none: "今夜は薬を使いません。",
+  seer_result_wolf: "占い結果：{target} は人狼です。",
+  seer_result_good: "占い結果：{target} は人狼ではありません。",
+  peaceful_night: "昨夜は平和な夜でした。犠牲者はいません。",
+  deaths: "昨夜の犠牲者：{names}。",
+  death_reveal_role: "{name} は{role}でした。",
+  death_reveal_team: "{name} は{team}陣営でした。",
+  speech: "{speaker}：{text}",
+  last_words: "{speaker}（遺言）：{text}",
+  vote_cast: "{voter} は {target} に投票しました。",
+  vote_abstain: "{voter} は棄権しました。",
+  vote_result: "投票結果：{tally}。",
+  eliminated: "{name} が追放されました。",
+  no_elimination: "誰も追放されませんでした。",
+  idiot_revealed: "{name} は愚者だと明かされ、追放を免れましたが、投票権を失いました。",
+  hunter_shot: "{hunter} はハンターで、{target} を撃ちました。",
+  hunter_no_shot: "{hunter} は誰も撃ちませんでした。",
+  game_over: "ゲーム終了。{winner}",
+  win_village: "村人陣営の勝利です。人狼は全滅しました。",
+  win_wolves: "人狼陣営の勝利です。",
+  win_draw: "{days} 日が経過し、引き分けです。",
+  roles_were: "役職：{roles}。",
+  team_wolves: "人狼",
+  team_village: "村人",
+  role_werewolf: "人狼",
+  hands_raised: "追加で発言したい人：{names}。",
+  no_hands: "追加で発言したい人はいません。",
+  role_villager: "村人",
+  role_seer: "占い師",
+  role_witch: "魔女",
+  role_hunter: "ハンター",
+  role_guard: "騎士",
+  role_idiot: "愚者",
+  none: "なし",
+};
+
+const ko: Table = {
+  game_start: "게임을 시작합니다. 플레이어 {n}명: {names}. 이번 게임의 직업: {roles}.",
+  role_assigned: "당신은 {name}({id})입니다. 당신의 직업: {role}.",
+  wolf_roster: "늑대인간은 {wolves}입니다.",
+  night_falls: "{day}일째 밤이 되었습니다. 모두 눈을 감아 주세요.",
+  day_breaks: "{day}일째 아침이 밝았습니다.",
+  vote_begins: "투표를 시작합니다. 추방할 플레이어 한 명에게 투표하거나 기권하세요.",
+  revote_begins: "{names} 동표입니다. 동표인 플레이어가 다시 발언한 뒤, 모두가 그중에서 재투표합니다.",
+  wolf_chat: "{speaker}(늑대인간끼리): {text}",
+  wolf_vote: "{voter}님이 {target}님을 공격하자고 투표했습니다.",
+  wolf_target: "늑대인간은 {target}님을 공격하기로 했습니다.",
+  wolf_no_target: "늑대인간은 오늘 밤 아무도 공격하지 않았습니다.",
+  guard_protect: "오늘 밤 {target}님을 보호합니다.",
+  guard_skip: "오늘 밤 아무도 보호하지 않습니다.",
+  witch_info_victim: "오늘 밤 늑대인간에게 공격당한 사람은 {victim}님입니다.",
+  witch_info_none: "오늘 밤 누가 공격당했는지 알 수 없습니다.",
+  witch_save: "{target}님에게 해독약을 사용했습니다.",
+  witch_poison: "{target}님에게 독약을 사용했습니다.",
+  witch_none: "오늘 밤 약을 사용하지 않았습니다.",
+  seer_result_wolf: "조사 결과: {target}님은 늑대인간입니다.",
+  seer_result_good: "조사 결과: {target}님은 늑대인간이 아닙니다.",
+  peaceful_night: "평화로운 밤이었습니다. 아무도 죽지 않았습니다.",
+  deaths: "지난밤 사망한 플레이어: {names}.",
+  death_reveal_role: "{name}님의 직업: {role}.",
+  death_reveal_team: "{name}님은 {team} 진영이었습니다.",
+  speech: "{speaker}: {text}",
+  last_words: "{speaker}(유언): {text}",
+  vote_cast: "{voter}님이 {target}님에게 투표했습니다.",
+  vote_abstain: "{voter}님이 기권했습니다.",
+  vote_result: "투표 결과: {tally}.",
+  eliminated: "{name}님이 추방되었습니다.",
+  no_elimination: "아무도 추방되지 않았습니다.",
+  idiot_revealed: "{name}님은 바보로 밝혀져 살아남지만, 더 이상 투표할 수 없습니다.",
+  hunter_shot: "{hunter}님은 사냥꾼이며, {target}님을 쏘았습니다.",
+  hunter_no_shot: "{hunter}님은 아무도 쏘지 않았습니다.",
+  game_over: "게임 종료. {winner}",
+  win_village: "시민 진영의 승리입니다. 늑대인간이 모두 죽었습니다.",
+  win_wolves: "늑대인간 진영의 승리입니다.",
+  win_draw: "{days}일이 지나 무승부입니다.",
+  roles_were: "직업 공개: {roles}.",
+  team_wolves: "늑대인간",
+  team_village: "시민",
+  role_werewolf: "늑대인간",
+  hands_raised: "추가 발언 요청: {names}.",
+  no_hands: "추가 발언을 요청한 사람이 없습니다.",
+  role_villager: "시민",
+  role_seer: "예언자",
+  role_witch: "마녀",
+  role_hunter: "사냥꾼",
+  role_guard: "수호자",
+  role_idiot: "바보",
+  none: "없음",
+};
+
+const TABLES: Record<string, Table> = { en, zh, "zh-CN": zh, "zh-TW": zhTW, ja, ko };
+
+/** Maps a language code or alias (zh-Hant, ja-JP, ko-KR, ...) to a translated table's code, if any. */
+export function moderatorLanguage(language: string): string | null {
+  const code = language.trim();
+  if (code in TABLES) return code;
+  const lower = code.toLowerCase();
+  if (/^zh[-_](tw|hk|mo|hant)/.test(lower)) return "zh-TW";
+  if (/^zh([-_]|$)/.test(lower)) return "zh";
+  const base = lower.split(/[-_]/)[0]!;
+  return base in TABLES ? base : null;
+}
 
 export function translator(language: string): (key: string, params?: Params) => string {
-  const table = TABLES[language] ?? en;
+  const table = TABLES[moderatorLanguage(language) ?? "en"] ?? en;
   return (key, params = {}) => {
     const template = table[key] ?? en[key] ?? key;
     return template.replace(/\{(\w+)\}/g, (_, k: string) => String(params[k] ?? `{${k}}`));
@@ -124,5 +299,5 @@ export function translator(language: string): (key: string, params?: Params) => 
 }
 
 export function hasModeratorTranslation(language: string): boolean {
-  return language in TABLES;
+  return moderatorLanguage(language) !== null;
 }

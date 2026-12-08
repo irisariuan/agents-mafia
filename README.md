@@ -7,7 +7,7 @@ A Werewolf (Mafia) game where the players are LLM agents, with seats open to rea
 - **Two sides per agent:** a private brain (a short `assessment`, a `notes` notebook, and the model's own thinking summary where the API offers one) and a public voice (`speech`). Nobody else ever sees the brain.
 - **Strict information isolation:** every event in the log is tagged public, wolves only, one player only, or moderator only. Each decision gets a view rebuilt from those tags, so a player only knows what their role should know.
 - **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
-- **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines are translated for English and Chinese.
+- **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines and role names are translated for English, Simplified Chinese (`zh`), Traditional Chinese as used in Taiwan (`zh-TW`), Japanese (`ja`) and Korean (`ko`); for those languages agents are also told the local role names and wording (Taiwan terms for `zh-TW`, for example). The browser pages come in the same five languages.
 - **Real players:** `werewolf serve` hosts a browser lobby. People join with a name, play a seat with exactly the view an agent would get, and AI players fill the rest.
 - **Replays:** every game is saved as JSON. `web/viewer.html` replays it from any player's point of view, next to that player's private reasoning.
 
@@ -104,7 +104,7 @@ bun run werewolf serve --humans 2 --config configs/humans-vs-ai.json
 
 The server prints three links: the lobby for players, a spectator view, and a host link. The host picks the game language and presses Start. Use `--auto-start` to start as soon as every human seat is filled, and `--turn-seconds` to set the move time limit (default 300; a player who runs out of time gets the same safe default move as an agent that fails).
 
-A person plays a seat exactly like an agent: the engine calls the same `decide()` method, the page shows the same filtered view, and moves go through the same validation. People get a private notepad that is saved with their brain log. Spectators see public events only until the game ends. The interface has its own language picker (English, Chinese).
+A person plays a seat exactly like an agent: the engine calls the same `decide()` method, the page shows the same filtered view, and moves go through the same validation. People get a private notepad that is saved with their brain log. Spectators see public events only until the game ends. The interface has its own language picker (English, 简体中文, 繁體中文（台灣）, 日本語, 한국어), which starts from the browser's language. Game text in the log keeps the game language's `lang` attribute, so screen readers pronounce it correctly when it differs from the interface.
 
 To let people on other machines join, run it on a reachable host or behind a tunnel. There is no account system: a seat is held by a random token in the browser.
 

@@ -81,8 +81,14 @@ function announceChanges() {
   if (turn && turn.id !== announcedTurn) {
     announcedTurn = turn.id;
     warnedAt = {};
-    announce(t("turnAnnounce", { prompt: turn.request.prompt }), true);
+    announce(t("turnAnnounce", { prompt: turnPrompt(turn.request) }), true);
   }
+}
+
+// The log holds moderator lines and speeches in the game's language, which can differ from the interface.
+function gameLangAttr() {
+  const tag = state && state.language ? langTag(state.language) : "";
+  return tag ? ` lang="${tag}"` : "";
 }
 
 function playerName(view, id) {
@@ -91,6 +97,7 @@ function playerName(view, id) {
 }
 
 function render() {
+  document.title = t("title");
   document.getElementById("title").textContent = t("title");
   document.getElementById("skipLink").textContent = t("skip");
   label.firstChild.textContent = t("uiLanguage") + " ";
@@ -183,7 +190,7 @@ function renderGame() {
     </div>
     <div class="side">
       ${renderTurn()}
-      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle">${renderLog(v.events, v)}</div></section>
+      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v)}</div></section>
     </div>
   </div>`;
 }
@@ -211,7 +218,7 @@ function renderTurn() {
     body = `<div class="choices">${r.options.map((id) => `<button data-act="target" data-target="${id}" data-key="target-${id}">${esc(playerName(state.view, id))}</button>`).join("")}
       ${r.allowNone ? `<button data-act="target" data-target="none" data-key="target-none">${t("none")}</button>` : ""}</div>`;
   }
-  return `<section class="panel turn" aria-labelledby="turnTitle"><h2 id="turnTitle">${t("yourTurn")} ${left}</h2><p id="turnPrompt">${esc(r.prompt)}</p>${body}</section>`;
+  return `<section class="panel turn" aria-labelledby="turnTitle"><h2 id="turnTitle">${t("yourTurn")} ${left}</h2><p id="turnPrompt">${esc(turnPrompt(r))}</p>${body}</section>`;
 }
 
 function me_alive() { return state.view && state.view.me.alive; }
@@ -244,14 +251,14 @@ function renderOver(result, mySeat) {
   return `<div class="grid">
     <div class="side"><div class="panel"><h2>${t("gameOver")}</h2><p><b>${winnerText(result.winner)}</b></p><p><a href="/viewer" target="_blank">${t("replay")}</a></p></div>
     <div class="panel"><h2>${t("roles")}</h2><ul class="players">${roles}</ul></div></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle">${renderLog(mine)}</div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(mine)}</div></section></div>`;
 }
 
 function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
   const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle">${renderLog(state.events || [])}</div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [])}</div></section></div>`;
 }
 
 function typing() {

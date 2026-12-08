@@ -347,6 +347,7 @@ export class Game {
         kind: "guard_protect",
         day: this.day,
         prompt: "Choose one player to protect from the wolves tonight, or nobody.",
+        promptKey: "prompt_guard",
         options,
         allowNone: true,
       });
@@ -362,11 +363,11 @@ export class Game {
     const wolves = this.alive().filter((p) => p.team === "wolves");
     if (wolves.length > 1) {
       for (let round = 0; round < this.rules.wolfChatRounds; round++) {
-        for (const w of wolves) await this.wolfSpeech(w.id, "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.");
+        for (const w of wolves) await this.wolfSpeech(w.id, "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.", "prompt_wolf_chat");
       }
       if (this.rules.wolfChatRounds > 0) {
         await this.followUps(wolves, "wolves", (id) =>
-          this.wolfSpeech(id, "You asked to add something in the wolves' private chat. Say it now. Only wolves see this."),
+          this.wolfSpeech(id, "You asked to add something in the wolves' private chat. Say it now. Only wolves see this.", "prompt_wolf_followup"),
         );
       }
     }
@@ -377,6 +378,7 @@ export class Game {
           kind: "wolf_kill",
           day: this.day,
           prompt: "Vote for the player the wolves should kill tonight.",
+          promptKey: "prompt_wolf_vote",
           options: killOptions,
           allowNone: false,
         });
@@ -415,6 +417,7 @@ export class Game {
         prompt: this.rules.witchOnePotionPerNight
           ? "Decide whether to use your save potion on the victim, poison someone, or do nothing. At most one potion per night."
           : "Decide whether to use your save potion on the victim, poison someone, or do nothing.",
+        promptKey: this.rules.witchOnePotionPerNight ? "prompt_witch_one" : "prompt_witch",
         options: this.alive().filter((p) => p.id !== w.id).map((p) => p.id),
         allowNone: true,
         witch: { victim: toldVictim, canSave, canPoison },
@@ -442,6 +445,7 @@ export class Game {
         kind: "seer_check",
         day: this.day,
         prompt: "Choose one player to check. You will privately learn if they are a wolf.",
+        promptKey: "prompt_seer",
         options,
         allowNone: false,
       });
@@ -507,6 +511,7 @@ export class Game {
       kind: "last_words",
       day: this.day,
       prompt: "You have died. Give your last words to the players still alive.",
+      promptKey: "prompt_last_words",
     });
     this.emit("last_words", PUBLIC, this.t("last_words", { speaker: this.label(id), text: d.speech ?? "" }), {
       actor: id,
@@ -519,6 +524,7 @@ export class Game {
       kind: "hunter_shoot",
       day: this.day,
       prompt: "You are the Hunter and you have died. You may shoot one living player, who dies with you, or shoot no one.",
+      promptKey: "prompt_hunter",
       options: this.alive().map((p) => p.id),
       allowNone: true,
     });
@@ -536,16 +542,16 @@ export class Game {
     if (this.get(d.target).role === "hunter" && !this.checkWin()) await this.hunterShot(d.target);
   }
 
-  private async daySpeech(id: PlayerId, prompt: string, extra: Record<string, unknown> = {}) {
-    const d = await this.ask(id, { kind: "speak", day: this.day, prompt });
+  private async daySpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}) {
+    const d = await this.ask(id, { kind: "speak", day: this.day, prompt, promptKey });
     this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), {
       actor: id,
       data: { speech: d.speech, ...extra },
     });
   }
 
-  private async wolfSpeech(id: PlayerId, prompt: string) {
-    const d = await this.ask(id, { kind: "wolf_chat", day: this.day, prompt });
+  private async wolfSpeech(id: PlayerId, prompt: string, promptKey: string) {
+    const d = await this.ask(id, { kind: "wolf_chat", day: this.day, prompt, promptKey });
     this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(id), text: d.speech ?? "" }), {
       actor: id,
       data: { speech: d.speech },
@@ -579,6 +585,7 @@ export class Game {
                 : "The discussion round is over. Do you want to add something before the vote?") +
               " Only ask if you have something new to say." +
               (left !== null ? ` You can speak ${left} more time${left === 1 ? "" : "s"} in this conversation.` : ""),
+            promptKey: channel === "wolves" ? "prompt_raise_hand_wolves" : "prompt_raise_hand_day",
             tokensLeft: left,
           });
           return { id: p.id, raise: d.raiseHand === true };
@@ -614,12 +621,13 @@ export class Game {
           round === 0
             ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
             : "Another round of discussion. Respond to what others said.",
+          round === 0 ? "prompt_speak" : "prompt_speak_again",
         );
       }
     }
     if (this.rules.speechRounds > 0) {
       await this.followUps(order, "day", (id) =>
-        this.daySpeech(id, "You asked to add something to the day discussion. Say it now. Everyone alive will hear you."),
+        this.daySpeech(id, "You asked to add something to the day discussion. Say it now. Everyone alive will hear you.", "prompt_day_followup"),
       );
     }
 
@@ -634,6 +642,7 @@ export class Game {
           kind: "speak",
           day: this.day,
           prompt: "You are tied in the vote. Make your case before the revote.",
+          promptKey: "prompt_speak_tie",
         });
         this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), { actor: id, data: { speech: d.speech, tie: true } });
       }
@@ -669,6 +678,7 @@ export class Game {
           kind: "vote",
           day: this.day,
           prompt: "Vote for one player to eliminate, or abstain.",
+          promptKey: "prompt_vote",
           options: this.rng.shuffle(candidates.filter((c) => c !== v.id)),
           allowNone: true,
         });

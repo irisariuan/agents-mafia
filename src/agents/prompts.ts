@@ -1,6 +1,23 @@
 import { languageName } from "../engine/config.ts";
+import { moderatorLanguage } from "../engine/i18n.ts";
 import { ROLES, ROLE_NAMES } from "../engine/roles.ts";
 import type { DecisionRequest, GameEvent, PlayerView, Rules } from "../engine/types.ts";
+
+/**
+ * Extra guidance for languages the moderator speaks: which script and wording to use,
+ * and the role names players of that language use, so speech matches the moderator.
+ */
+const LANGUAGE_NOTES: Record<string, string> = {
+  zh: "Write in Simplified Chinese characters (简体中文). Use the usual 狼人杀 terms: 狼人, 村民, 预言家, 女巫, 猎人, 守卫, 白痴, 好人, 神职, 法官, 遗言, 平安夜, 查杀, 金水, 弃票.",
+  "zh-TW": "Write in Traditional Chinese characters (繁體中文) with Taiwan wording, not mainland wording (e.g. 資訊 not 信息, 身分, 平手). Use the 狼人殺 terms players in Taiwan use: 狼人, 平民, 預言家, 女巫, 獵人, 守衛, 白癡, 好人, 神職, 法官, 遺言, 平安夜, 查殺, 金水, 棄票.",
+  ja: "Write natural Japanese as players speak at a 人狼 table. Use these role names: 人狼, 村人, 占い師, 魔女, ハンター (the role that shoots on death), 騎士 (the night protector), 愚者 (the Idiot). Other usual terms: 村人陣営, 人狼陣営, 白 / 黒 (占い結果), CO (カミングアウト), 遺言, 追放, 棄権.",
+  ko: "Write natural Korean as players speak at a 마피아 / 늑대인간 game. Use these role names: 늑대인간, 시민, 예언자, 마녀, 사냥꾼 (shoots on death), 수호자 (the night protector), 바보 (the Idiot). Other usual terms: 시민 진영, 늑대인간 진영, 사회자, 유언, 추방, 기권.",
+};
+
+export function languageNote(language: string): string {
+  const code = moderatorLanguage(language);
+  return code ? (LANGUAGE_NOTES[code] ?? "") : "";
+}
 
 /** Rules text every player gets. Contains no hidden information. */
 export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): string {
@@ -53,6 +70,7 @@ export function systemPrompt(view: PlayerView): string {
     "- Bluffing is part of the game, especially for wolves.",
     "- Stay in character as a player. Refer to players by name and id, e.g. \"Alex (P3)\".",
     `- Speak and write your notes in ${lang}. Keep speeches natural and under 150 words.`,
+    ...(languageNote(view.rules.language) ? [`- ${languageNote(view.rules.language)}`] : []),
     "- Reply with a single JSON object that matches the requested format, and nothing else.",
   ].join("\n");
 }
@@ -66,7 +84,8 @@ export function minimalSystemPrompt(view: PlayerView): string {
     rulesText(view.rules, view.roleCounts),
     "# Your role",
     role.summary,
-    `Speak in ${languageName(view.rules.language)}. Reply with a single JSON object in the requested format, and nothing else.`,
+    `Speak in ${languageName(view.rules.language)}. ${languageNote(view.rules.language)}`.trim(),
+    "Reply with a single JSON object in the requested format, and nothing else.",
   ].join("\n");
 }
 

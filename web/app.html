@@ -38,7 +38,7 @@
 <a class="skip" href="#main" id="skipLink">Skip to main content</a>
 <header>
   <h1 id="title">Werewolf</h1>
-  <nav aria-label="Sections" id="nav" hidden>
+  <nav aria-label="Sections" id="nav" hidden data-t-label="navLabel">
     <ul>
       <li><a href="#providers" data-t="navProviders">Providers</a></li>
       <li><a href="#setup" data-t="navSetup">Game setup</a></li>
@@ -195,6 +195,7 @@ function applyText() {
     const key = el.dataset.t;
     el.textContent = key === "apiKeyFor" ? t(key, { name: "" }).replace(/\s+$/, "") : t(key);
   });
+  document.querySelectorAll("[data-t-label]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.tLabel)));
 }
 
 // ---------- startup ----------
@@ -618,7 +619,7 @@ async function loadReplays() {
   let list = [];
   try { list = await api("/api/games"); } catch (e) { setHTML($("replayList"), `<p class="error">${esc(e.message)}</p>`); return; }
   if (!list.length) { setHTML($("replayList"), `<p class="muted">${esc(t("noReplays"))}</p>`); return; }
-  const fmt = (iso) => new Date(iso).toLocaleString(uiLang === "zh" ? "zh-CN" : undefined, { dateStyle: "medium", timeStyle: "short" });
+  const fmt = (iso) => new Date(iso).toLocaleString(langTag(uiLang) || undefined, { dateStyle: "medium", timeStyle: "short" });
   setHTML($("replayList"), `<table><caption class="sr-only">${esc(t("replaysTitle"))}</caption><thead><tr>
       <th scope="col">${esc(t("colDate"))}</th><th scope="col">${esc(t("colWinner"))}</th><th scope="col">${esc(t("colDays"))}</th>
       <th scope="col">${esc(t("colPlayers"))}</th><th scope="col">${esc(t("colLanguage"))}</th><th scope="col">${esc(t("colOpen"))}</th></tr></thead><tbody>

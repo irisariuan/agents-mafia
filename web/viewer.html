@@ -60,6 +60,10 @@ function showError(msg) {
   app.innerHTML = `<p class="error" role="alert">${esc(msg)}</p>`;
 }
 
+function actionName(a) {
+  return a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a;
+}
+
 function visibleTo(e, id) {
   if (id === "all") return true;
   const v = e.visibility;
@@ -72,13 +76,16 @@ function visibleTo(e, id) {
 }
 
 function render(force) {
-  document.getElementById("title").textContent = t("title") + (live ? ` · ${t("live")}` : "");
+  document.title = live ? `${t("title")} · ${t("live")}` : t("replayTitle");
+  document.getElementById("title").textContent = live ? `${t("title")} · ${t("live")}` : t("replayTitle");
   document.getElementById("skipLink").textContent = t("skip");
   fileLabel.firstChild.textContent = t("loadLog") + " ";
   langLabel.firstChild.textContent = t("uiLanguage") + " ";
   const app = document.getElementById("app");
   if (!result) { setHTML(app, `<p class="muted">${esc(live ? t("liveWaiting") : t("loadLog"))}</p>`); return; }
   const over = !live || status === "over";
+  // Speeches, notes and moderator lines are in the game's language, which can differ from the interface.
+  const gl = langTag(result.rules.language) ? ` lang="${langTag(result.rules.language)}"` : "";
   const players = result.players.map((p) => `<li><button type="button" class="seat-btn ${p.alive ? "" : "dead"}" data-id="${p.id}" data-key="seat-${p.id}" aria-pressed="${p.id === brainOf}">
       <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}</span></button></li>`).join("");
   const opts = [["all", t("everyone")], ["public", t("publicOnly")], ...result.players.map((p) => [p.id, `${p.name} (${p.id}) · ${roleName(p.role)}`])]
@@ -87,12 +94,12 @@ function render(force) {
   const brain = brainOf && result.brains[brainOf];
   const bp = result.players.find((p) => p.id === brainOf);
   const brainHtml = brain ? `<h2 id="brainTitle">${t("brain")}: ${esc(bp.name)} (${bp.id})</h2>
-      <p class="muted">${t("notebook")}:</p><pre style="white-space:pre-wrap">${esc(brain.notebook || "—")}</pre>
-      ${brain.entries.map((b) => `<div class="entry"><h3>${t("day", { n: b.day })} · ${esc(b.kind)}
+      <p class="muted">${t("notebook")}:</p><pre style="white-space:pre-wrap"${gl}>${esc(brain.notebook || "—")}</pre>
+      ${brain.entries.map((b) => `<div class="entry"><h3>${t("day", { n: b.day })} · ${esc(t("kind_" + b.kind))}
         ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}</h3>${b.error ? ` <p class="muted">${esc(b.error)}</p>` : ""}
-        ${b.output.speech ? `<pre>“${esc(b.output.speech)}”</pre>` : ""}
-        ${b.output.target !== undefined ? `<div class="muted">→ ${esc(b.output.action ? b.output.action + " " : "")}${esc(b.output.target ?? t("none"))}</div>` : ""}
-        ${b.thinking ? `<pre>${esc(b.thinking)}</pre>` : ""}</div>`).join("")}` : "";
+        ${b.output.speech ? `<pre${gl}>“${esc(b.output.speech)}”</pre>` : ""}
+        ${b.output.target !== undefined ? `<div class="muted">→ ${esc(b.output.action ? actionName(b.output.action) + " " : "")}${esc(b.output.target ?? t("none"))}</div>` : ""}
+        ${b.thinking ? `<pre${gl}>${esc(b.thinking)}</pre>` : ""}</div>`).join("")}` : "";
   const head = over
     ? `<h2>${t("gameOver")}</h2><p><b>${t("winner", { w: t(result.winner) })}</b></p>`
     : `<h2>${t("live")}</h2><p class="live">${t("day", { n: result.days })}</p>`;
@@ -101,11 +108,11 @@ function render(force) {
   const atEnd = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 40;
   const changed = setHTML(app, `
     <div class="controls">
-      <section class="panel" aria-label="${esc(t("gameOver"))}">${head}<p class="muted">seed ${result.seed} · ${esc(result.rules.language)}</p></section>
+      <section class="panel" aria-label="${esc(t("gameOver"))}">${head}<p class="muted">${esc(t("seedLabel", { seed: result.seed }))} · ${esc(t("gameLanguageShort", { lang: result.rules.language }))}</p></section>
       <section class="panel"><h2><label for="seeAs">${t("seeAs")}</label></h2><select id="seeAs">${opts}</select></section>
       <section class="panel" aria-labelledby="rolesTitle"><h2 id="rolesTitle">${t("roles")}</h2><ul class="players">${players}</ul></section>
     </div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle">${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div></section>
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div></section>
     <section class="panel brain" aria-labelledby="brainTitle">${brainHtml}</section>`);
   if (changed && live && atEnd) { const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight; }
   else if (changed && oldLog) { const log = document.getElementById("log"); if (log && !atEnd) log.scrollTop = oldLog.scrollTop; }
