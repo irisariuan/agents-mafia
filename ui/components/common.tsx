@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { GameEvent } from "../../src/engine/types.ts";
 import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
-import { useSmoothText } from "../lib/smooth.ts";
+import { prefersReducedMotion, useSmoothText } from "../lib/smooth.ts";
 
 export interface Player {
   id: string;
@@ -593,6 +593,23 @@ export function LogBox({
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(follow);
   const frame = useRef(0);
+  // The speaking block slides up when it appears and down when it goes (none of it with reduced motion).
+  const liveRef = useRef<HTMLDivElement>(null);
+  const lastLive = useRef<{ node: ReactNode; h: number } | null>(null);
+  const [leaving, setLeaving] = useState<{ node: ReactNode; h: number } | null>(null);
+  useLayoutEffect(() => {
+    if (live) {
+      lastLive.current = { node: live, h: liveRef.current?.offsetHeight ?? 0 };
+      if (leaving) setLeaving(null);
+      return;
+    }
+    const last = lastLive.current;
+    lastLive.current = null;
+    if (!last || prefersReducedMotion()) return;
+    setLeaving(last);
+    const timer = setTimeout(() => setLeaving(null), 320);
+    return () => clearTimeout(timer);
+  }, [!!live, live]);
   const report = () => {
     if (!onCursor || frame.current) return;
     frame.current = requestAnimationFrame(() => {
@@ -638,7 +655,17 @@ export function LogBox({
       <div id={id} role="log" aria-labelledby={`${id}Title`}>
         {children}
       </div>
-      {live ? <div className="log-live">{live}</div> : null}
+      {live ? (
+        <div ref={liveRef} className="log-live log-live-in">
+          {live}
+        </div>
+      ) : leaving ? (
+        // The block that just emptied, sliding down out of view. A negative margin takes it out of the
+        // layout at once, so the log's height changes in one step and the scroll position stays put.
+        <div className="log-live log-live-out" aria-hidden="true" style={{ marginTop: -leaving.h }}>
+          {leaving.node}
+        </div>
+      ) : null}
     </div>
   );
 }

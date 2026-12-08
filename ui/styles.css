@@ -93,10 +93,13 @@
   .log { @apply relative max-h-[65vh] overflow-auto; }
   /* Long tables of players scroll inside their panel instead of stretching the page. */
   .players-list { @apply relative max-h-[min(55vh,32rem)] overflow-auto overscroll-contain; }
+  /* The scroll box clips at its edges, so its padding (set where it's used, with a matching negative margin) leaves room for a highlight's outline or a focus ring. */
   /* Who is speaking now: held at the bottom of the log over the lines behind it, blurred. It is the
      log's last child, so it takes space only while someone speaks and never hides the newest line. */
   .log-live { @apply sticky bottom-0 z-10 bg-panel max-h-[40vh] overflow-auto; }
   .log-live:empty { display: none; }
+  .log-live-in { animation: live-in 220ms ease-out; }
+  .log-live-out { animation: live-out 300ms ease-in forwards; pointer-events: none; }
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .log-live { background: color-mix(in srgb, var(--panel) 78%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
   }
@@ -189,5 +192,7 @@
   .conn-on::before { content: "● "; color: var(--ok); }
 }
 @keyframes blink { 50% { opacity: 0; } }
+@keyframes live-in { from { transform: translateY(35%); opacity: 0; } }
+@keyframes live-out { to { transform: translateY(100%); opacity: 0; } }
 @keyframes stream-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes speaking { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }

@@ -989,7 +989,7 @@ function TokensBadge({ st, id }: { st: any; id: string }) {
 function SeatItem({ id, highlighted, className = "", children }: { id: string; highlighted: string | null; className?: string; children: React.ReactNode }) {
   const on = highlighted === id;
   return (
-    <li data-seat={id} className={`list-none py-1.5 ${className} ${on ? "hl" : ""}`} aria-current={on ? "true" : undefined}>
+    <li data-seat={id} className={`list-none px-1 py-1.5 ${className} ${on ? "hl" : ""}`} aria-current={on ? "true" : undefined}>
       {children}
     </li>
   );
@@ -1039,7 +1039,7 @@ function Game(props: Ctx) {
           </div>
           <div className="panel">
             <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
-            <ul className="players-list m-0 p-0" tabIndex={0} aria-labelledby="tableTitle">
+            <ul className="players-list -mx-1.5 my-0 p-1.5" tabIndex={0} aria-labelledby="tableTitle">
               {v.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === me.id ? "text-accent" : ""}`}>
                   <PlayerMark id={p.id} />
@@ -1330,7 +1330,7 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
           </div>
           <div className="panel">
             <h2 id="rolesTitle" className="panel-title">{t("roles")}</h2>
-            <ul className="players-list m-0 p-0" tabIndex={0} aria-labelledby="rolesTitle">
+            <ul className="players-list -mx-1.5 my-0 p-1.5" tabIndex={0} aria-labelledby="rolesTitle">
               {result.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === mySeat ? "text-accent" : ""}`}>
                   <PlayerMark id={p.id} role={p.role} />
@@ -1368,7 +1368,7 @@ function Spectate(props: Ctx) {
       <div className="grid gap-3.5 md:grid-cols-[280px_1fr]">
         <div className="panel">
           <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
-          <ul className="players-list m-0 p-0" tabIndex={0} aria-labelledby="tableTitle">
+          <ul className="players-list -mx-1.5 my-0 p-1.5" tabIndex={0} aria-labelledby="tableTitle">
             {(state.players || []).map((p: any) => (
               <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={p.alive ? "" : "dead"}>
                 <PlayerMark id={p.id} />
