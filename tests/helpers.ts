@@ -42,3 +42,8 @@ export function defaultMove(_view: PlayerView, req: DecisionRequest): Decision {
       return { target: null };
   }
 }
+
+/** The wolf-kill options that are not the wolf or a known teammate (self-knife options come last). */
+export function prey(view: PlayerView, req: DecisionRequest): string[] {
+  return (req.options ?? []).filter((o) => o !== view.me.id && !view.teammates.includes(o));
+}

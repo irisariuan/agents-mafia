@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Game } from "../src/engine/game.ts";
 import type { Decision, DecisionRequest, PlayerView, RoleName, Rules } from "../src/engine/types.ts";
-import { ScriptAgent, defaultMove } from "./helpers.ts";
+import { ScriptAgent, defaultMove, prey } from "./helpers.ts";
 
 // P1, P2 wolves; P3 seer; P4-P7 villagers.
 const deal: RoleName[] = ["werewolf", "werewolf", "seer", "villager", "villager", "villager", "villager"];
@@ -15,7 +15,7 @@ function run(rules: Partial<Rules>, move: (v: PlayerView, r: DecisionRequest) =>
 }
 
 const alwaysRaise = (v: PlayerView, r: DecisionRequest): Decision =>
-  r.kind === "raise_hand" ? { raiseHand: true } : r.kind === "wolf_kill" ? { target: r.options!.at(-1)! } : defaultMove(v, r);
+  r.kind === "raise_hand" ? { raiseHand: true } : r.kind === "wolf_kill" ? { target: prey(v, r).at(-1)! } : defaultMove(v, r);
 
 const followUpSpeeches = (events: Awaited<ReturnType<Game["run"]>>["events"], day: number, type = "speech") =>
   events.filter((e) => e.type === type && e.day === day && e.seq > events.find((h) => h.type === "hands_raised" && h.day === day && h.data?.channel === (type === "speech" ? "day" : "wolves"))!.seq && !e.data?.tie);

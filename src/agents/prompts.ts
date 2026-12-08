@@ -94,6 +94,10 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
           `Self-destruct: any wolf except a Hidden Wolf may self-destruct during the day (after the discussion, before the vote${rules.sheriff ? ", or after the sheriff campaign speeches" : ""}). They reveal themself as a wolf and die at once with no last words, and the day ends with no vote.${rules.sheriff ? " During the election this moves the election to the next day; a second self-destruct during it loses the badge. A sheriff who self-destructs loses the badge." : ""}`,
         ]
       : []),
+    ...(rules.wolfSkipKill ? ['No kill: at night the wolves may vote "none". If "none" gets the most wolf votes, nobody is attacked that night.'] : []),
+    ...(rules.wolfSelfKnife
+      ? ["Self-knife: the wolves may attack a fellow wolf, or one of them may attack themself, for example to look like a saved or attacked villager. It is an ordinary wolf kill: the Witch may save them and the Guard may protect them."]
+      : []),
     `When a player dies, the moderator reveals ${rules.deathReveal === "none" ? "nothing about their role" : rules.deathReveal === "team" ? "only their team" : "their role"}.`,
   ];
   if (roleCounts.seer) lines.push("Seer: each night checks one player and privately learns wolf or good.");

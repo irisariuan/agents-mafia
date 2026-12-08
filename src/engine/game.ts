@@ -607,6 +607,11 @@ export class Game {
         const [a, b] = this.rng.shuffle(req.options ?? []);
         return { target: a ?? null, target2: b ?? null };
       }
+      case "wolf_kill": {
+        // A wolf whose reply failed attacks a non-wolf; it does not skip the kill or attack its own team.
+        const others = (req.options ?? []).filter((id) => this.get(id).team !== "wolves");
+        return { target: this.rng.pick(others.length ? others : (req.options ?? [])) };
+      }
       default:
         return { target: req.allowNone ? null : this.rng.pick(req.options ?? []) };
     }
@@ -793,27 +798,39 @@ export class Game {
       this.currentConv = null;
     }
     const packIds = new Set(wolves.map((w) => w.id));
-    const killOptions = this.alive().filter((p) => !packIds.has(p.id)).map((p) => p.id);
+    // Fellow wolves come last, so a "first option" default still attacks a non-wolf.
+    const killOptions = [
+      ...this.alive().filter((p) => !packIds.has(p.id)).map((p) => p.id),
+      ...(this.rules.wolfSelfKnife ? wolves.map((w) => w.id) : []),
+    ];
+    const canSkip = this.rules.wolfSkipKill;
     const wolfVotes = await Promise.all(
       wolves.map(async (w) => {
         const d = await this.ask(w.id, {
           kind: "wolf_kill",
           day: this.day,
-          prompt: "Vote for the player the wolves should kill tonight.",
+          prompt:
+            "Vote for the player the wolves should kill tonight." +
+            (this.rules.wolfSelfKnife ? " You may also choose a fellow wolf or yourself." : "") +
+            (canSkip ? ' Or vote "none" to kill nobody tonight.' : ""),
           promptKey: "prompt_wolf_vote",
           options: killOptions,
-          allowNone: false,
+          allowNone: canSkip,
         });
         return { wolf: w.id, target: d.target ?? null };
       }),
     );
     for (const v of wolfVotes) {
-      this.emit("wolf_vote", wolfVis, this.t("wolf_vote", { voter: this.label(v.wolf), target: this.label(v.target) }), {
+      const text = v.target ? this.t("wolf_vote", { voter: this.label(v.wolf), target: this.label(v.target) }) : this.t("wolf_vote_none", { voter: this.label(v.wolf) });
+      this.emit("wolf_vote", wolfVis, text, {
         actor: v.wolf,
         data: { target: v.target },
       });
     }
-    const wolfTarget = this.plurality(wolfVotes.map((v) => v.target).filter((x): x is PlayerId => !!x));
+    // A "none" vote counts as a choice of its own when wolves may skip the kill; a tie is broken at random.
+    const NOBODY = "__nobody__" as PlayerId;
+    const picked = this.plurality(canSkip ? wolfVotes.map((v) => v.target ?? NOBODY) : wolfVotes.map((v) => v.target).filter((x): x is PlayerId => !!x));
+    const wolfTarget = picked === NOBODY ? null : picked;
     this.emit("wolf_target", wolfVis, wolfTarget ? this.t("wolf_target", { target: this.label(wolfTarget) }) : this.t("wolf_no_target"), {
       data: { target: wolfTarget },
     });

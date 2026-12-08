@@ -21,6 +21,8 @@ export const DEFAULT_RULES: Rules = {
   anonymousVotes: false,
   sheriff: false,
   selfDestruct: true,
+  wolfSkipKill: true,
+  wolfSelfKnife: true,
   maxSpeechChars: 800,
   maxDays: 20,
   language: "en",

@@ -98,6 +98,10 @@ export class ScriptedAgent implements Agent {
       }
       case "guard_protect":
         return { decision: { target: pick() } };
+      case "wolf_kill": {
+        const prey = options.filter((o) => !knownGood.has(o) && o !== view.me.id);
+        return { decision: { target: prey.length ? this.rng.pick(prey) : pick() } };
+      }
       default:
         return { decision: { target: pick() } };
     }

@@ -61,6 +61,10 @@ export interface Rules {
   sheriff: boolean;
   /** Wolves (all but the Hidden Wolf) may self-destruct during the day: after the sheriff campaign speeches or after the discussion. They die with no last words and the day ends; during the election it moves to the next day (a second time loses the badge). */
   selfDestruct: boolean;
+  /** Wolves may vote "none" at night; if "none" gets the most wolf votes, nobody is attacked (空刀). */
+  wolfSkipKill: boolean;
+  /** Wolves may attack a fellow wolf or themselves at night (自刀). It is a normal wolf kill: the Witch may save and the Guard may protect. */
+  wolfSelfKnife: boolean;
   /** Show every player's remaining say tokens to everyone in the conversation. Off: each player sees only their own. */
   showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */

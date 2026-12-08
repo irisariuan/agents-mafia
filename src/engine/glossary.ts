@@ -248,6 +248,32 @@ const TERMS: GlossaryTerm[] = [
       ko: "늑대인간이 정체를 밝히고 즉시 죽는 것. 유언은 없고 낮은 투표 없이 끝납니다. 보안관 선거 중이면 선거가 연기됩니다.",
     },
   },
+  {
+    id: "no_kill",
+    icon: "🫥",
+    rule: "wolfSkipKill",
+    name: { en: "no kill", zh: "空刀", "zh-TW": "空刀", ja: "噛みなし", ko: "공격 없음" },
+    desc: {
+      en: "The wolves choose to attack nobody tonight, so nobody dies to the wolves and the Witch hears of no victim.",
+      zh: "狼人当晚选择不刀人：没有人被狼人杀死，女巫也看不到刀口。",
+      "zh-TW": "狼人當晚選擇不刀人：沒有人被狼人殺死，女巫也看不到刀口。",
+      ja: "人狼がその夜、誰も襲撃しないこと。人狼による死者は出ず、魔女にも犠牲者は知らされない。",
+      ko: "늑대인간이 그날 밤 아무도 공격하지 않는 것. 늑대인간에게 죽는 사람이 없고 마녀도 희생자를 듣지 못합니다.",
+    },
+  },
+  {
+    id: "self_knife",
+    icon: "🗡️",
+    rule: "wolfSelfKnife",
+    name: { en: "self-knife", zh: "自刀", "zh-TW": "自刀", ja: "自噛み", ko: "자기 공격" },
+    desc: {
+      en: "The wolves attack one of their own at night, often to pass as a villager the Witch saved. The Witch may save them and the Guard may protect them.",
+      zh: "狼人夜里刀自己或狼队友，常用来骗女巫的解药、伪装成好人。女巫可以救，守卫可以守。",
+      "zh-TW": "狼人夜裡刀自己或狼隊友，常用來騙女巫的解藥、偽裝成好人。女巫可以救，守衛可以守。",
+      ja: "人狼が夜に自分や仲間の人狼を襲撃すること。魔女の薬を引き出して村人に見せかけるためによく使う。魔女は救え、騎士は守れる。",
+      ko: "늑대인간이 밤에 자신이나 동료 늑대인간을 공격하는 것. 마녀의 해독약을 끌어내 마을 사람처럼 보이려고 자주 씁니다. 마녀는 살릴 수 있고 수호자는 보호할 수 있습니다.",
+    },
+  },
 ];
 
 function roleTerm(r: RoleName): GlossaryTerm {

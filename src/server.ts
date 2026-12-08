@@ -60,6 +60,10 @@ export interface RoomSettings {
   anonymousVotes: boolean;
   /** Day 1 sheriff election. */
   sheriff: boolean;
+  /** Wolves may kill nobody at night (空刀). */
+  wolfSkipKill: boolean;
+  /** Wolves may attack a fellow wolf or themselves (自刀). */
+  wolfSelfKnife: boolean;
   /** How many AI players write lessons when the game ends (0 = none; the winners' MVP comes first, the rest are random). */
   memoryWriters: number;
   /** Personality per AI player, in AI-player order ("" = a random preset). Only the first (seats - humanSeats) are used. */
@@ -197,6 +201,8 @@ export class Room {
       allowSpectators: opts.allowSpectators !== false,
       anonymousVotes: opts.anonymousVotes ?? rules.anonymousVotes ?? false,
       sheriff: opts.sheriff ?? rules.sheriff ?? false,
+      wolfSkipKill: rules.wolfSkipKill ?? true,
+      wolfSelfKnife: rules.wolfSelfKnife ?? true,
       memoryWriters: opts.memory ? Math.min(opts.memory.writers ?? DEFAULT_MEMORY_WRITERS, ALL_WRITERS) : 0,
       personalities: Array.from({ length: this.totalSeats }, (_, i) => cleanStyle(opts.overrides.personalities?.[i] ?? opts.config.players?.[i]?.personality ?? "")),
       aiTakeover: opts.standIn?.enabled !== false,
@@ -499,6 +505,8 @@ export class Room {
     if (patch.allowSpectators !== undefined) s.allowSpectators = !!patch.allowSpectators;
     if (patch.anonymousVotes !== undefined) s.anonymousVotes = !!patch.anonymousVotes;
     if (patch.sheriff !== undefined) s.sheriff = !!patch.sheriff;
+    if (patch.wolfSkipKill !== undefined) s.wolfSkipKill = !!patch.wolfSkipKill;
+    if (patch.wolfSelfKnife !== undefined) s.wolfSelfKnife = !!patch.wolfSelfKnife;
     if (patch.memoryWriters !== undefined) {
       if (!this.opts.memory) throw new HttpError(400, "Memories are not set up on this server.");
       const n = Number(patch.memoryWriters);
@@ -535,7 +543,7 @@ export class Room {
     if (typeof language === "string" && language.trim()) this.settings.language = language.trim().slice(0, 40);
     const { game } = buildGame(this.opts.config, {
       ...this.opts.overrides,
-      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff },
+      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff, wolfSkipKill: this.settings.wolfSkipKill, wolfSelfKnife: this.settings.wolfSelfKnife },
       language: this.settings.language,
       personalities: this.settings.personalities,
       humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),

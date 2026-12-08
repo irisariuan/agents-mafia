@@ -76,7 +76,7 @@ describe("night resolution", () => {
 
 describe("day and death triggers", () => {
   test("illegal moves fall back to a safe default and are logged", async () => {
-    const { game } = setup(["werewolf", "villager", "villager", "villager"], { 1: (v, req) => (req.kind === "wolf_kill" ? { target: "P1" } : defaultMove(v, req)) });
+    const { game } = setup(["werewolf", "villager", "villager", "villager"], { 1: (v, req) => (req.kind === "wolf_kill" ? { target: "P9" } : defaultMove(v, req)) });
     const r = await game.run();
     const entry = r.brains.P1!.entries.find((e) => e.kind === "wolf_kill")!;
     expect(entry.fallback).toBe(true);
