@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { GameEvent } from "../../src/engine/types.ts";
 import { langTag, roleName, setLang, t, UI_LANGS, useLang } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
+import { useSmoothText } from "../lib/smooth.ts";
 
 export interface Player {
   id: string;
@@ -393,6 +394,38 @@ function SpeakingDots() {
  * Speeches being written right now, in the same title layout as the log: "NAME is speaking…" above the
  * words; once the speech is finished the title is just the speaker's chip, as it will be in the log.
  */
+/**
+ * Text that is still arriving, revealed at a steady pace with each new bit fading in (see lib/smooth.ts).
+ * Mentions become chips once their text has settled. A caret follows the text until it is complete.
+ */
+export function SmoothText({ text, done }: { text: string; done: boolean }) {
+  const sm = useSmoothText(text, done);
+  // Don't turn half a mention ("@P1" of "@P12") into a chip: hold it back with the fresh text.
+  let settled = sm.settled;
+  let held = "";
+  const partial = !done || sm.revealing ? /@P?\d*$/i.exec(settled) : null;
+  if (partial) {
+    held = partial[0];
+    settled = settled.slice(0, partial.index);
+  }
+  return (
+    <>
+      <Mentioned text={settled} />
+      {held}
+      {sm.fresh.map((f) => (
+        <span key={f.key} className="stream-in">
+          {f.text}
+        </span>
+      ))}
+      {done && !sm.revealing ? null : (
+        <span className="caret" aria-hidden="true">
+          ▍
+        </span>
+      )}
+    </>
+  );
+}
+
 export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: string }) {
   const { players } = useContext(MentionContext);
   return (
@@ -428,12 +461,7 @@ export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: stri
               )}
             </div>
             <div className="speech-body">
-              <Mentioned text={s.text} />
-              {s.done ? null : (
-                <span className="caret" aria-hidden="true">
-                  ▍
-                </span>
-              )}
+              <SmoothText text={s.text} done={!!s.done} />
             </div>
           </div>
         );
