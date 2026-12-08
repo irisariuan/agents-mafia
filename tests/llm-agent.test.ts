@@ -19,6 +19,7 @@ class FakeProvider implements LLMProvider {
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     this.calls.push(req);
     if (this.reply) return { text: this.reply(req, this.calls.length), model: req.model };
+    const reasoning = req.showThinking ? "NATIVE-SUMMARY" : undefined;
     const props = req.schema.properties as Record<string, { enum?: string[] }>;
     const out: Record<string, string | boolean> = { assessment: "hmm", notes: "note" };
     if (props.raise_hand) out.raise_hand = false;
@@ -26,7 +27,7 @@ class FakeProvider implements LLMProvider {
     if (props.speech) out.speech = "I am a simple villager.";
     if (props.action) out.action = "none";
     if (props.target) out.target = props.target.enum!.find((x) => x !== "none") ?? "none";
-    return { text: "```json\n" + JSON.stringify(out) + "\n```", model: req.model, usage: { inputTokens: 10, outputTokens: 5 } };
+    return { text: "```json\n" + JSON.stringify(out) + "\n```", reasoning, model: req.model, usage: { inputTokens: 10, outputTokens: 5 } };
   }
 }
 
@@ -111,5 +112,26 @@ describe("refusals", () => {
     const e = r.brains.P1!.entries[0]!;
     expect(e.fallback).toBe(true);
     expect(e.error).toMatch(/refused/);
+  });
+});
+
+describe("native thinking summaries", () => {
+  const roles = { werewolf: 1, seer: 1, villager: 2 };
+  test("off by default: not requested, not stored", async () => {
+    const provider = new FakeProvider();
+    const agent = new LLMAgent({ provider, model: "m" });
+    const r = await new Game({ roles, agents: [agent, agent, agent, agent], seed: 3, rules: { maxDays: 1 } }).run();
+    expect(provider.calls.every((c) => !c.showThinking)).toBe(true);
+    expect(Object.values(r.brains).flatMap((b) => b.entries).some((e) => e.nativeThinking)).toBe(false);
+  });
+  test("on: goes to the brain log only, never into notes, prompts or anyone's view", async () => {
+    const provider = new FakeProvider();
+    const agent = new LLMAgent({ provider, model: "m", showThinking: true });
+    const r = await new Game({ roles, agents: [agent, agent, agent, agent], seed: 3, rules: { maxDays: 1 } }).run();
+    const entries = Object.values(r.brains).flatMap((b) => b.entries);
+    expect(entries.some((e) => e.nativeThinking === "NATIVE-SUMMARY")).toBe(true);
+    expect(Object.values(r.brains).some((b) => b.notebook.includes("NATIVE"))).toBe(false);
+    expect(r.events.some((e) => JSON.stringify(e).includes("NATIVE"))).toBe(false);
+    expect(provider.calls.some((c) => (c.system + c.user).includes("NATIVE"))).toBe(false);
   });
 });

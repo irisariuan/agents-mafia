@@ -312,7 +312,7 @@ export class Game {
     const problem = this.checkDecision(req, decision);
     if (problem) {
       error = error ?? meta.error ?? problem;
-      decision = { ...this.defaultDecision(req), thinking: decision.thinking, notes: decision.notes };
+      decision = { ...this.defaultDecision(req), thinking: decision.thinking, nativeThinking: decision.nativeThinking, notes: decision.notes };
       fallback = true;
     }
     // Mentions become @P3 everywhere, so every view can show them as name chips.
@@ -329,6 +329,7 @@ export class Game {
       phase: this.phase,
       kind: req.kind,
       thinking: decision.thinking,
+      nativeThinking: decision.nativeThinking,
       notes: decision.notes,
       output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
       fallback: fallback || meta.fallback || undefined,
