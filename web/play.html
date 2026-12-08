@@ -445,7 +445,7 @@ function renderGame() {
   const roleLine = `${esc(roleName(me.role))} · ${t("team")}: ${esc(teamName(me.team))}`;
   const mates = v.teammates.length ? `<p>${t("teammates")}: ${v.teammates.map((id) => esc(playerName(v, id))).join(", ")}</p>` : "";
   const offline = new Set((state.members || []).filter((m) => !m.connected).map((m) => m.name));
-  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.id !== me.id && offline.has(p.name) ? ` · <span class="muted">${t("offline")}</span>` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
+  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.id !== me.id && offline.has(p.name) ? ` · <span class="muted">${t("offline")}</span>` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}${tokensBadge(v.sayTokens, p.id)}</li>`).join("");
   return `<div class="grid">
     <div class="side">
       <div class="panel"><h2>${t("role")}</h2><p><b>${esc(me.name)} (${me.id})</b></p><p>${roleLine}</p>${mates}</div>
@@ -532,9 +532,15 @@ function renderOver(result, mySeat) {
     <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(mine, result.players, mySeat)}</div></section></div>`;
 }
 
+/** Say tokens left in the current conversation, beside a player, when this viewer may see them. */
+function tokensBadge(st, id) {
+  if (!st || st.left[id] === undefined) return "";
+  return ` · <span class="muted">${esc(t("sayTokensLeft", { n: st.left[id], max: st.max }))}</span>`;
+}
+
 function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
-  const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
+  const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}${tokensBadge(state.sayTokens, p.id)}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
     <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [], state.players)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section></div>`;
 }

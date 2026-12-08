@@ -19,6 +19,7 @@ import type {
   Team,
   Visibility,
   Winner,
+  SayTokens,
 } from "./types.ts";
 
 /** Anything that can play a seat: an LLM agent, a scripted bot, a test double. */
@@ -110,6 +111,8 @@ export interface GameResult {
   players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string }[];
   events: EventLog["events"];
   brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }>;
+  /** Live only: say tokens left in the conversation in progress (moderator view). */
+  sayTokens?: SayTokens | null;
   /** Memories from past games that some players started with. Set only when memories were handed out. */
   memoriesGiven?: Record<PlayerId, { id: string; lesson: string }[]>;
   /** Lessons written after the game (added by the host once the game is over). */
@@ -253,7 +256,27 @@ export class Game {
       events: this.log.visibleTo(id, me.team),
       private: priv,
       notebook: this.brains[id]?.notebook ?? "",
+      sayTokens: this.sayTokensFor(id),
     };
+  }
+
+  /**
+   * Remaining say tokens a viewer may see. A player sees their own count; with showSayTokens on,
+   * everyone's in that conversation. The wolves' chat is visible to wolves only. "moderator" sees
+   * all; "public" (spectators) sees the day's counts only when showSayTokens is on.
+   */
+  sayTokensFor(viewer: PlayerId | "public" | "moderator"): SayTokens | null {
+    const conv = this.currentConv;
+    if (!conv || !conv.limited) return null;
+    const inConv = (id: string) => conv.order.some((p) => p.id === id);
+    let ids: PlayerId[];
+    if (viewer === "moderator") ids = [...conv.tokens.keys()];
+    else if (viewer === "public") ids = conv.channel === "day" && this.rules.showSayTokens ? [...conv.tokens.keys()] : [];
+    else if (!inConv(viewer) && (conv.channel === "wolves" || !this.rules.showSayTokens)) ids = [];
+    else ids = this.rules.showSayTokens ? [...conv.tokens.keys()] : [viewer];
+    ids = ids.filter((id) => id === viewer || this.get(id).alive);
+    if (!ids.length) return null;
+    return { channel: conv.channel, max: this.rules.sayTokens, left: Object.fromEntries(ids.map((id) => [id, conv.tokens.get(id) ?? 0])) };
   }
 
   private publicRevealOf(p: PlayerState): string | undefined {
@@ -983,6 +1006,7 @@ export class Game {
       })),
       events: this.log.events,
       brains: this.brains,
+      ...(this.currentConv?.limited ? { sayTokens: this.sayTokensFor("moderator") } : {}),
       ...(this.memoriesGiven ? { memoriesGiven: this.memoriesGiven } : {}),
     };
   }

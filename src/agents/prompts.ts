@@ -142,6 +142,18 @@ function playerLabel(view: PlayerView, id: string): string {
   return p ? `${p.name} (${p.id})` : id;
 }
 
+/** Say tokens left in this conversation: always your own, and everyone's when the table shows them. */
+function sayTokensText(view: PlayerView): string[] {
+  const st = view.sayTokens;
+  if (!st) return [];
+  const lines = ["# Say tokens (this conversation)"];
+  const mine = st.left[view.me.id];
+  if (mine !== undefined) lines.push(`You have ${mine} of ${st.max} left.`);
+  const others = Object.entries(st.left).filter(([id]) => id !== view.me.id);
+  if (others.length) lines.push(`Others: ${others.map(([id, n]) => `${playerLabel(view, id)} ${n}`).join(", ")}.`);
+  return [...lines, ""];
+}
+
 export function userPrompt(view: PlayerView, req: DecisionRequest, minimal = false): string {
   const table = view.players
     .map((p) => {
@@ -172,6 +184,7 @@ export function userPrompt(view: PlayerView, req: DecisionRequest, minimal = fal
     knowledge.join("\n"),
     "",
     ...(minimal ? [] : ["# Your notebook", view.notebook || "(empty)", ""]),
+    ...sayTokensText(view),
     "# Game log (everything you have seen)",
     eventLogText(view.events),
     "",

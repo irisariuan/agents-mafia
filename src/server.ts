@@ -372,6 +372,7 @@ export class Room {
       ...this.lobby(),
       players: r.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, alive: p.alive })),
       events: r.events.filter((e) => e.visibility.kind === "public"),
+      sayTokens: this.game.sayTokensFor("public"),
     };
   }
 
