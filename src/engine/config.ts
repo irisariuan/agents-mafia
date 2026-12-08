@@ -1,4 +1,4 @@
-import { ROLES, ROLE_NAMES, isRoleName } from "./roles.ts";
+import { ROLES, ROLE_NAMES, isRoleName, wolfCount } from "./roles.ts";
 import type { RoleCounts, RoleName, Rules } from "./types.ts";
 
 export const DEFAULT_RULES: Rules = {
@@ -79,6 +79,31 @@ export const PRESETS: Record<string, Preset> = {
     description: "4 wolves, 4 villagers, Seer, Witch, Hunter, Guard.",
     roles: { werewolf: 4, villager: 4, seer: 1, witch: 1, hunter: 1, guard: 1 },
   },
+  "10-cupid": {
+    name: "10 players, Cupid",
+    description: "3 wolves, 3 villagers, Seer, Witch, Hunter, Cupid. Cupid's lovers can form a third side.",
+    roles: { werewolf: 3, villager: 3, seer: 1, witch: 1, hunter: 1, cupid: 1 },
+  },
+  "12-wolf-king": {
+    name: "12 players, Wolf King and Guard",
+    description: "3 wolves and a Wolf King, 4 villagers, Seer, Witch, Hunter, Guard.",
+    roles: { werewolf: 3, wolf_king: 1, villager: 4, seer: 1, witch: 1, hunter: 1, guard: 1 },
+  },
+  "12-white-wolf-king": {
+    name: "12 players, White Wolf King and Knight",
+    description: "3 wolves and a White Wolf King, 4 villagers, Seer, Witch, Guard, Knight.",
+    roles: { werewolf: 3, white_wolf_king: 1, villager: 4, seer: 1, witch: 1, guard: 1, knight: 1 },
+  },
+  "12-hidden-wolf": {
+    name: "12 players, Hidden Wolf and Gravekeeper",
+    description: "3 wolves and a Hidden Wolf, 4 villagers, Seer, Witch, Hunter, Gravekeeper.",
+    roles: { werewolf: 3, hidden_wolf: 1, villager: 4, seer: 1, witch: 1, hunter: 1, gravekeeper: 1 },
+  },
+  "9-jester": {
+    name: "9 players, Jester",
+    description: "2 wolves, 3 villagers, Seer, Witch, Guard, Jester. The Jester wins alone if voted out.",
+    roles: { werewolf: 2, villager: 3, seer: 1, witch: 1, guard: 1, jester: 1 },
+  },
 };
 
 export const DEFAULT_PRESET = "12";
@@ -119,19 +144,20 @@ export function validateSetup(roles: RoleCounts): string[] {
     if (!isRoleName(name)) errors.push(`Unknown role "${name}"`);
     else if (!Number.isInteger(count) || (count ?? 0) < 0) errors.push(`Bad count for ${name}: ${count}`);
   }
-  const wolves = roles.werewolf ?? 0;
+  const wolves = wolfCount(roles);
   const total = totalPlayers(roles);
   const good = total - wolves;
   if (total < 4) errors.push(`Need at least 4 players, got ${total}`);
   if (wolves < 1) errors.push("Need at least 1 werewolf");
   if (wolves >= good) errors.push(`Wolves (${wolves}) must be fewer than the other players (${good})`);
+  if ((roles.cupid ?? 0) > 1) errors.push("At most 1 Cupid");
   return errors;
 }
 
 /** Warnings about balance that don't block the game. */
 export function balanceWarnings(roles: RoleCounts, rules: Rules): string[] {
   const warnings: string[] = [];
-  const wolves = roles.werewolf ?? 0;
+  const wolves = wolfCount(roles);
   const total = totalPlayers(roles);
   const ratio = wolves / total;
   if (ratio > 0.35) warnings.push(`High wolf ratio (${wolves}/${total}); wolves are favoured.`);
@@ -143,7 +169,9 @@ export function balanceWarnings(roles: RoleCounts, rules: Rules): string[] {
       warnings.push("Side-kill win needs both villagers and power roles; wolves will also win at parity.");
     }
   }
-  for (const r of ["seer", "witch", "guard", "hunter", "idiot"] as RoleName[]) {
+  if ((roles.cupid ?? 0) > 0 && total < 8) warnings.push("Cupid works best with 8 or more players.");
+  if ((roles.hidden_wolf ?? 0) > 0 && wolves - (roles.hidden_wolf ?? 0) === 0) warnings.push("Only Hidden Wolves on the wolves' team; they kill on their own from the first night.");
+  for (const r of ROLE_NAMES.filter((r) => r !== "werewolf" && r !== "villager")) {
     if ((roles[r] ?? 0) > 1) warnings.push(`${roles[r]} ${r}s in play; each acts on their own.`);
   }
   return warnings;

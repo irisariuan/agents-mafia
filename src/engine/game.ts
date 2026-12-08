@@ -2,7 +2,7 @@ import { DEFAULT_RULES, languageName, totalPlayers, validateSetup } from "./conf
 import { translator } from "./i18n.ts";
 import { normalizeMentions } from "./mentions.ts";
 import { EventLog, MODERATOR, PUBLIC, WOLVES, only } from "./log.ts";
-import { ROLES, ROLE_NAMES } from "./roles.ts";
+import { ROLES, ROLE_NAMES, SHOOTER_ROLES, channelTeam, seerSeesWolf } from "./roles.ts";
 import { Rng } from "./rng.ts";
 import type {
   BrainEntry,
@@ -117,7 +117,16 @@ interface PlayerState extends PlayerInfo {
   alive: boolean;
   canVote: boolean;
   idiotRevealed: boolean;
+  /** A role the whole table has seen, e.g. a Knight who dueled or a White Wolf King who self-destructed. */
+  shownRole?: RoleName;
   agent: Agent;
+}
+
+/** How a player died. Poisoned and heartbroken shooters (Hunter, Wolf King) cannot shoot. */
+type DeathCause = "wolves" | "poison" | "vote" | "shot" | "duel" | "explode" | "heartbreak";
+interface Death {
+  id: PlayerId;
+  cause: DeathCause;
 }
 
 export interface GameOptions {
@@ -140,7 +149,10 @@ export interface GameResult {
   seed: number;
   roles: RoleCounts;
   rules: Rules;
-  players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string; style?: string }[];
+  /** side: who this player wins with, when it is not their team (lovers on opposite teams, and their Cupid). */
+  players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string; style?: string; side?: Winner }[];
+  /** The two players Cupid linked, if any. */
+  lovers?: [PlayerId, PlayerId];
   events: EventLog["events"];
   brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }>;
   /** Live only: say tokens left in the conversation in progress (moderator view). */
@@ -196,6 +208,14 @@ export class Game {
   private witch: Record<PlayerId, { save: boolean; poison: boolean }> = {};
   private guardLast: Record<PlayerId, PlayerId | null> = {};
   private seerResults: Record<PlayerId, { day: number; target: PlayerId; wolf: boolean }[]> = {};
+  private knightUsed: Record<PlayerId, boolean> = {};
+  private graveResults: Record<PlayerId, { day: number; target: PlayerId; wolf: boolean }[]> = {};
+  /** Cupid's lovers, once linked. */
+  private lovers: [PlayerId, PlayerId] | null = null;
+  /** Who was voted out on the most recent day, for the Gravekeeper. */
+  private lastVotedOut: PlayerId | null = null;
+  /** Who reads the wolves' channel tonight: the whole team, or just the hunting wolves when a Hidden Wolf hunts. */
+  private wolfVis: Visibility = WOLVES;
   private winner: Winner | null = null;
   private memoriesGiven?: Record<PlayerId, { id: string; lesson: string }[]>;
 
@@ -251,6 +271,8 @@ export class Game {
       if (p.role === "witch") this.witch[p.id] = { save: true, poison: true };
       if (p.role === "guard") this.guardLast[p.id] = null;
       if (p.role === "seer") this.seerResults[p.id] = [];
+      if (p.role === "knight") this.knightUsed[p.id] = false;
+      if (p.role === "gravekeeper") this.graveResults[p.id] = [];
     }
   }
 
@@ -296,6 +318,13 @@ export class Game {
     if (me.role === "guard") priv.lastProtected = this.guardLast[id] ?? null;
     if (me.role === "seer") priv.checks = structuredClone(this.seerResults[id] ?? []);
     if (me.role === "idiot") priv.revealed = me.idiotRevealed;
+    if (me.role === "knight") priv.duelUsed = this.knightUsed[id] ?? false;
+    if (me.role === "gravekeeper") priv.graves = structuredClone(this.graveResults[id] ?? []);
+    if (this.lovers?.includes(id)) {
+      const partner = this.lovers[0] === id ? this.lovers[1] : this.lovers[0];
+      priv.lover = { partner, partnerRole: this.get(partner).role, thirdSide: this.loversThirdSide() };
+    }
+    if (me.role === "cupid" && this.lovers) priv.linked = { lovers: [...this.lovers], thirdSide: this.loversThirdSide() };
     const players: PublicPlayer[] = this.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -306,11 +335,11 @@ export class Game {
     }));
     return {
       me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive, style: me.style },
-      teammates: me.team === "wolves" ? this.players.filter((p) => p.team === "wolves" && p.id !== id).map((p) => p.id) : [],
+      teammates: this.teammatesOf(me),
       players,
       rules: { ...this.rules },
       roleCounts: { ...this.roles },
-      events: this.log.visibleTo(id, me.team),
+      events: this.log.visibleTo(id, channelTeam(me.role)),
       private: priv,
       notebook: this.brains[id]?.notebook ?? "",
       sayTokens: this.sayTokensFor(id),
@@ -336,9 +365,47 @@ export class Game {
     return { channel: conv.channel, max: this.rules.sayTokens, left: Object.fromEntries(ids.map((id) => [id, conv.tokens.get(id) ?? 0])) };
   }
 
+  /**
+   * Wolves a player knows. Hunting wolves know each other but not the Hidden Wolf;
+   * the Hidden Wolf knows them all.
+   */
+  private teammatesOf(me: PlayerState): PlayerId[] {
+    if (me.team !== "wolves") return [];
+    const wolves = this.players.filter((p) => p.team === "wolves" && p.id !== me.id);
+    return (me.role === "hidden_wolf" ? wolves : wolves.filter((p) => p.role !== "hidden_wolf")).map((p) => p.id);
+  }
+
+  /** The wolves who hunt tonight: every living wolf but the Hidden Wolf, who hunts only once the rest are dead. */
+  private pack(): PlayerState[] {
+    const wolves = this.alive().filter((p) => p.team === "wolves");
+    const hunters = wolves.filter((p) => p.role !== "hidden_wolf");
+    return hunters.length ? hunters : wolves;
+  }
+
+  /** True when Cupid linked a wolf and a non-wolf: the lovers (and Cupid) then form their own side. */
+  private loversThirdSide(): boolean {
+    if (!this.lovers) return false;
+    const [a, b] = this.lovers.map((id) => this.get(id).team === "wolves");
+    return a !== b;
+  }
+
+  /** Players on the lovers' side (both lovers and Cupid), when the lovers form a third side. */
+  private loversSide(): Set<PlayerId> {
+    if (!this.lovers || !this.loversThirdSide()) return new Set();
+    return new Set([...this.lovers, ...this.players.filter((p) => p.role === "cupid").map((p) => p.id)]);
+  }
+
+  /** Who a player wins with. */
+  sideOf(id: PlayerId): Winner {
+    if (this.loversSide().has(id)) return "lovers";
+    const p = this.get(id);
+    return p.team === "neutral" ? "jester" : p.team;
+  }
+
   private publicRevealOf(p: PlayerState): string | undefined {
     if (this.phase === "end") return this.roleLabel(p.role);
     if (p.idiotRevealed) return this.roleLabel("idiot");
+    if (p.shownRole) return this.roleLabel(p.shownRole);
     if (p.alive) return undefined;
     if (this.rules.deathReveal === "role") return this.roleLabel(p.role);
     if (this.rules.deathReveal === "team") return this.t(`team_${p.team}`);
@@ -361,7 +428,7 @@ export class Game {
     let fallback = false;
     let error: string | undefined;
     let streamed = false;
-    const visibility = req.kind === "wolf_chat" ? WOLVES : PUBLIC;
+    const visibility = req.kind === "wolf_chat" ? this.wolfVis : PUBLIC;
     const stream = (text: string, done: boolean) => {
       const s: SpeechStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, visibility, text: text.slice(0, this.speechLimit(req, true)), done };
       for (const l of this.streamListeners) l(s);
@@ -419,7 +486,7 @@ export class Game {
       thinking: decision.thinking,
       nativeThinking: decision.nativeThinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
+      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -440,6 +507,12 @@ export class Game {
     }
     if (req.kind === "interrupt") {
       return typeof d.interrupt === "boolean" ? null : "missing interrupt";
+    }
+    if (req.kind === "cupid_link") {
+      if (!d.target || !d.target2) return "pick two players";
+      if (d.target === d.target2) return "pick two different players";
+      if (!req.options?.includes(d.target) || !req.options.includes(d.target2)) return "illegal lover";
+      return null;
     }
     if (req.kind === "witch_act") {
       const w = req.witch!;
@@ -469,6 +542,10 @@ export class Game {
         return { raiseHand: false };
       case "interrupt":
         return { interrupt: false };
+      case "cupid_link": {
+        const [a, b] = this.rng.shuffle(req.options ?? []);
+        return { target: a ?? null, target2: b ?? null };
+      }
       default:
         return { target: req.allowNone ? null : this.rng.pick(req.options ?? []) };
     }
@@ -536,15 +613,44 @@ export class Game {
         data: { role: p.role },
       });
     }
-    const wolves = this.players.filter((p) => p.team === "wolves");
-    this.emit("wolf_roster", WOLVES, this.t("wolf_roster", { wolves: wolves.map((w) => this.label(w.id)).join(", ") }), {
-      data: { wolves: wolves.map((w) => w.id) },
-    });
+    // The hunting wolves know each other. A Hidden Wolf knows them too, but they don't know the Hidden Wolf.
+    const wolves = this.players.filter((p) => p.team === "wolves" && p.role !== "hidden_wolf");
+    if (wolves.length) {
+      this.emit("wolf_roster", WOLVES, this.t("wolf_roster", { wolves: wolves.map((w) => this.label(w.id)).join(", ") }), {
+        data: { wolves: wolves.map((w) => w.id) },
+      });
+    }
+    for (const h of this.players.filter((p) => p.role === "hidden_wolf")) {
+      this.emit("wolf_roster", only(h.id), this.t("hidden_wolf_roster", { wolves: wolves.map((w) => this.label(w.id)).join(", ") || this.t("none") }), {
+        actor: h.id,
+        data: { wolves: wolves.map((w) => w.id), hidden: true },
+      });
+    }
   }
 
   private async night() {
     this.phase = "night";
     this.emit("phase", PUBLIC, this.t("night_falls", { day: this.day }));
+
+    // 0. Gravekeeper: learns about the player voted out on the day before.
+    if (this.lastVotedOut) {
+      const out = this.lastVotedOut;
+      const wolf = this.get(out).team === "wolves";
+      for (const g of this.aliveWith("gravekeeper")) {
+        this.graveResults[g.id]!.push({ day: this.day, target: out, wolf });
+        this.emit("gravekeeper_result", only(g.id), this.t(wolf ? "grave_result_wolf" : "grave_result_good", { target: this.label(out) }), {
+          actor: g.id,
+          data: { target: out, wolf },
+        });
+      }
+      this.lastVotedOut = null;
+    }
+
+    // 0b. Cupid links two lovers on the first night.
+    if (this.day === 1 && !this.lovers) {
+      const cupid = this.aliveWith("cupid")[0];
+      if (cupid) await this.cupidLink(cupid);
+    }
 
     // 1. Guard
     const guarded = new Set<PlayerId>();
@@ -569,8 +675,11 @@ export class Game {
       });
     }
 
-    // 2. Wolves: private chat, then each wolf votes
-    const wolves = this.alive().filter((p) => p.team === "wolves");
+    // 2. Wolves: private chat, then each hunting wolf votes. A Hidden Wolf hunts only once every other wolf is dead,
+    // and then the night's wolf events go to the hunting wolves by seat instead of the whole team.
+    const wolves = this.pack();
+    this.wolfVis = wolves.some((w) => w.role === "hidden_wolf") ? only(...wolves.map((w) => w.id)) : WOLVES;
+    const wolfVis = this.wolfVis;
     if (wolves.length > 1) {
       const conv = this.conversation(wolves, "wolves");
       for (let round = 0; round < this.rules.wolfChatRounds; round++) {
@@ -585,7 +694,8 @@ export class Game {
       }
       this.currentConv = null;
     }
-    const killOptions = this.alive().filter((p) => p.team !== "wolves").map((p) => p.id);
+    const packIds = new Set(wolves.map((w) => w.id));
+    const killOptions = this.alive().filter((p) => !packIds.has(p.id)).map((p) => p.id);
     const wolfVotes = await Promise.all(
       wolves.map(async (w) => {
         const d = await this.ask(w.id, {
@@ -600,13 +710,13 @@ export class Game {
       }),
     );
     for (const v of wolfVotes) {
-      this.emit("wolf_vote", WOLVES, this.t("wolf_vote", { voter: this.label(v.wolf), target: this.label(v.target) }), {
+      this.emit("wolf_vote", wolfVis, this.t("wolf_vote", { voter: this.label(v.wolf), target: this.label(v.target) }), {
         actor: v.wolf,
         data: { target: v.target },
       });
     }
     const wolfTarget = this.plurality(wolfVotes.map((v) => v.target).filter((x): x is PlayerId => !!x));
-    this.emit("wolf_target", WOLVES, wolfTarget ? this.t("wolf_target", { target: this.label(wolfTarget) }) : this.t("wolf_no_target"), {
+    this.emit("wolf_target", wolfVis, wolfTarget ? this.t("wolf_target", { target: this.label(wolfTarget) }) : this.t("wolf_no_target"), {
       data: { target: wolfTarget },
     });
 
@@ -664,7 +774,7 @@ export class Game {
         allowNone: false,
       });
       if (!d.target) continue;
-      const wolf = this.get(d.target).team === "wolves";
+      const wolf = seerSeesWolf(this.get(d.target).role);
       this.seerResults[s.id]!.push({ day: this.day, target: d.target, wolf });
       this.emit("seer_result", only(s.id), this.t(wolf ? "seer_result_wolf" : "seer_result_good", { target: this.label(d.target) }), {
         actor: s.id,
@@ -673,13 +783,15 @@ export class Game {
     }
 
     // 5. Resolve
-    const deaths: { id: PlayerId; cause: "wolves" | "poison" }[] = [];
+    const killed: Death[] = [];
     if (wolfTarget) {
       const isGuarded = guarded.has(wolfTarget);
       const dies = isGuarded && saved ? this.rules.guardAndSaveKills : !isGuarded && !saved;
-      if (dies) deaths.push({ id: wolfTarget, cause: "wolves" });
+      if (dies) killed.push({ id: wolfTarget, cause: "wolves" });
     }
-    for (const id of poisoned) if (!deaths.some((d) => d.id === id)) deaths.push({ id, cause: "poison" });
+    for (const id of poisoned) if (!killed.some((d) => d.id === id)) killed.push({ id, cause: "poison" });
+    // A lover dies with their partner; at night that is announced with the other deaths, without saying why.
+    const deaths = this.markDead(killed);
     this.emit("night_resolution", MODERATOR, `Night ${this.day} resolved.`, {
       data: { wolfTarget, guarded: [...guarded], saved, poisoned: [...poisoned], deaths },
     });
@@ -692,7 +804,6 @@ export class Game {
       return;
     }
     const order = this.rng.shuffle(deaths); // don't leak cause by order
-    for (const d of order) this.get(d.id).alive = false;
     this.emit("death", PUBLIC, this.t("deaths", { names: order.map((d) => this.label(d.id)).join(", ") }), {
       data: { ids: order.map((d) => d.id) },
     });
@@ -702,10 +813,73 @@ export class Game {
       this.rules.nightLastWords === "always" || (this.rules.nightLastWords === "first_night" && this.day === 1);
     for (const d of order) {
       if (lastWordsOk) await this.lastWords(d.id);
-      if (this.get(d.id).role === "hunter" && d.cause !== "poison") {
-        await this.hunterShot(d.id);
-        if (this.checkWin()) return;
+      await this.deathTriggers([d]);
+      if (this.checkWin()) return;
+    }
+  }
+
+  /** Cupid picks two lovers. Each lover learns their partner and the partner's role; Cupid learns if they now form a third side. */
+  private async cupidLink(cupid: PlayerState) {
+    const d = await this.ask(cupid.id, {
+      kind: "cupid_link",
+      day: this.day,
+      prompt: "You are Cupid. Choose two different players to become lovers (you may choose yourself).",
+      promptKey: "prompt_cupid",
+      options: this.alive().map((p) => p.id),
+      allowNone: false,
+      picks: 2,
+    });
+    const a = d.target!;
+    const b = d.target2!;
+    this.lovers = [a, b];
+    const third = this.loversThirdSide();
+    this.emit("lovers", only(cupid.id), this.t(third ? "cupid_linked_third" : "cupid_linked", { a: this.label(a), b: this.label(b) }), {
+      actor: cupid.id,
+      data: { lovers: [a, b], thirdSide: third },
+    });
+    for (const [me, partner] of [[a, b], [b, a]] as const) {
+      this.emit("lovers", only(me), this.t(third ? "lover_info_third" : "lover_info", { partner: this.label(partner), role: this.roleLabel(this.get(partner).role) }), {
+        data: { partner, partnerRole: this.get(partner).role, thirdSide: third },
+      });
+    }
+  }
+
+  /**
+   * Mark players dead. A lover whose partner dies here dies too (heartbreak).
+   * Returns everyone who died, in order; players already dead are skipped.
+   */
+  private markDead(list: Death[]): Death[] {
+    const out: Death[] = [];
+    const kill = (d: Death) => {
+      const p = this.get(d.id);
+      if (!p.alive) return;
+      p.alive = false;
+      out.push(d);
+      if (this.lovers?.includes(d.id)) {
+        const partner = this.lovers[0] === d.id ? this.lovers[1] : this.lovers[0];
+        kill({ id: partner, cause: "heartbreak" });
       }
+    };
+    for (const d of list) kill(d);
+    return out;
+  }
+
+  /** Daytime deaths: announce heartbreaks and reveal roles if the rules say so. */
+  private announceDayDeaths(deaths: Death[]) {
+    for (const d of deaths) {
+      if (d.cause === "heartbreak") {
+        this.emit("heartbreak", PUBLIC, this.t("heartbreak", { name: this.label(d.id) }), { actor: d.id, data: { id: d.id, dead: d.id } });
+      }
+    }
+    this.revealDeaths(deaths.map((d) => d.id));
+  }
+
+  /** Hunters and Wolf Kings shoot when they die, unless they were poisoned or died of heartbreak. */
+  private async deathTriggers(deaths: Death[]) {
+    for (const d of deaths) {
+      if (this.checkWin()) return;
+      const p = this.get(d.id);
+      if (SHOOTER_ROLES.includes(p.role) && d.cause !== "poison" && d.cause !== "heartbreak") await this.shoot(d.id);
     }
   }
 
@@ -733,27 +907,33 @@ export class Game {
     });
   }
 
-  private async hunterShot(id: PlayerId) {
+  /** A dead Hunter or Wolf King may shoot one living player. Shooting shows their role to everyone. */
+  private async shoot(id: PlayerId) {
+    const shooter = this.get(id);
+    const wolfKing = shooter.role === "wolf_king";
     const d = await this.ask(id, {
-      kind: "hunter_shoot",
+      kind: wolfKing ? "wolf_king_shoot" : "hunter_shoot",
       day: this.day,
-      prompt: "You are the Hunter and you have died. You may shoot one living player, who dies with you, or shoot no one.",
-      promptKey: "prompt_hunter",
+      prompt: wolfKing
+        ? "You are the Wolf King and you have died. You may shoot one living player, who dies with you, or shoot no one."
+        : "You are the Hunter and you have died. You may shoot one living player, who dies with you, or shoot no one.",
+      promptKey: wolfKing ? "prompt_wolf_king" : "prompt_hunter",
       options: this.alive().map((p) => p.id),
       allowNone: true,
     });
     if (!d.target) {
-      this.emit("hunter_shot", PUBLIC, this.t("hunter_no_shot", { hunter: this.label(id) }), { actor: id, data: { target: null } });
+      this.emit("hunter_shot", PUBLIC, this.t("hunter_no_shot", { hunter: this.label(id) }), { actor: id, data: { target: null, role: shooter.role } });
       return;
     }
-    this.get(d.target).alive = false;
-    this.emit("hunter_shot", PUBLIC, this.t("hunter_shot", { hunter: this.label(id), target: this.label(d.target) }), {
+    shooter.shownRole = shooter.role;
+    const deaths = this.markDead([{ id: d.target, cause: "shot" }]);
+    this.emit("hunter_shot", PUBLIC, this.t(wolfKing ? "wolf_king_shot" : "hunter_shot", { hunter: this.label(id), target: this.label(d.target) }), {
       actor: id,
-      data: { target: d.target },
+      data: { target: d.target, role: shooter.role },
     });
-    this.revealDeaths([d.target]);
-    // A shot hunter (e.g. two hunters) can shoot too.
-    if (this.get(d.target).role === "hunter" && !this.checkWin()) await this.hunterShot(d.target);
+    this.announceDayDeaths(deaths);
+    // A player who is shot can shoot too, if they are a Hunter or Wolf King.
+    await this.deathTriggers(deaths);
   }
 
   private async daySpeech(id: PlayerId, prompt: string, promptKey: string, extra: Record<string, unknown> = {}) {
@@ -945,6 +1125,10 @@ export class Game {
     }
     this.currentConv = null;
 
+    // Knights may duel and White Wolf Kings may self-destruct before the vote. Either can end the day.
+    if (await this.dayActions()) return;
+    if (this.checkWin()) return;
+
     this.phase = "vote";
     this.emit("phase", PUBLIC, this.t("vote_begins"));
     let candidates = this.alive().map((p) => p.id);
@@ -975,12 +1159,87 @@ export class Game {
       this.emit("idiot_revealed", PUBLIC, this.t("idiot_revealed", { name: this.label(out) }), { actor: out });
       return;
     }
-    p.alive = false;
+    const deaths = this.markDead([{ id: out, cause: "vote" }]);
+    this.lastVotedOut = out;
     this.emit("vote_result", PUBLIC, this.t("eliminated", { name: this.label(out) }), { data: { eliminated: out } });
-    this.revealDeaths([out]);
+    if (p.role === "jester") {
+      // The Jester wins alone the moment the village votes them out.
+      this.winner = "jester";
+      return;
+    }
+    this.announceDayDeaths(deaths);
     if (this.checkWin()) return;
     await this.lastWords(out);
-    if (p.role === "hunter") await this.hunterShot(out);
+    await this.deathTriggers(deaths);
+  }
+
+  /**
+   * After the discussion, each living Knight with an unused duel and each living White Wolf King
+   * is asked (all at once) whether to act. Actions resolve in seat order. Returns true if the
+   * day ends now with no vote: a Knight's duel found a wolf, or a White Wolf King self-destructed.
+   */
+  private async dayActions(): Promise<boolean> {
+    const actors = this.alive().filter((p) => (p.role === "knight" && !this.knightUsed[p.id]) || p.role === "white_wolf_king");
+    if (!actors.length) return false;
+    const answers = await Promise.all(
+      actors.map(async (p) => {
+        const others = this.alive().filter((x) => x.id !== p.id).map((x) => x.id);
+        const d =
+          p.role === "knight"
+            ? await this.ask(p.id, {
+                kind: "knight_duel",
+                day: this.day,
+                prompt:
+                  "You are the Knight. Before the vote you may reveal yourself and duel one player. If they are a wolf, they die and the day ends with no vote. If not, you die. You can duel only once per game. Choose a player, or none to wait.",
+                promptKey: "prompt_knight",
+                options: others,
+                allowNone: true,
+              })
+            : await this.ask(p.id, {
+                kind: "white_wolf_explode",
+                day: this.day,
+                prompt:
+                  "You are the White Wolf King. Before the vote you may self-destruct: you reveal yourself and die, and take one player with you. The day then ends with no vote. Choose a player to take, or none to wait.",
+                promptKey: "prompt_white_wolf",
+                options: others,
+                allowNone: true,
+              });
+        return { p, target: d.target ?? null };
+      }),
+    );
+    for (const { p, target } of answers) {
+      if (!target || !p.alive || !this.get(target).alive) continue;
+      if (p.role === "knight") {
+        this.knightUsed[p.id] = true;
+        p.shownRole = "knight";
+        const wolf = this.get(target).team === "wolves";
+        const deaths = this.markDead([{ id: wolf ? target : p.id, cause: "duel" }]);
+        this.emit("knight_duel", PUBLIC, this.t(wolf ? "knight_duel_wolf" : "knight_duel_good", { knight: this.label(p.id), target: this.label(target) }), {
+          actor: p.id,
+          data: { target, wolf, dead: wolf ? target : p.id },
+        });
+        this.announceDayDeaths(deaths);
+        if (this.checkWin()) return true;
+        await this.deathTriggers(deaths);
+        if (this.checkWin()) return true;
+        if (wolf) return true;
+      } else {
+        p.shownRole = "white_wolf_king";
+        const deaths = this.markDead([
+          { id: p.id, cause: "explode" },
+          { id: target, cause: "explode" },
+        ]);
+        this.emit("white_wolf_explode", PUBLIC, this.t("white_wolf_explode", { name: this.label(p.id), target: this.label(target) }), {
+          actor: p.id,
+          data: { target, dead: [p.id, target] },
+        });
+        this.announceDayDeaths(deaths);
+        if (this.checkWin()) return true;
+        await this.deathTriggers(deaths);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Simultaneous vote. Returns the players with the most votes (empty if nobody voted). */
@@ -1036,18 +1295,26 @@ export class Game {
   checkWin(): boolean {
     if (this.winner) return true;
     const living = this.alive();
-    const wolves = living.filter((p) => p.team === "wolves").length;
-    const others = living.length - wolves;
-    if (wolves === 0) {
+    // Lovers on opposite teams (with their Cupid) win once nobody else is left.
+    const loversSide = this.loversSide();
+    if (loversSide.size && this.lovers!.every((id) => this.get(id).alive) && living.every((p) => loversSide.has(p.id))) {
+      this.winner = "lovers";
+      return true;
+    }
+    const allWolves = living.filter((p) => p.team === "wolves").length;
+    if (allWolves === 0) {
       this.winner = "village";
       return true;
     }
-    if (wolves >= others) {
+    // A wolf in love with a non-wolf plays for the lovers now, so the wolves' count leaves them out.
+    const wolves = living.filter((p) => p.team === "wolves" && !loversSide.has(p.id)).length;
+    const others = living.length - wolves;
+    if (wolves > 0 && wolves >= others) {
       // Parity: the wolves control every vote from here.
       this.winner = "wolves";
       return true;
     }
-    if (this.rules.winCondition === "side") {
+    if (wolves > 0 && this.rules.winCondition === "side") {
       const villagersAlive = living.filter((p) => p.role === "villager").length;
       const powersAlive = living.filter((p) => ROLES[p.role].power).length;
       const hadVillagers = (this.roles.villager ?? 0) > 0;
@@ -1067,7 +1334,11 @@ export class Game {
         ? this.t("win_village")
         : this.winner === "wolves"
           ? this.t("win_wolves")
-          : this.t("win_draw", { days: this.day });
+          : this.winner === "lovers"
+            ? this.t("win_lovers")
+            : this.winner === "jester"
+              ? this.t("win_jester")
+              : this.t("win_draw", { days: this.day });
     this.emit("game_over", PUBLIC, this.t("game_over", { winner: winText }), { data: { winner: this.winner } });
     this.emit("note", PUBLIC, this.t("roles_were", {
       roles: this.players.map((p) => `${this.label(p.id)} ${this.roleLabel(p.role)}`).join(", "),
@@ -1090,7 +1361,9 @@ export class Game {
         alive: p.alive,
         agent: p.agent.label,
         ...(p.style ? { style: p.style } : {}),
+        ...(this.sideOf(p.id) !== p.team ? { side: this.sideOf(p.id) } : {}),
       })),
+      ...(this.lovers ? { lovers: [...this.lovers] as [PlayerId, PlayerId] } : {}),
       events: this.log.events,
       brains: this.brains,
       ...(this.currentConv?.limited ? { sayTokens: this.sayTokensFor("moderator") } : {}),

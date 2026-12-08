@@ -62,6 +62,23 @@ export class ScriptedAgent implements Agent {
         const wolf = options.find((o) => knownWolves.has(o));
         return { decision: { target: wolf ?? (this.rng.next() < 0.5 ? pick() : null) } };
       }
+      case "wolf_king_shoot": {
+        const nonTeam = options.filter((o) => !knownGood.has(o));
+        return { decision: { target: nonTeam.length && this.rng.next() < 0.7 ? this.rng.pick(nonTeam) : null } };
+      }
+      case "cupid_link": {
+        const [a, b] = this.rng.shuffle(options);
+        return { decision: { target: a ?? null, target2: b ?? null } };
+      }
+      case "knight_duel": {
+        // Duel a player another check showed as a wolf, or now and then take a chance.
+        const wolf = options.find((o) => knownWolves.has(o));
+        return { decision: { target: wolf ?? (this.rng.next() < 0.15 ? pick() : null) } };
+      }
+      case "white_wolf_explode": {
+        const nonTeam = options.filter((o) => !knownGood.has(o));
+        return { decision: { target: nonTeam.length && this.rng.next() < 0.1 ? this.rng.pick(nonTeam) : null } };
+      }
       case "guard_protect":
         return { decision: { target: pick() } };
       default:

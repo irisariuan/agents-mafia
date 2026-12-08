@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import type { Agent, Game, GameResult } from "./engine/game.ts";
 import { translator } from "./engine/i18n.ts";
 import { canSee } from "./engine/log.ts";
+import { channelTeam } from "./engine/roles.ts";
 import { Rng } from "./engine/rng.ts";
 import type { PlayerId, PlayerView, RoleName, Team, Winner } from "./engine/types.ts";
 
@@ -209,7 +210,7 @@ export function pickReflectors(result: GameResult, isAgent: (id: PlayerId) => bo
   const agents = result.players.filter((p) => isAgent(p.id));
   const picks: { id: PlayerId; pickedAs: "winner" | "random" }[] = [];
   if (result.winner !== "draw") {
-    const side = agents.filter((p) => p.team === result.winner);
+    const side = agents.filter((p) => (p.side ?? p.team) === result.winner);
     const survivors = side.filter((p) => p.alive);
     const pool = survivors.length ? survivors : side;
     if (pool.length) picks.push({ id: rng.pick(pool).id, pickedAs: "winner" });
@@ -278,7 +279,7 @@ async function reflectWith(
     picks.map(async ({ id, pickedAs }): Promise<Reflection> => {
       const agent = agentFor(id)!;
       const p = result.players.find((x) => x.id === id)!;
-      const won = result.winner === p.team;
+      const won = result.winner === (p.side ?? p.team);
       try {
         const raw = await agent.reflect(viewFor(id), reflectionPrompt(won));
         const lesson = scrubLesson(raw, result.players);
@@ -298,7 +299,7 @@ async function reflectWith(
           model: r.model,
           role: p.role,
           team: p.team,
-          won: result.winner === p.team,
+          won: result.winner === (p.side ?? p.team),
           winner: result.winner,
           pickedAs: r.pickedAs,
           language: result.rules.language,
@@ -323,11 +324,14 @@ export function viewFromResult(result: GameResult, id: PlayerId): PlayerView {
   const tr = translator(result.rules.language);
   return {
     me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive },
-    teammates: me.team === "wolves" ? result.players.filter((p) => p.team === "wolves" && p.id !== id).map((p) => p.id) : [],
+    teammates:
+      me.team === "wolves"
+        ? result.players.filter((p) => p.team === "wolves" && p.id !== id && (me.role === "hidden_wolf" || p.role !== "hidden_wolf")).map((p) => p.id)
+        : [],
     players: result.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, alive: p.alive, canVote: true, revealed: tr(`role_${p.role}`) })),
     rules: { ...result.rules },
     roleCounts: { ...result.roles },
-    events: result.events.filter((e) => canSee(e.visibility, id, me.team)).map((e) => structuredClone(e)),
+    events: result.events.filter((e) => canSee(e.visibility, id, channelTeam(me.role))).map((e) => structuredClone(e)),
     private: {},
     notebook: result.brains?.[id]?.notebook ?? "",
   };

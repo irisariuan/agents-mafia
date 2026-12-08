@@ -1,3 +1,5 @@
+import { ROLE_UI } from "./strings-roles.ts";
+
 // Interface strings for the browser pages, by interface language. The game's own language (what agents speak) is chosen separately.
 export const UI: Record<string, Record<string, string>> = {
   en: {
@@ -1818,3 +1820,5 @@ export const UI: Record<string, Record<string, string>> = {
     statusReflecting: "끝났습니다. AI 플레이어가 교훈을 쓰고 있습니다…",
   },
 };
+
+for (const [lang, table] of Object.entries(ROLE_UI)) Object.assign((UI[lang] ??= {}), table);

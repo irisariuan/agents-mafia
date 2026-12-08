@@ -2,7 +2,8 @@
 
 export type PlayerId = string; // "P1", "P2", ...
 
-export type Team = "wolves" | "village";
+/** "neutral" is for solo roles (the Jester) who are on nobody's side. */
+export type Team = "wolves" | "village" | "neutral";
 
 export type RoleName =
   | "werewolf"
@@ -11,7 +12,14 @@ export type RoleName =
   | "witch"
   | "hunter"
   | "guard"
-  | "idiot";
+  | "idiot"
+  | "wolf_king"
+  | "white_wolf_king"
+  | "hidden_wolf"
+  | "knight"
+  | "gravekeeper"
+  | "cupid"
+  | "jester";
 
 /** How many of each role are in the game. Every count is adjustable. */
 export type RoleCounts = Partial<Record<RoleName, number>>;
@@ -98,6 +106,11 @@ export type EventType =
   | "vote_result"
   | "idiot_revealed"
   | "hunter_shot"
+  | "lovers"
+  | "heartbreak"
+  | "knight_duel"
+  | "white_wolf_explode"
+  | "gravekeeper_result"
   | "interrupted"
   | "hands_raised"
   | "game_over"
@@ -141,6 +154,10 @@ export type DecisionKind =
   | "interrupt"
   | "vote"
   | "hunter_shoot"
+  | "wolf_king_shoot"
+  | "cupid_link"
+  | "knight_duel"
+  | "white_wolf_explode"
   | "last_words";
 
 /** A request from the moderator to one player. */
@@ -155,6 +172,8 @@ export interface DecisionRequest {
   options?: PlayerId[];
   /** True if the player may choose no target (abstain / skip). */
   allowNone?: boolean;
+  /** How many different targets to pick from `options` (Cupid picks 2). Default 1. */
+  picks?: number;
   /** Follow-up speeches this player has left in this conversation; null = no limit. */
   tokensLeft?: number | null;
   /** Speech requests: the normal length limit in characters. */
@@ -182,6 +201,8 @@ export interface Decision {
   speech?: string;
   /** Chosen target, or null for none. */
   target?: PlayerId | null;
+  /** Cupid only: the second lover. */
+  target2?: PlayerId | null;
   /** Witch only. */
   action?: "save" | "poison" | "none";
   /** raise_hand only: true to ask for another turn to speak. */
@@ -238,4 +259,5 @@ export interface BrainEntry {
   usage?: { inputTokens?: number; outputTokens?: number };
 }
 
-export type Winner = Team | "draw";
+/** Who won. "lovers": a wolf and a non-wolf linked by Cupid outlived everyone else. "jester": the Jester was voted out. */
+export type Winner = "wolves" | "village" | "lovers" | "jester" | "draw";

@@ -29,6 +29,7 @@ interface Result {
   players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string }[];
   events: GameEvent[];
   brains: Record<string, { notebook: string; entries: BrainEntry[] }>;
+  lovers?: [string, string];
   sayTokens?: { channel: string; max: number; left: Record<string, number> } | null;
 }
 
@@ -167,7 +168,8 @@ function visibleTo(result: Result, e: GameEvent, id: string) {
   if (v.kind === "public") return true;
   if (id === "public") return false;
   const p = result.players.find((x) => x.id === id);
-  if (v.kind === "team") return !!p && p.team === v.team;
+  // The Hidden Wolf is on the wolves' team but never reads the wolves' channel.
+  if (v.kind === "team") return !!p && p.team === v.team && p.role !== "hidden_wolf";
   if (v.kind === "players") return v.ids.includes(id);
   return false;
 }
@@ -193,7 +195,7 @@ function Replay(props: {
   const bp = result.players.find((p) => p.id === brainOf);
   // Show a speech in progress only to the view that would see the finished speech.
   const seer = result.players.find((x) => x.id === seeAs);
-  const shown = lines.filter((s) => seeAs === "all" || s.channel === "public" || (seer && seer.team === "wolves"));
+  const shown = lines.filter((s) => seeAs === "all" || s.channel === "public" || (seer && seer.team === "wolves" && seer.role !== "hidden_wolf"));
 
   // Announce new log lines (live), for the selected view.
   const seen = useRef(0);
@@ -274,6 +276,7 @@ function Replay(props: {
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
                       {p.name} ({p.id}) · {roleName(p.role)}
                     </span>
+                    {result.lovers?.includes(p.id) ? <span title={t("lover")}> 💘<span className="sr-only">{t("lover")}</span></span> : null}
                     {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
                     <br />
                     <span className="text-muted">

@@ -8,10 +8,10 @@ import type { DecisionRequest, GameEvent, PlayerView, Rules } from "../engine/ty
  * and the role names players of that language use, so speech matches the moderator.
  */
 const LANGUAGE_NOTES: Record<string, string> = {
-  zh: "Write in Simplified Chinese characters (简体中文). Use the usual 狼人杀 terms: 狼人, 村民, 预言家, 女巫, 猎人, 守卫, 白痴, 好人, 神职, 法官, 遗言, 平安夜, 查杀, 金水, 弃票.",
-  "zh-TW": "Write in Traditional Chinese characters (繁體中文) with Taiwan wording, not mainland wording (e.g. 資訊 not 信息, 身分, 平手). Use the 狼人殺 terms players in Taiwan use: 狼人, 平民, 預言家, 女巫, 獵人, 守衛, 白癡, 好人, 神職, 法官, 遺言, 平安夜, 查殺, 金水, 棄票.",
-  ja: "Write natural Japanese as players speak at a 人狼 table. Use these role names: 人狼, 村人, 占い師, 魔女, ハンター (the role that shoots on death), 騎士 (the night protector), 愚者 (the Idiot). Other usual terms: 村人陣営, 人狼陣営, 白 / 黒 (占い結果), CO (カミングアウト), 遺言, 追放, 棄権.",
-  ko: "Write natural Korean as players speak at a 마피아 / 늑대인간 game. Use these role names: 늑대인간, 시민, 예언자, 마녀, 사냥꾼 (shoots on death), 수호자 (the night protector), 바보 (the Idiot). Other usual terms: 시민 진영, 늑대인간 진영, 사회자, 유언, 추방, 기권.",
+  zh: "Write in Simplified Chinese characters (简体中文). Use the usual 狼人杀 terms: 狼人, 村民, 预言家, 女巫, 猎人, 守卫, 白痴, 狼王, 白狼王, 隐狼, 骑士, 守墓人, 丘比特, 情侣, 小丑, 好人, 神职, 法官, 遗言, 平安夜, 查杀, 金水, 弃票.",
+  "zh-TW": "Write in Traditional Chinese characters (繁體中文) with Taiwan wording, not mainland wording (e.g. 資訊 not 信息, 身分, 平手). Use the 狼人殺 terms players in Taiwan use: 狼人, 平民, 預言家, 女巫, 獵人, 守衛, 白癡, 狼王, 白狼王, 隱狼, 騎士, 守墓人, 邱比特, 情侶, 小丑, 好人, 神職, 法官, 遺言, 平安夜, 查殺, 金水, 棄票.",
+  ja: "Write natural Japanese as players speak at a 人狼 table. Use these role names: 人狼, 村人, 占い師, 魔女, ハンター (the role that shoots on death), 騎士 (the night protector), 愚者 (the Idiot), 狼王 (Wolf King), 白狼王 (White Wolf King), 潜伏狼 (Hidden Wolf), 剣士 (the dueling Knight), 墓守 (Gravekeeper), キューピッド, 恋人, てるてる (the Jester). Other usual terms: 村人陣営, 人狼陣営, 白 / 黒 (占い結果), CO (カミングアウト), 遺言, 追放, 棄権.",
+  ko: "Write natural Korean as players speak at a 마피아 / 늑대인간 game. Use these role names: 늑대인간, 시민, 예언자, 마녀, 사냥꾼 (shoots on death), 수호자 (the night protector), 바보 (the Idiot), 늑대왕 (Wolf King), 백늑대왕 (White Wolf King), 숨은 늑대 (Hidden Wolf), 기사 (the dueling Knight), 묘지기 (Gravekeeper), 큐피드, 연인, 광대 (the Jester). Other usual terms: 시민 진영, 늑대인간 진영, 사회자, 유언, 추방, 기권.",
 };
 
 /** How players actually talk at the table, per language: casual spoken register, not written style. */
@@ -72,6 +72,20 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
     );
   if (roleCounts.hunter) lines.push("Hunter: when killed, may shoot one player. Cannot shoot if poisoned.");
   if (roleCounts.idiot) lines.push("Idiot: if voted out, is revealed, survives, and loses the right to vote.");
+  if (roleCounts.wolf_king) lines.push("Wolf King: a wolf who, when killed, may shoot one player. Cannot shoot if poisoned.");
+  if (roleCounts.white_wolf_king)
+    lines.push("White Wolf King: a wolf who, once, after the day discussion and before the vote, may self-destruct and take one player with them. The day then ends with no vote.");
+  if (roleCounts.hidden_wolf)
+    lines.push("Hidden Wolf: on the wolves' team and knows the wolves, but they don't know them and they skip the wolves' chat and kill. The Seer sees them as good. Once every other wolf is dead they choose the night kill.");
+  if (roleCounts.knight)
+    lines.push("Knight: once per game, after the day discussion and before the vote, may duel one player. A wolf dies and the day ends with no vote; otherwise the Knight dies.");
+  if (roleCounts.gravekeeper) lines.push("Gravekeeper: each night after a vote-out, privately learns whether the player voted out was a wolf or good.");
+  if (roleCounts.cupid)
+    lines.push(
+      "Cupid: on the first night links two players as lovers, who learn each other. If one lover dies, the other dies too. A wolf and a non-wolf in love, with Cupid, form a third side that wins only if the two lovers are the last players alive (Cupid may be dead or alive).",
+    );
+  if (roleCounts.jester) lines.push("Jester: on nobody's side. If the Jester is voted out, the Jester alone wins and the game ends. Dying any other way, the Jester loses.");
+  if (roleCounts.hunter || roleCounts.wolf_king) lines.push("A player who dies of a broken heart cannot shoot.");
   lines.push(
     `Last words: players voted out always get last words; players killed at night get them ${rules.nightLastWords === "always" ? "always" : rules.nightLastWords === "first_night" ? "only on the first night" : "never"}.`,
   );
@@ -206,6 +220,24 @@ export function userPrompt(view: PlayerView, req: DecisionRequest, minimal = fal
   if (checks?.length) knowledge.push(`Your checks so far: ${checks.map((c) => `night ${c.day}: ${playerLabel(view, c.target)} is ${c.wolf ? "a WOLF" : "GOOD"}`).join("; ")}.`);
   const potions = view.private.potions as { save: boolean; poison: boolean } | undefined;
   if (potions) knowledge.push(`Potions left: save ${potions.save ? "yes" : "no"}, poison ${potions.poison ? "yes" : "no"}.`);
+  const graves = view.private.graves as { day: number; target: string; wolf: boolean }[] | undefined;
+  if (graves?.length) knowledge.push(`Players voted out, as you learned: ${graves.map((g) => `${playerLabel(view, g.target)} was ${g.wolf ? "a WOLF" : "GOOD"}`).join("; ")}.`);
+  if (view.private.duelUsed !== undefined) knowledge.push(`Your duel: ${view.private.duelUsed ? "already used" : "not used yet"}.`);
+  const lover = view.private.lover as { partner: string; partnerRole: string; thirdSide: boolean } | undefined;
+  if (lover)
+    knowledge.push(
+      `You are in love with ${playerLabel(view, lover.partner)} (role: ${lover.partnerRole}). If one of you dies, the other dies too.` +
+        (lover.thirdSide
+          ? " You are on opposite teams, so you two (with Cupid) now win only if you are the last players alive; your old team's win no longer counts for you."
+          : " You are on the same team, so you still play for it."),
+    );
+  const linked = view.private.linked as { lovers: string[]; thirdSide: boolean } | undefined;
+  if (linked)
+    knowledge.push(
+      `You linked ${linked.lovers.map((id) => playerLabel(view, id)).join(" and ")} as lovers.` +
+        (linked.thirdSide ? " They are a wolf and a non-wolf, so you are on their side now: you win if the two lovers are the last players alive." : " They are on the same team, so you play for the village."),
+    );
+  if (view.me.role === "hidden_wolf" && view.teammates.length) knowledge.push("The wolves do not know you are on their side.");
   if ("lastProtected" in view.private) {
     const last = view.private.lastProtected as string | null;
     knowledge.push(`Last night you protected: ${last ? playerLabel(view, last) : "nobody"}.`);
@@ -252,6 +284,8 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
       return `{${base}"interrupt": true | false}`;
     case "witch_act":
       return `{${base}"action": "save" | "poison" | "none", "target": "<player id to poison, or none>"}`;
+    case "cupid_link":
+      return `{${base}"target": "<first lover's id>", "second_target": "<second lover's id>"}`;
     default:
       return `{${base}"target": "<player id${req.allowNone ? ', or none' : ""}>"}`;
   }
@@ -283,6 +317,10 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   } else if (req.kind === "interrupt") {
     props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost ?? 2} say tokens and speak next, right now; false to let the conversation go on.` };
     required.push("interrupt");
+  } else if (req.kind === "cupid_link") {
+    props.target = { type: "string", enum: [...(req.options ?? [])], description: "The first lover." };
+    props.second_target = { type: "string", enum: [...(req.options ?? [])], description: "The second lover, a different player." };
+    required.push("target", "second_target");
   } else if (req.kind === "witch_act") {
     props.action = { type: "string", enum: ["save", "poison", "none"] };
     props.target = { type: "string", enum: [...(req.options ?? []), "none"] };
