@@ -41,6 +41,6 @@ describe("generated icons", () => {
 
   test("a dead seat gets the wolf scratch over its icon", () => {
     const html = renderToStaticMarkup(createElement(MarkWithCross, { id: "P3", dead: true }));
-    expect(html.match(new RegExp(ICON_PATHS.scratch.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length).toBe(2);
+    expect(html.match(new RegExp(ICON_PATHS.scratch.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length).toBe(1);
   });
 });
