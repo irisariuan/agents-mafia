@@ -136,8 +136,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     return d;
   }
   const bool = (v: unknown) => (typeof v === "boolean" ? v : v === "true" || v === "yes" ? true : v === "false" || v === "no" ? false : undefined);
-  if (req.kind === "sheriff_run" || req.kind === "sheriff_withdraw") {
-    const key = req.kind === "sheriff_run" ? "run" : "withdraw";
+  if (req.kind === "sheriff_run" || req.kind === "sheriff_withdraw" || req.kind === "wolf_self_destruct") {
+    const key = req.kind === "sheriff_run" ? "run" : req.kind === "sheriff_withdraw" ? "withdraw" : "destruct";
     const v = bool(r[key]);
     if (v === undefined) throw new Error(`"${key}" must be true or false`);
     d[key] = v;

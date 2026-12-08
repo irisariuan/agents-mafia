@@ -66,6 +66,8 @@ export class ScriptedAgent implements Agent {
         const nonTeam = options.filter((o) => !knownGood.has(o));
         return { decision: { target: nonTeam.length && this.rng.next() < 0.7 ? this.rng.pick(nonTeam) : null } };
       }
+      case "wolf_self_destruct":
+        return { decision: { destruct: this.rng.next() < 0.05 } };
       case "sheriff_run":
         return { decision: { run: this.rng.next() < (view.me.role === "seer" ? 0.7 : 0.3) } };
       case "sheriff_withdraw":

@@ -59,6 +59,8 @@ export interface Rules {
   anonymousVotes: boolean;
   /** Sheriff election on day 1: candidates campaign, may withdraw, the others vote. The sheriff's day vote counts 1.5, they pick the speaking direction and speak last, and they pass or tear up the badge when they die. */
   sheriff: boolean;
+  /** Wolves (all but the Hidden Wolf) may self-destruct during the day: after the sheriff campaign speeches or after the discussion. They die with no last words and the day ends; during the election it moves to the next day (a second time loses the badge). */
+  selfDestruct: boolean;
   /** Show every player's remaining say tokens to everyone in the conversation. Off: each player sees only their own. */
   showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */
@@ -113,6 +115,7 @@ export type EventType =
   | "knight_duel"
   | "white_wolf_explode"
   | "gravekeeper_result"
+  | "self_destruct"
   | "sheriff_candidates"
   | "sheriff_withdraw"
   | "sheriff_vote"
@@ -168,6 +171,7 @@ export type DecisionKind =
   | "cupid_link"
   | "knight_duel"
   | "white_wolf_explode"
+  | "wolf_self_destruct"
   | "sheriff_run"
   | "sheriff_withdraw"
   | "sheriff_vote"
@@ -216,6 +220,8 @@ export interface Decision {
   speech?: string;
   /** Chosen target, or null for none. */
   target?: PlayerId | null;
+  /** wolf_self_destruct: true to self-destruct now. */
+  destruct?: boolean;
   /** sheriff_run: true to run for sheriff. */
   run?: boolean;
   /** sheriff_withdraw: true to drop out of the race. */

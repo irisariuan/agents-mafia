@@ -61,7 +61,12 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
     ...(rules.anonymousVotes ? ["Day votes are secret: only the number of votes each player got (and how many abstained) is announced, never who voted for whom. You know only your own vote."] : []),
     ...(rules.sheriff
       ? [
-          "Sheriff: on day 1, before the discussion, players choose whether to run for sheriff. Candidates give campaign speeches and may then withdraw; the players who never ran vote among the rest (a tie means the tied candidates speak again and the voters revote; a second tie means no sheriff). The sheriff's day vote counts as 1.5 votes. Each day the sheriff picks which way the discussion goes; it starts next to them and they speak last. When the sheriff dies they pass the badge to a living player or tear it up.",
+          "Sheriff: on day 1, before the night's deaths are announced (so last night's victims still take part), players choose whether to run for sheriff. Candidates give campaign speeches and may then withdraw; the players who never ran vote among the rest (a tie means the tied candidates speak again and the voters revote; a second tie means no sheriff). The sheriff's day vote counts as 1.5 votes. Each day the sheriff picks which way the discussion goes; it starts next to them and they speak last. When the sheriff dies they pass the badge to a living player or tear it up.",
+        ]
+      : []),
+    ...(rules.selfDestruct
+      ? [
+          `Self-destruct: any wolf except a Hidden Wolf may self-destruct during the day (after the discussion, before the vote${rules.sheriff ? ", or after the sheriff campaign speeches" : ""}). They reveal themself as a wolf and die at once with no last words, and the day ends with no vote.${rules.sheriff ? " During the election this moves the election to the next day; a second self-destruct during it loses the badge. A sheriff who self-destructs loses the badge." : ""}`,
         ]
       : []),
     `When a player dies, the moderator reveals ${rules.deathReveal === "none" ? "nothing about their role" : rules.deathReveal === "team" ? "only their team" : "their role"}.`,
@@ -292,6 +297,8 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
       return `{${base}"action": "save" | "poison" | "none", "target": "<player id to poison, or none>"}`;
     case "cupid_link":
       return `{${base}"target": "<first lover's id>", "second_target": "<second lover's id>"}`;
+    case "wolf_self_destruct":
+      return `{${base}"destruct": true | false}`;
     case "sheriff_run":
       return `{${base}"run": true | false}`;
     case "sheriff_withdraw":
@@ -329,6 +336,9 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   } else if (req.kind === "interrupt") {
     props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost ?? 2} say tokens and speak next, right now; false to let the conversation go on.` };
     required.push("interrupt");
+  } else if (req.kind === "wolf_self_destruct") {
+    props.destruct = { type: "boolean", description: "true to self-destruct now, false to wait." };
+    required.push("destruct");
   } else if (req.kind === "sheriff_run") {
     props.run = { type: "boolean", description: "true to run for sheriff, false to stay out and vote." };
     required.push("run");

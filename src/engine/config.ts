@@ -20,6 +20,7 @@ export const DEFAULT_RULES: Rules = {
   showSayTokens: false,
   anonymousVotes: false,
   sheriff: false,
+  selfDestruct: true,
   maxSpeechChars: 800,
   maxDays: 20,
   language: "en",

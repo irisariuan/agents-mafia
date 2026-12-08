@@ -1004,9 +1004,11 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         </div>
       </>
     );
-  } else if (r.kind === "sheriff_run" || r.kind === "sheriff_withdraw" || r.kind === "sheriff_order") {
+  } else if (r.kind === "sheriff_run" || r.kind === "sheriff_withdraw" || r.kind === "sheriff_order" || r.kind === "wolf_self_destruct") {
     const pairs: [string, Record<string, unknown>][] =
-      r.kind === "sheriff_run"
+      r.kind === "wolf_self_destruct"
+        ? [["waitDontDestruct", { destruct: false }], ["selfDestruct", { destruct: true }]]
+        : r.kind === "sheriff_run"
         ? [["runForSheriff", { run: true }], ["dontRun", { run: false }]]
         : r.kind === "sheriff_withdraw"
           ? [["stayInRace", { withdraw: false }], ["withdrawRace", { withdraw: true }]]
