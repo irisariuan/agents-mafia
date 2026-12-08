@@ -168,6 +168,8 @@ function App() {
   const title = code ? `${t("title")} · ${code}` : t("title");
   const players: Player[] = (state && ((state.view && state.view.players) || (state.result && state.result.players) || state.players)) || [];
   const pick = (id: string) => {
+    // Picking the selected player again clears the highlight.
+    if (highlighted === id) return setHighlighted(null);
     setHighlighted(id);
     document.querySelector(`[data-seat="${id}"]`)?.scrollIntoView({ block: "nearest" });
     const p = players.find((x) => x.id === id);
@@ -226,7 +228,7 @@ function App() {
         }}
       />
       <main id="app" tabIndex={-1} className="mx-auto max-w-[1200px] p-4">
-        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick }}>
+        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted }}>
           {fail}
           {body}
         </MentionProvider>

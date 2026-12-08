@@ -218,7 +218,7 @@ function Replay(props: {
 
   return (
     // Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
-    <MentionProvider value={{ players: result.players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain }}>
+    <MentionProvider value={{ players: result.players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf }}>
       <div className="flex flex-col gap-3.5">
         <section className="panel" aria-label={t("gameOver")}>
           {over ? (
