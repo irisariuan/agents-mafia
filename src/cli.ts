@@ -12,6 +12,7 @@ import type { GameEvent, Rules } from "./engine/types.ts";
 import { parseModelRef } from "./providers/registry.ts";
 import { basename } from "node:path";
 import type { GameResult } from "./engine/game.ts";
+import { DEFAULT_PERSONALITY_FILE, PersonalityStore, resolvePersonality } from "./personalities.ts";
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, parseWriters, reflectOnReplay, replaySeats, type MemorySettings, type Reflection } from "./memory.ts";
 import { agentFromLabel, buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
 
@@ -30,6 +31,7 @@ Commands:
   roles       Show all roles
   languages   Show language codes for --language
   memories    List saved experience memories (--clear to delete them all, --delete <id> for one)
+  personalities  List personality presets; --add <text>, --set <n>=<text>, --delete <n>, --reset
   reflect     Write lessons from a finished game's log: reflect <file> [--memory-writers <n|all>] [--player P3]
 
 Options for play and batch:
@@ -63,6 +65,9 @@ Options for play and batch:
                          The winners' MVP comes first, the rest are random. Saved to the memory file.
   --no-reflect           Same as --memory-writers 0
   --memory-file <file>   Where memories are kept (default memories.local.json)
+  --personality <n>=<text|#k>  Personality for AI player n (in model order): your own text, or preset #k
+                         from \`werewolf personalities\`. Repeatable. Others get a random preset.
+  --personality-file <file>  Where personality presets are kept (default personalities.local.json)
   -n <count>             Games to play (batch only, default 100)
 
 Options for serve (plus the play options above):
@@ -94,6 +99,7 @@ Options for ui:
   --config <file>        Start with providers and a default model from this config
   --out <dir>            Where game logs are saved and replays are read (default games/)
   --memory-file <file>   Where memories are kept (default memories.local.json)
+  --personality-file <file>  Where personality presets are kept (default personalities.local.json)
 
 Options for models:
   --config <file>        Use providers from this config
@@ -111,7 +117,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-reflect", "clear", "native-thinking", "open", "dev", "prebuilt", "in-process", "no-ai-takeover", "no-seat-takeover"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-reflect", "clear", "reset", "native-thinking", "open", "dev", "prebuilt", "in-process", "no-ai-takeover", "no-seat-takeover"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -223,6 +229,25 @@ function memorySettings(args: ReturnType<typeof parseArgs>): MemorySettings {
   return { agents: n("memories", 0), each: n("memories-each", DEFAULT_MEMORIES_EACH) };
 }
 
+async function personalityStore(args: ReturnType<typeof parseArgs>): Promise<PersonalityStore> {
+  return new PersonalityStore(args.one("personality-file") ?? DEFAULT_PERSONALITY_FILE).load();
+}
+
+/**
+ * Personality presets (random picks come from them) and --personality <n>=<text|#preset> for AI player n,
+ * counted in model order (AI players keep their personality wherever they end up sitting).
+ */
+async function withPersonalities(args: ReturnType<typeof parseArgs>, o: Overrides): Promise<Overrides> {
+  const presets = (await personalityStore(args)).texts();
+  const personalities: string[] = [];
+  for (const item of args.flags.personality ?? []) {
+    const m = /^(\d+)=(.*)$/s.exec(item.trim());
+    if (!m || Number(m[1]) < 1) throw new Error(`Bad --personality "${item}". Use <AI player number>=<text or #preset>, e.g. 2=#5 or 3="dry and sarcastic".`);
+    personalities[Number(m[1]) - 1] = resolvePersonality(m[2]!, presets);
+  }
+  return { ...o, personalityPool: presets, ...(personalities.length ? { personalities } : {}) };
+}
+
 async function memoryStore(args: ReturnType<typeof parseArgs>): Promise<MemoryStore> {
   return new MemoryStore(args.one("memory-file") ?? DEFAULT_MEMORY_FILE).load();
 }
@@ -239,7 +264,7 @@ function printEvent(e: GameEvent, showPrivate: boolean) {
 
 async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   const config = await loadConfig(args.one("config"));
-  const o = overridesFrom(args);
+  const o = await withPersonalities(args, overridesFrom(args));
   const settings = memorySettings(args);
   const writers = memoryWriters(args);
   const store = settings.agents > 0 || writers > 0 ? await memoryStore(args) : undefined;
@@ -353,7 +378,7 @@ function onExit(shutdown: () => Promise<void>, rooms: { size: number; usesWorker
 async function cmdServe(args: ReturnType<typeof parseArgs>) {
   const { RoomServer } = await import("./server.ts");
   const config = await loadConfig(args.one("config"));
-  const overrides = overridesFrom(args);
+  const overrides = await withPersonalities(args, overridesFrom(args));
   const turnSeconds = args.one("turn-seconds") !== undefined ? Number(args.one("turn-seconds")) || null : 300;
   // Check credentials for the agent seats before anyone joins.
   const probe = buildGame(config, { ...overrides, seed: 1 });
@@ -436,6 +461,7 @@ async function cmdUi(args: ReturnType<typeof parseArgs>) {
     publicUrl,
     lanUrls: lan,
     memoryPath: args.one("memory-file") ?? DEFAULT_MEMORY_FILE,
+    personalityPath: args.one("personality-file") ?? DEFAULT_PERSONALITY_FILE,
     adminKey: process.env.WEREWOLF_ADMIN_KEY || undefined,
     workers: workerSettings(args, "ui", port),
   });
@@ -460,7 +486,7 @@ async function cmdUi(args: ReturnType<typeof parseArgs>) {
 
 async function cmdBatch(args: ReturnType<typeof parseArgs>) {
   const config = await loadConfig(args.one("config"));
-  const o = overridesFrom(args);
+  const o = await withPersonalities(args, overridesFrom(args));
   const n = Number(args.one("n") ?? 100);
   const baseSeed = o.seed ?? 1;
   const wins: Record<string, number> = { village: 0, wolves: 0, lovers: 0, jester: 0, draw: 0 };
@@ -529,6 +555,33 @@ async function cmdMemories(args: ReturnType<typeof parseArgs>) {
   console.log(`\n${store.size} memories in ${store.path}.`);
 }
 
+async function cmdPersonalities(args: ReturnType<typeof parseArgs>) {
+  const store = await personalityStore(args);
+  const list = () => store.list();
+  const byRef = (ref: string) => {
+    const m = /^#?(\d+)$/.exec(ref.trim());
+    const p = m ? list()[Number(m[1]) - 1] : list().find((x) => x.id === ref.trim());
+    if (!p) throw new Error(`No personality "${ref}". Use its number from \`werewolf personalities\`.`);
+    return p;
+  };
+  if (args.has("reset")) {
+    await store.reset();
+    console.log(`Back to the ${list().length} built-in personalities in ${store.path}.`);
+  }
+  for (const text of args.flags.add ?? []) await store.add(text);
+  for (const item of args.flags.set ?? []) {
+    const eq = item.indexOf("=");
+    if (eq < 1) throw new Error(`Bad --set "${item}". Use <number>=<text>.`);
+    await store.update(byRef(item.slice(0, eq)).id, item.slice(eq + 1));
+  }
+  // Look every one up before deleting any, so numbers refer to the list as shown.
+  const del = (args.flags.delete ?? []).map(byRef);
+  for (const p of del) await store.remove(p.id);
+  if (args.has("json")) return console.log(JSON.stringify(list(), null, 2));
+  list().forEach((p, i) => console.log(`${COLORS.bold}#${String(i + 1).padEnd(3)}${COLORS.reset} ${p.text}`));
+  console.log(`\n${list().length} personalities in ${store.path}. AI players get a random one unless you pick with --personality <n>=#<number>.`);
+}
+
 async function cmdReflect(args: ReturnType<typeof parseArgs>) {
   const path = args.positional[1];
   if (!path) throw new Error("Usage: werewolf reflect <game log file> [--memory-writers <n|all>] [--player P3 ...]");
@@ -588,6 +641,8 @@ async function main() {
       return cmdMemories(args);
     case "reflect":
       return cmdReflect(args);
+    case "personalities":
+      return cmdPersonalities(args);
     case "check": {
       // Validate a setup without playing.
       const config = await loadConfig(args.one("config"));

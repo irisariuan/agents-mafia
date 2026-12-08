@@ -11,6 +11,7 @@ import {
   LogBox,
   MentionProvider,
   MentionTextarea,
+  PersonalityPicker,
   PlayerMark,
   StreamLines,
   type Failure,
@@ -777,8 +778,9 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
+  const personalities: string[] = Array.from({ length: aiSeats }, (_, i) => s.personalities?.[i] ?? "");
   const canStart = state.status === "lobby";
   const invite = inviteUrl(server);
   return (
@@ -902,6 +904,28 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
             {t("memoryWritersHelp")}
           </p>
         </div>
+      ) : null}
+      {aiSeats > 0 ? (
+        <fieldset className="field" aria-describedby="setPersonalitiesHint">
+          <legend>{t("personalitiesLegend")}</legend>
+          <p className="hint" id="setPersonalitiesHint">
+            {t("personalitiesHelp")}
+          </p>
+          {personalities.map((v, i) => (
+            <PersonalityPicker
+              key={i}
+              id={`setPersonality${i}`}
+              n={i + 1}
+              value={v}
+              presets={state.personalityPresets || []}
+              onChange={(x) => {
+                const next = [...(s.personalities || [])];
+                next[i] = x;
+                set("personalities", next);
+              }}
+            />
+          ))}
+        </fieldset>
       ) : null}
       <div className="mt-2.5 flex flex-wrap gap-2.5">
         <button type="submit">{t("saveSettings")}</button>
