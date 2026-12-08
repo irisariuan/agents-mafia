@@ -100,7 +100,7 @@ function decidingText(id) {
   return d && !d.done ? esc(`${t("deciding")}: ${t("kind_" + d.kind)}…`) : "";
 }
 
-const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "thinking", "notes"];
+const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "thinking", "notes", "nativeThinking"];
 
 /** One decision, with every detail the log keeps: the move, tokens, model, problems, thinking and notes. */
 function entryHtml(b, gl) {
@@ -124,6 +124,7 @@ function entryHtml(b, gl) {
     ${b.error ? `<p class="error">${esc(t("errorLabel", { error: b.error }))}</p>` : ""}
     ${rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}
     ${b.thinking ? `<details open><summary>${esc(t("assessment"))}</summary><pre${gl}${long(b.thinking)}>${esc(b.thinking)}</pre></details>` : ""}
+    ${b.nativeThinking ? `<details><summary>${esc(t("modelThinking"))}</summary><pre${gl}${long(b.nativeThinking)}>${esc(b.nativeThinking)}</pre></details>` : ""}
     ${b.notes ? `<details><summary>${esc(t("notesAfter"))}</summary><pre${gl}${long(b.notes)}>${esc(b.notes)}</pre></details>` : ""}
   </div>`;
 }
