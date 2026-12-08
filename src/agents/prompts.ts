@@ -80,7 +80,7 @@ export function systemPrompt(view: PlayerView, memories: string[] = []): string 
     "- Base everything on what you have seen in the game log below. Do not invent events.",
     "- Bluffing is part of the game, especially for wolves.",
     "- Stay in character as a player. Refer to players by name and id, e.g. \"Alex (P3)\".",
-    `- Speak and write your notes in ${lang}. Keep speeches natural and under 150 words.`,
+    `- Speak and write your notes in ${lang}. Keep speeches natural and under ${view.rules.maxSpeechChars} characters; longer speeches are cut off.`,
     ...(languageNote(view.rules.language) ? [`- ${languageNote(view.rules.language)}`] : []),
     "- Reply with a single JSON object that matches the requested format, and nothing else.",
     ...memoriesText(memories),
@@ -197,7 +197,7 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
     case "speak":
     case "last_words":
     case "wolf_chat":
-      return `{${base}"speech": "..."}`;
+      return req.longSpeechCost ? `{${base}"speech": "...", "long_speech": true | false}` : `{${base}"speech": "..."}`;
     case "raise_hand":
       return req.interruptCost ? `{${base}"raise_hand": true | false, "interrupt": true | false}` : `{${base}"raise_hand": true | false}`;
     case "interrupt":
@@ -221,6 +221,10 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
     props.speech = { type: "string", description: "What you say out loud." };
     required.push("speech");
+    if (req.longSpeechCost) {
+      props.long_speech = { type: "boolean", description: `true to spend ${req.longSpeechCost} say token(s) and use up to ${(req.maxChars ?? 800) * 2} characters; false for a normal-length speech.` };
+      required.push("long_speech");
+    }
   } else if (req.kind === "raise_hand") {
     props.raise_hand = { type: "boolean", description: "true to ask for another turn to speak, false to pass." };
     required.push("raise_hand");

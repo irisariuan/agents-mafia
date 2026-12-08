@@ -64,6 +64,7 @@ let state = null;
 let server = null;
 let lastTurnId = null;
 let draftSpeech = "";
+let draftLong = false;
 let notesDraft = null;
 let settingsDraft = null;
 let errorMsg = "";
@@ -199,6 +200,7 @@ function renderPage() {
   const app = document.getElementById("app");
   // Keep text the person is typing across re-renders.
   const sp = document.getElementById("speech"); if (sp) draftSpeech = sp.value;
+  const lb = document.getElementById("longSpeech"); if (lb) draftLong = lb.checked;
   const nt = document.getElementById("notes"); if (nt) notesDraft = nt.value;
   if (!state) { setHTML(app, `<p class="muted">…</p>`); return; }
   const err = errorMsg ? `<p class="error" role="alert">${esc(errorMsg)}</p>` : "";
@@ -460,12 +462,16 @@ function renderGame() {
 function renderTurn() {
   const turn = state.turn;
   if (!turn) return `<div class="panel"><p class="muted">${me_alive() ? t("waitTurn") : t("dead")}</p></div>`;
-  if (turn.id !== lastTurnId) { lastTurnId = turn.id; draftSpeech = ""; }
+  if (turn.id !== lastTurnId) { lastTurnId = turn.id; draftSpeech = ""; draftLong = false; }
   const r = turn.request;
   const left = turn.deadline ? `<span class="muted" id="timer" aria-hidden="true"></span>` : "";
   let body = "";
   if (["speak", "last_words", "wolf_chat"].includes(r.kind)) {
-    body = `<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
+    const limit = r.maxChars ? `<p class="muted">${esc(t("speechLimit", { n: r.maxChars }))}</p>` : "";
+    const longBox = r.longSpeechCost
+      ? `<div class="field inline"><input type="checkbox" id="longSpeech"${draftLong ? " checked" : ""}><label for="longSpeech">${esc(t("longSpeech", { n: r.longSpeechCost, left: r.tokensLeft, chars: r.maxChars * 2 }))}</label></div>`
+      : "";
+    body = `${limit}<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea>${longBox}<div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
   } else if (r.kind === "raise_hand") {
     body = `<p>${t("raiseHandHelp")}${r.tokensLeft != null ? " " + esc(t("tokensLeft", { n: r.tokensLeft })) : ""}${r.interruptCost ? " " + esc(t("interruptHelp", { n: r.interruptCost })) : ""}</p><div class="choices">
       <button class="primary" data-act="hand" data-raise="true" data-key="hand-yes">${t("raiseHand")}</button>
@@ -497,7 +503,11 @@ function bindGame(changed) {
       const act = b.dataset.act;
       const notes = document.getElementById("notes").value;
       let decision = { notes };
-      if (act === "speech") decision.speech = document.getElementById("speech").value;
+      if (act === "speech") {
+        decision.speech = document.getElementById("speech").value;
+        const lb = document.getElementById("longSpeech");
+        if (lb && lb.checked) decision.long_speech = true;
+      }
       if (act === "target") decision.target = b.dataset.target;
       if (act === "hand") { decision.raise_hand = b.dataset.raise === "true"; if (b.dataset.interrupt === "true") decision.interrupt = true; }
       if (act === "cut") decision.interrupt = b.dataset.interrupt === "true";

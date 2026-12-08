@@ -79,6 +79,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
     d.speech = str(r.speech);
     if (!d.speech?.trim()) throw new Error('"speech" must be a non-empty string');
+    const long = r.long_speech ?? r.longSpeech;
+    if (req.longSpeechCost && (long === true || long === "true" || long === "yes")) d.longSpeech = true;
     return d;
   }
   if (req.kind === "raise_hand") {

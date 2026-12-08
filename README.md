@@ -95,7 +95,8 @@ Roles: werewolf, villager, seer, witch, hunter, guard, idiot. Rule switches (als
 | `sayTokens` | `0` | Extra speeches each player may make per conversation. Each follow-up speech costs one; they reset every day and every night. `0` means no limit. Also `--say-tokens <n>`. |
 | `maxFollowUpRounds` | `5` | Safety cap on ask-again rounds per conversation. |
 | `interruptCost` | `2` | With a say-token limit on, interrupting costs this many tokens (a normal follow-up costs 1). Two places to interrupt: **after every speech**, every other player in that conversation who can afford it is asked whether to interrupt and speak next; and in the end-of-round "say more" ask, an interrupter goes before everyone who only raised a hand. Several interrupters go in seat order. `0` turns interrupts off. See the cost note below. |
-| `maxSpeechChars` | `800` | Longer speeches are cut. |
+| `longSpeechCost` | `1` | With a say-token limit on, a player may spend this many extra tokens on any speech in a conversation to double its length limit (`2 × maxSpeechChars`). This adds to what the turn already costs: a long follow-up costs 1 + 1, and a long interrupt costs 2 + 1. A long speech in a player's regular turn costs only this. It is offered only to players who can afford it. `0` turns it off. |
+| `maxSpeechChars` | `800` | Length limit for a speech, in characters (works the same for every language). Agents are told the limit, and longer speeches are cut. |
 | `maxDays` | `20` | Draw after this many days. |
 | `language` | `en` | What the agents speak. See `werewolf languages`. |
 
