@@ -58,6 +58,7 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
     rules.winCondition === "side"
       ? "The village wins when all wolves are dead. The wolves win when all plain villagers are dead, or all power roles are dead, or wolves are at least as many as everyone else."
       : "The village wins when all wolves are dead. The wolves win when they are at least as many as all other living players.",
+    ...(rules.anonymousVotes ? ["Day votes are secret: only the number of votes each player got (and how many abstained) is announced, never who voted for whom. You know only your own vote."] : []),
     `When a player dies, the moderator reveals ${rules.deathReveal === "none" ? "nothing about their role" : rules.deathReveal === "team" ? "only their team" : "their role"}.`,
   ];
   if (roleCounts.seer) lines.push("Seer: each night checks one player and privately learns wolf or good.");

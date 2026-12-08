@@ -55,6 +55,8 @@ export interface RoomSettings {
   autoStart: boolean;
   /** Let anyone with the room code watch the public side of the game. */
   allowSpectators: boolean;
+  /** Secret day votes: only the tally is public. */
+  anonymousVotes: boolean;
   /** How many AI players write lessons when the game ends (0 = none; the winners' MVP comes first, the rest are random). */
   memoryWriters: number;
 }
@@ -66,6 +68,7 @@ export interface RoomOptions {
   turnSeconds?: number | null;
   autoStart?: boolean;
   allowSpectators?: boolean;
+  anonymousVotes?: boolean;
   /** Where to save the finished game log. */
   outDir?: string;
   /** Fixed room code (tests). Random by default. */
@@ -151,6 +154,7 @@ export class Room {
       turnSeconds: opts.turnSeconds === undefined ? 300 : opts.turnSeconds,
       autoStart: !!opts.autoStart,
       allowSpectators: opts.allowSpectators !== false,
+      anonymousVotes: opts.anonymousVotes ?? rules.anonymousVotes ?? false,
       memoryWriters: opts.memory ? Math.min(opts.memory.writers ?? DEFAULT_MEMORY_WRITERS, ALL_WRITERS) : 0,
     };
   }
@@ -259,6 +263,7 @@ export class Room {
     }
     if (patch.autoStart !== undefined) s.autoStart = !!patch.autoStart;
     if (patch.allowSpectators !== undefined) s.allowSpectators = !!patch.allowSpectators;
+    if (patch.anonymousVotes !== undefined) s.anonymousVotes = !!patch.anonymousVotes;
     if (patch.memoryWriters !== undefined) {
       if (!this.opts.memory) throw new HttpError(400, "Memories are not set up on this server.");
       const n = Number(patch.memoryWriters);
@@ -277,6 +282,7 @@ export class Room {
     if (typeof language === "string" && language.trim()) this.settings.language = language.trim().slice(0, 40);
     const { game } = buildGame(this.opts.config, {
       ...this.opts.overrides,
+      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes },
       language: this.settings.language,
       humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),
       ...(this.opts.memory && this.opts.memory.settings.agents > 0 ? { memories: { pool: this.opts.memory.store.list(), settings: this.opts.memory.settings } } : {}),
@@ -968,6 +974,7 @@ export class RoomServer {
       humanSeats,
       turnSeconds: turn > 0 ? turn : null,
       allowSpectators: body.allowSpectators !== false,
+      ...(typeof body.anonymousVotes === "boolean" ? { anonymousVotes: body.anonymousVotes } : {}),
       memory: this.opts.memory,
     });
     const out: { code: string; hostKey: string; token?: string; id?: string } = { code: room.code, hostKey: room.hostKey };

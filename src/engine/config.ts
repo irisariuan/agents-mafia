@@ -18,6 +18,7 @@ export const DEFAULT_RULES: Rules = {
   interruptCost: 2,
   longSpeechCost: 1,
   showSayTokens: false,
+  anonymousVotes: false,
   maxSpeechChars: 800,
   maxDays: 20,
   language: "en",
