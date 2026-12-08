@@ -40,7 +40,7 @@ export function talkStyleText(view: PlayerView): string[] {
     "- Don't recap the whole game or list every event; everyone was there. Mention only the bits that matter to your point.",
     "- Skip formal openers and closers like \"As a villager, I...\", \"Let me analyze\", \"In conclusion\", \"Thank you all\". Never mention being an AI, a model, a prompt or JSON.",
     `- ${speechNote(view.rules.language)}`,
-    ...(view.me.style ? [`- Your style this game: ${view.me.style}. It flavors how you talk, not how well you play.`] : []),
+    ...(view.me.style ? [`- Your style this game: ${view.me.style}. It shapes how you come across at the table. You still play to win for your side, and you only know what you have actually been told.`] : []),
   ];
 }
 

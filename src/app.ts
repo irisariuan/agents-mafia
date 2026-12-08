@@ -10,6 +10,7 @@ import type { GameResult } from "./engine/game.ts";
 import type { RoleCounts, Rules } from "./engine/types.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
+import { PersonalityStore, parsePersonality } from "./personalities.ts";
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_WRITERS, MemoryStore, parseWriters, reflectOnReplay, replaySeats } from "./memory.ts";
 import { HttpError, RoomServer, callJson, json, type RoomHandle, type RoomInfo, type WorkerSettings } from "./server.ts";
 import { agentFromLabel, type GameConfig, type PlayerConfig } from "./setup.ts";
@@ -27,6 +28,8 @@ export interface AppOptions {
   lanUrls?: string[];
   /** File where experience memories are kept. null keeps them in memory only (tests). */
   memoryPath?: string | null;
+  /** File where personality presets are kept. null keeps them in memory only (tests). */
+  personalityPath?: string | null;
   /** Run each game in its own process, so games outlive a restart of this server (see src/workers.ts). */
   workers?: WorkerSettings;
 }
@@ -55,11 +58,13 @@ export class AppServer {
   private current?: string;
   private outDir: string;
   readonly memories: MemoryStore;
+  readonly personalities: PersonalityStore;
 
   constructor(private opts: AppOptions = {}) {
     this.adminKey = opts.adminKey ?? randomBytes(12).toString("hex");
     this.outDir = opts.outDir ?? "games";
     this.memories = new MemoryStore(opts.memoryPath === undefined ? null : opts.memoryPath);
+    this.personalities = new PersonalityStore(opts.personalityPath === undefined ? null : opts.personalityPath);
     this.providers = structuredClone({ ...DEFAULT_PROVIDERS, ...(opts.config?.providers ?? {}) });
     for (const name of Object.keys(opts.config?.providers ?? {})) if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
     // People can't create rooms here on their own: rooms spend the admin's API keys, so only the admin makes them.
@@ -92,6 +97,7 @@ export class AppServer {
   /** Load remembered keys and providers from savePath, if it exists. */
   async load(): Promise<void> {
     await this.memories.load();
+    await this.personalities.load();
     // Games a previous run of this server left running (with workers) are picked up again.
     if (await this.rooms.attach()) this.current = this.rooms.handles().sort((a, b) => b.createdAt - a.createdAt)[0]?.code;
     if (!this.opts.savePath) return;
@@ -146,6 +152,7 @@ export class AppServer {
 
   async options() {
     await this.memories.reload().catch(() => {});
+    await this.personalities.reload().catch(() => {});
     return {
       presets: Object.entries(PRESETS).map(([key, p]) => ({ key, ...p })),
       roles: ROLE_NAMES.map((r) => ({ name: r, team: ROLES[r].team, power: ROLES[r].power, summary: ROLES[r].summary })),
@@ -157,6 +164,7 @@ export class AppServer {
       memoryCount: this.memories.size,
       memoriesEachDefault: DEFAULT_MEMORIES_EACH,
       memoryWritersDefault: DEFAULT_MEMORY_WRITERS,
+      personalities: this.personalities.list(),
       game: await this.gameSummary(),
     };
   }
@@ -262,8 +270,17 @@ export class AppServer {
     for (let i = 0; i < n - humanSeats; i++) {
       const s = (rawSeats[i] ?? {}) as Record<string, unknown>;
       const model = typeof s.model === "string" ? s.model.trim() : "";
+      let personality = "";
+      if (s.personality !== undefined && s.personality !== null && s.personality !== "") {
+        try {
+          personality = parsePersonality(s.personality);
+        } catch (e) {
+          throw new HttpError(400, `Seat ${i + 1}: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+      const extra = personality ? { personality } : {};
       if (!model || model === "bot") {
-        seats.push({ bot: true });
+        seats.push({ bot: true, ...extra });
         continue;
       }
       let provider: string;
@@ -275,7 +292,7 @@ export class AppServer {
       if (!this.providers[provider]) throw new HttpError(400, `Seat ${i + 1}: unknown provider "${provider}".`);
       if (this.keySource(provider) === "none") throw new HttpError(400, `Seat ${i + 1}: no API key for ${provider}. Add one under Providers.`);
       const effort = typeof s.effort === "string" && ["low", "medium", "high", "xhigh", "max"].includes(s.effort) ? (s.effort as PlayerConfig["effort"]) : undefined;
-      seats.push({ model, ...(effort ? { effort } : {}), ...(s.showThinking === true ? { showThinking: true } : {}) });
+      seats.push({ model, ...(effort ? { effort } : {}), ...(s.showThinking === true ? { showThinking: true } : {}), ...extra });
     }
     const rules = parseRules(body.rules);
     const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 40) : "en";
@@ -303,7 +320,7 @@ export class AppServer {
     };
     const room = await this.rooms.open({
       config,
-      overrides: { language, seed },
+      overrides: { language, seed, personalityPool: (await this.personalities.reload()).texts() },
       humanSeats,
       turnSeconds: turn > 0 ? turn : null,
       autoStart: !!body.autoStart && humanSeats > 0,
@@ -320,6 +337,22 @@ export class AppServer {
     this.current = room.code;
     if (humanSeats === 0) await callJson(room, "POST", "_start");
     return { ok: true, game: await this.summary(room) };
+  }
+
+  /** Add, change, remove or reset personality presets. */
+  private async editPersonalities(op: string, body: Record<string, unknown>) {
+    await this.personalities.reload();
+    try {
+      if (op === "add") await this.personalities.add(body.text);
+      else if (op === "update") {
+        if (typeof body.id !== "string" || !(await this.personalities.update(body.id, body.text))) throw new HttpError(404, "No such personality.");
+      } else if (op === "delete") {
+        if (typeof body.id !== "string" || !(await this.personalities.remove(body.id))) throw new HttpError(404, "No such personality.");
+      } else await this.personalities.reset();
+    } catch (e) {
+      throw e instanceof HttpError ? e : new HttpError(400, e instanceof Error ? e.message : String(e));
+    }
+    return { ok: true, personalities: this.personalities.list() };
   }
 
   /** Memory writers from a request: memoryWriters (number or "all"), or the older reflect flag. */
@@ -484,6 +517,14 @@ export class AppServer {
           case "POST /api/admin/memories/clear":
             await this.memories.reload();
             return json({ ok: true, deleted: await this.memories.clear() });
+          case "GET /api/admin/personalities":
+            await this.personalities.reload();
+            return json({ personalities: this.personalities.list() });
+          case "POST /api/admin/personalities/add":
+          case "POST /api/admin/personalities/update":
+          case "POST /api/admin/personalities/delete":
+          case "POST /api/admin/personalities/reset":
+            return json(await this.editPersonalities(path.split("/").pop()!, body));
         }
         throw new HttpError(404, "Not found");
       }

@@ -1,7 +1,7 @@
 // The admin app: providers and keys, game setup, the games running, replays and memories.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Header } from "./components/common.tsx";
+import { Header, MAX_PERSONALITY_CHARS, PersonalityPicker } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { formatDate, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
 
@@ -374,6 +374,8 @@ interface Form {
   nativeThinking: boolean;
   perSeat: boolean;
   seats: Pick[];
+  /** Personality per AI player: "" for a random preset. */
+  personalities: string[];
   shuffle: boolean;
   rules: Record<string, string | boolean>;
   seed: string;
@@ -410,6 +412,7 @@ function initialForm(opts: any, models: ModelGroup[]): Form {
     nativeThinking: !!s.nativeThinking,
     perSeat: !!s.perSeat,
     seats: (s.seats || []).map((x: unknown) => toPick(x, models)),
+    personalities: Array.isArray(s.personalities) ? s.personalities.map((x: unknown) => (typeof x === "string" ? x : "")) : [],
     shuffle: s.shuffle !== false,
     rules,
     seed: s.seed || "",
@@ -460,6 +463,78 @@ function ModelPicker({ id, label, value, models, onChange }: { id: string; label
   );
 }
 
+/** Add, change, remove or reset the personality presets that random picks come from. Saved on the server. */
+function PresetEditor({ api, presets, onChange }: { api: Api; presets: { id: string; text: string }[]; onChange: (p: { id: string; text: string }[]) => void }) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [fresh, setFresh] = useState("");
+  const [error, setError] = useState("");
+  const call = async (op: string, body: Record<string, unknown> = {}) => {
+    setError("");
+    try {
+      const r = await api(`/api/admin/personalities/${op}`, body);
+      onChange(r.personalities);
+      announce(t("presetsSaved"));
+      return true;
+    } catch (e: any) {
+      setError(e.message);
+      return false;
+    }
+  };
+  return (
+    <details className="mt-2">
+      <summary>{t("presetsSummary", { n: presets.length })}</summary>
+      <ol className="m-0 list-none p-0">
+        {presets.map((p, i) => {
+          const draft = drafts[p.id] ?? p.text;
+          return (
+            <li key={p.id} className="my-1 flex flex-wrap items-center gap-2">
+              <input
+                className="min-w-0 flex-1"
+                aria-label={t("presetText", { n: i + 1 })}
+                maxLength={MAX_PERSONALITY_CHARS}
+                value={draft}
+                onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+              />
+              <button
+                type="button"
+                disabled={draft.trim() === p.text || !draft.trim()}
+                onClick={async () => {
+                  if (await call("update", { id: p.id, text: draft })) setDrafts(({ [p.id]: _, ...rest }) => rest);
+                }}
+              >
+                {t("presetSave")}
+              </button>
+              <button type="button" onClick={() => void call("delete", { id: p.id })} aria-label={`${t("presetDelete")}: ${t("presetText", { n: i + 1 })}`}>
+                {t("presetDelete")}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="my-1 flex flex-wrap items-center gap-2">
+        <input className="min-w-0 flex-1" aria-label={t("presetNew")} placeholder={t("personalityPlaceholder")} maxLength={MAX_PERSONALITY_CHARS} value={fresh} onChange={(e) => setFresh(e.target.value)} />
+        <button
+          type="button"
+          disabled={!fresh.trim()}
+          onClick={async () => {
+            if (await call("add", { text: fresh })) setFresh("");
+          }}
+        >
+          {t("presetAdd")}
+        </button>
+      </div>
+      <button type="button" onClick={() => void call("reset")}>
+        {t("presetReset")}
+      </button>
+      {error ? (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </details>
+  );
+}
+
 function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[] }) {
   const [form, setForm] = useState<Form>(() => initialForm(opts, models));
   const [check, setCheck] = useState<any>(null);
@@ -471,6 +546,9 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
   const humans = Number(form.humanSeats) || 0;
   const aiSeats = Math.max(0, players - humans);
   const seats = Array.from({ length: aiSeats }, (_, i) => form.seats[i] ?? form.modelAll);
+  const [presets, setPresets] = useState<{ id: string; text: string }[]>(opts.personalities || []);
+  const presetTexts = presets.map((p) => p.text);
+  const personalities = Array.from({ length: aiSeats }, (_, i) => form.personalities[i] ?? "");
   const rolesNum = () => Object.fromEntries(opts.roles.map((r: any) => [r.name, Number(form.roles[r.name]) || 0]));
   const rulesNum = () =>
     Object.fromEntries(
@@ -518,7 +596,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
     setError("");
     const effort = form.effort || undefined;
     const all = pickValue(form.modelAll);
-    const seatList = seats.map((s) => ({ model: form.perSeat ? pickValue(s) : all, effort, showThinking: form.nativeThinking }));
+    const seatList = seats.map((s, i) => ({ model: form.perSeat ? pickValue(s) : all, effort, showThinking: form.nativeThinking, personality: personalities[i]!.trim() }));
     const language = form.language === "__other" ? form.languageOther.trim() : form.language;
     try {
       await api("/api/admin/game", {
@@ -711,6 +789,30 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
             ))}
           </div>
           {box("shuffle", t("shuffle"))}
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("personalitiesLegend")}</legend>
+          <p className="hint" id="personalitiesHint">
+            {t("personalitiesHelp")}
+          </p>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-4 gap-y-2" aria-describedby="personalitiesHint">
+            {personalities.map((v, i) => (
+              <PersonalityPicker
+                key={i}
+                id={`personality${i}`}
+                n={i + 1}
+                value={v}
+                presets={presetTexts}
+                onChange={(x) => {
+                  const next = [...personalities];
+                  next[i] = x;
+                  set("personalities", next);
+                }}
+              />
+            ))}
+          </div>
+          <PresetEditor api={api} presets={presets} onChange={setPresets} />
         </fieldset>
 
         <fieldset>
