@@ -24,8 +24,9 @@
 </style>
 </head>
 <body>
+<a class="skip" href="#app" id="skipLink">Skip to main content</a>
 <header><h1 id="title">Werewolf</h1><label id="langLabel"></label></header>
-<main id="app"></main>
+<main id="app" tabindex="-1"></main>
 <script>
 document.getElementById("base").textContent = BASE_CSS;
 const params = new URLSearchParams(location.search);
@@ -38,6 +39,9 @@ let lastTurnId = null;
 let draftSpeech = "";
 let notesDraft = null;
 let errorMsg = "";
+let seenEvents = null;
+let announcedTurn = null;
+let warnedAt = {};
 
 const label = document.getElementById("langLabel");
 label.append(document.createTextNode(""), languagePicker(render));
@@ -59,8 +63,26 @@ async function poll() {
     errorMsg = e.message;
   }
   const turnId = state && state.turn ? state.turn.id : null;
+  announceChanges();
   if (typing() && turnId === lastTurnId && state && state.status !== "over") return;
   render();
+}
+
+// Tell screen-reader users what changed since the last poll, without moving focus.
+function announceChanges() {
+  if (!state) return;
+  const events = state.view ? state.view.events : state.events || [];
+  if (seenEvents !== null && events.length > seenEvents) {
+    const fresh = events.slice(seenEvents);
+    announce(fresh.slice(-3).map((e) => e.text).join(" "));
+  }
+  seenEvents = events.length;
+  const turn = state.turn;
+  if (turn && turn.id !== announcedTurn) {
+    announcedTurn = turn.id;
+    warnedAt = {};
+    announce(t("turnAnnounce", { prompt: turn.request.prompt }), true);
+  }
 }
 
 function playerName(view, id) {
@@ -70,20 +92,23 @@ function playerName(view, id) {
 
 function render() {
   document.getElementById("title").textContent = t("title");
+  document.getElementById("skipLink").textContent = t("skip");
   label.firstChild.textContent = t("uiLanguage") + " ";
   const app = document.getElementById("app");
   // Keep text the person is typing across re-renders.
   const sp = document.getElementById("speech"); if (sp) draftSpeech = sp.value;
   const nt = document.getElementById("notes"); if (nt) notesDraft = nt.value;
-  if (!state) { app.innerHTML = `<p class="muted">…</p>`; return; }
-  const err = errorMsg ? `<p class="error">${esc(errorMsg)}</p>` : "";
+  if (!state) { setHTML(app, `<p class="muted">…</p>`); return; }
+  const err = errorMsg ? `<p class="error" role="alert">${esc(errorMsg)}</p>` : "";
 
-  if (spectate) { app.innerHTML = err + renderSpectate(); return; }
-  if (!token) { app.innerHTML = err + renderJoin(); bindJoin(); return; }
-  if (state.status === "lobby") { app.innerHTML = err + renderLobby(); bindHost(); return; }
-  if (state.status === "over" && state.result) { app.innerHTML = err + renderOver(state.result, state.you.seat); return; }
-  app.innerHTML = err + renderGame();
-  bindGame();
+  if (state.status === "none") { setHTML(app, err + `<div class="center panel"><p>${esc(t("noGameYet"))}</p></div>`); return; }
+  if (spectate) { setHTML(app, err + renderSpectate()); return; }
+  if (!token) { setHTML(app, err + renderJoin()); bindJoin(); return; }
+  if (state.status === "lobby") { setHTML(app, err + renderLobby()); bindHost(); return; }
+  if (state.status === "over" && state.result) { setHTML(app, err + renderOver(state.result, state.you.seat)); return; }
+  const changed = setHTML(app, err + renderGame());
+  bindGame(changed);
+  tickTimer();
 }
 
 function renderJoin() {
@@ -93,7 +118,7 @@ function renderJoin() {
     <p class="muted">${t("seats", { total: state.totalSeats, humans: state.humanSeats })}</p>
     ${full ? `<p class="muted">${state.status === "lobby" ? "—" : t("waiting")}</p><p><a href="?spectate">${t("spectating")}</a></p>` : `
     <label for="name">${t("yourName")}</label>
-    <div class="row"><input id="name" maxlength="20" autofocus><button class="primary" id="joinBtn">${t("joinButton")}</button></div>`}
+    <div class="row"><input id="name" maxlength="20" autocomplete="nickname" autofocus><button class="primary" id="joinBtn">${t("joinButton")}</button></div>`}
     ${hostKey ? renderHostPanel() : ""}
   </div>`;
 }
@@ -149,16 +174,16 @@ function renderGame() {
   const me = v.me;
   const roleLine = `${esc(roleName(me.role))} · ${t("team")}: ${esc(teamName(me.team))}`;
   const mates = v.teammates.length ? `<p>${t("teammates")}: ${v.teammates.map((id) => esc(playerName(v, id))).join(", ")}</p>` : "";
-  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
+  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
   return `<div class="grid">
     <div class="side">
       <div class="panel"><h2>${t("role")}</h2><p><b>${esc(me.name)} (${me.id})</b></p><p>${roleLine}</p>${mates}</div>
       <div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
-      <div class="panel"><h2>${t("notes")}</h2><textarea id="notes" class="notes">${esc(notesDraft ?? state.notes ?? "")}</textarea></div>
+      <div class="panel"><h2><label for="notes">${t("notes")}</label></h2><textarea id="notes" class="notes">${esc(notesDraft ?? state.notes ?? "")}</textarea></div>
     </div>
     <div class="side">
       ${renderTurn()}
-      <div class="panel"><h2>${t("log")}</h2><div class="log" id="log">${renderLog(v.events, v)}</div></div>
+      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle">${renderLog(v.events, v)}</div></section>
     </div>
   </div>`;
 }
@@ -168,27 +193,27 @@ function renderTurn() {
   if (!turn) return `<div class="panel"><p class="muted">${me_alive() ? t("waitTurn") : t("dead")}</p></div>`;
   if (turn.id !== lastTurnId) { lastTurnId = turn.id; draftSpeech = ""; }
   const r = turn.request;
-  const left = turn.deadline ? `<span class="muted" id="timer">${t("timeLeft", { s: Math.max(0, Math.round((turn.deadline - Date.now()) / 1000)) })}</span>` : "";
+  const left = turn.deadline ? `<span class="muted" id="timer" aria-hidden="true"></span>` : "";
   let body = "";
   if (["speak", "last_words", "wolf_chat"].includes(r.kind)) {
-    body = `<textarea id="speech" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech">${t("send")}</button></div>`;
+    body = `<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
   } else if (r.kind === "witch_act") {
     const w = r.witch;
     body = `<p>${w.victim ? t("victimTonight", { name: esc(playerName(state.view, w.victim)) }) : t("victimUnknown")}</p><div class="choices">
-      ${w.canSave ? `<button data-act="save">${t("save")}</button>` : ""}
-      ${w.canPoison ? r.options.map((id) => `<button data-act="poison" data-target="${id}">${t("poison")} ${esc(playerName(state.view, id))}</button>`).join("") : ""}
-      <button data-act="nothing">${t("doNothing")}</button></div>`;
+      ${w.canSave ? `<button data-act="save" data-key="save">${t("save")}</button>` : ""}
+      ${w.canPoison ? r.options.map((id) => `<button data-act="poison" data-target="${id}" data-key="poison-${id}">${t("poison")} ${esc(playerName(state.view, id))}</button>`).join("") : ""}
+      <button data-act="nothing" data-key="nothing">${t("doNothing")}</button></div>`;
   } else {
-    body = `<div class="choices">${r.options.map((id) => `<button data-act="target" data-target="${id}">${esc(playerName(state.view, id))}</button>`).join("")}
-      ${r.allowNone ? `<button data-act="target" data-target="none">${t("none")}</button>` : ""}</div>`;
+    body = `<div class="choices">${r.options.map((id) => `<button data-act="target" data-target="${id}" data-key="target-${id}">${esc(playerName(state.view, id))}</button>`).join("")}
+      ${r.allowNone ? `<button data-act="target" data-target="none" data-key="target-none">${t("none")}</button>` : ""}</div>`;
   }
-  return `<div class="panel turn"><h2>${t("yourTurn")} ${left}</h2><p>${esc(r.prompt)}</p>${body}</div>`;
+  return `<section class="panel turn" aria-labelledby="turnTitle"><h2 id="turnTitle">${t("yourTurn")} ${left}</h2><p id="turnPrompt">${esc(r.prompt)}</p>${body}</section>`;
 }
 
 function me_alive() { return state.view && state.view.me.alive; }
 
-function bindGame() {
-  const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight;
+function bindGame(changed) {
+  const log = document.getElementById("log"); if (log && changed) log.scrollTop = log.scrollHeight;
   document.querySelectorAll("[data-act]").forEach((b) => {
     b.onclick = async () => {
       const act = b.dataset.act;
@@ -214,14 +239,14 @@ function renderOver(result, mySeat) {
   return `<div class="grid">
     <div class="side"><div class="panel"><h2>${t("gameOver")}</h2><p><b>${winnerText(result.winner)}</b></p><p><a href="/viewer" target="_blank">${t("replay")}</a></p></div>
     <div class="panel"><h2>${t("roles")}</h2><ul class="players">${roles}</ul></div></div>
-    <div class="panel"><h2>${t("log")}</h2><div class="log">${renderLog(mine)}</div></div></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle">${renderLog(mine)}</div></section></div>`;
 }
 
 function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
-  const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})</li>`).join("");
+  const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
-    <div class="panel"><h2>${t("log")}</h2><div class="log">${renderLog(state.events || [])}</div></div></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle">${renderLog(state.events || [])}</div></section></div>`;
 }
 
 function typing() {
@@ -230,10 +255,16 @@ function typing() {
 }
 // Poll on a timer. While the person is typing, keep the page still unless a new turn arrives.
 setInterval(poll, 1500);
-setInterval(() => {
+function tickTimer() {
   const timer = document.getElementById("timer");
-  if (timer && state && state.turn && state.turn.deadline) timer.textContent = t("timeLeft", { s: Math.max(0, Math.round((state.turn.deadline - Date.now()) / 1000)) });
-}, 1000);
+  if (timer && state && state.turn && state.turn.deadline) {
+    const s = Math.max(0, Math.round((state.turn.deadline - Date.now()) / 1000));
+    timer.textContent = t("timeLeft", { s });
+    // Spoken warnings at a few points instead of a ticking live region.
+    for (const mark of [60, 15]) if (s <= mark && s > mark - 3 && !warnedAt[mark]) { warnedAt[mark] = true; announce(t("secondsLeft", { s })); }
+  }
+}
+setInterval(tickTimer, 1000);
 poll();
 </script>
 </body>

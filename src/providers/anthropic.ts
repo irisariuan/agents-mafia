@@ -11,7 +11,7 @@ export class AnthropicProvider implements LLMProvider {
   private models = new Map<string, ModelInfo>();
 
   constructor(readonly name: string, config: ProviderConfig) {
-    const apiKey = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+    const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined);
     // With no key set, the SDK falls back to ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / an `ant auth login` profile.
     this.client = new Anthropic({
       ...(apiKey ? { apiKey } : {}),

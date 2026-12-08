@@ -9,34 +9,56 @@
 <style>
   main { max-width:1300px; margin:0 auto; padding:16px; display:grid; grid-template-columns: 300px 1fr 380px; gap:14px; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
-  .players { padding:0; margin:0; }
-  .players li { list-style:none; padding:3px 6px; border-radius:4px; cursor:pointer; }
-  .players li.sel { background:#2a2f38; }
+  .players { padding:0; margin:0; list-style:none; }
+  .players li { margin:2px 0; }
+  .seat-btn { width:100%; text-align:left; background:transparent; border-color:transparent; padding:4px 8px; }
+  .seat-btn[aria-pressed="true"] { background:#2a2f38; border-color:var(--accent); }
   .wolfteam { color:var(--wolf); }
   .brain .entry { border-bottom:1px solid var(--line); padding:6px 0; }
-  .brain .entry pre { white-space:pre-wrap; margin:4px 0 0; font:13px/1.45 ui-monospace, Menlo, monospace; color:#cfd3da; }
-  .controls { display:flex; flex-direction:column; gap:8px; }
+  .brain .entry pre { white-space:pre-wrap; margin:4px 0 0; font:14px/1.5 ui-monospace, Menlo, monospace; color:var(--text); }
+  .brain h3 { font-size:1rem; margin:0; }
+  .controls { display:flex; flex-direction:column; gap:14px; }
   .log { max-height:80vh; }
+  .live { color:var(--wolf); font-weight:700; }
+  select { width:100%; }
 </style>
 </head>
 <body>
+<a class="skip" href="#app" id="skipLink">Skip to main content</a>
 <header><h1 id="title">Werewolf replay</h1><label id="fileLabel"></label><label id="langLabel"></label></header>
-<main id="app"></main>
+<main id="app" tabindex="-1"></main>
 <script>
 document.getElementById("base").textContent = BASE_CSS;
+const params = new URLSearchParams(location.search);
+const adminKey = localStorage.getItem("werewolf.admin." + location.host);
+const live = params.has("live");
 let result = null;
 let seeAs = "all";
 let brainOf = null;
+let seenEvents = 0;
+let status = "";
 
 const fileInput = document.createElement("input");
-fileInput.type = "file"; fileInput.accept = ".json,application/json";
-fileInput.onchange = async () => { const f = fileInput.files[0]; if (f) load(JSON.parse(await f.text())); };
+fileInput.type = "file"; fileInput.accept = ".json,application/json"; fileInput.id = "fileInput";
+fileInput.onchange = async () => { const f = fileInput.files[0]; if (f) { try { load(JSON.parse(await f.text())); } catch (e) { showError(e.message); } } };
 const fileLabel = document.getElementById("fileLabel");
 fileLabel.append(document.createTextNode(""), fileInput);
+if (live) fileLabel.hidden = true;
 const langLabel = document.getElementById("langLabel");
-langLabel.append(document.createTextNode(""), languagePicker(render));
+langLabel.append(document.createTextNode(""), languagePicker(() => render(true)));
 
-function load(r) { result = r; seeAs = "all"; brainOf = r.players[0]?.id ?? null; render(); }
+function load(r) {
+  const first = !result;
+  result = r;
+  if (first) { seeAs = "all"; brainOf = r.players[0]?.id ?? null; }
+  render();
+}
+
+function showError(msg) {
+  const app = document.getElementById("app");
+  app._html = null;
+  app.innerHTML = `<p class="error" role="alert">${esc(msg)}</p>`;
+}
 
 function visibleTo(e, id) {
   if (id === "all") return true;
@@ -49,41 +71,73 @@ function visibleTo(e, id) {
   return false;
 }
 
-function render() {
-  document.getElementById("title").textContent = t("title");
+function render(force) {
+  document.getElementById("title").textContent = t("title") + (live ? ` · ${t("live")}` : "");
+  document.getElementById("skipLink").textContent = t("skip");
   fileLabel.firstChild.textContent = t("loadLog") + " ";
   langLabel.firstChild.textContent = t("uiLanguage") + " ";
   const app = document.getElementById("app");
-  if (!result) { app.innerHTML = `<p class="muted">${t("loadLog")}</p>`; return; }
-  const players = result.players.map((p) => `<li data-id="${p.id}" class="${p.id === brainOf ? "sel" : ""} ${p.alive ? "" : "dead"}">
-      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span><br><span class="muted">${esc(p.agent)}</span></li>`).join("");
+  if (!result) { setHTML(app, `<p class="muted">${esc(live ? t("liveWaiting") : t("loadLog"))}</p>`); return; }
+  const over = !live || status === "over";
+  const players = result.players.map((p) => `<li><button type="button" class="seat-btn ${p.alive ? "" : "dead"}" data-id="${p.id}" data-key="seat-${p.id}" aria-pressed="${p.id === brainOf}">
+      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}</span></button></li>`).join("");
   const opts = [["all", t("everyone")], ["public", t("publicOnly")], ...result.players.map((p) => [p.id, `${p.name} (${p.id}) · ${roleName(p.role)}`])]
     .map(([v, l]) => `<option value="${esc(v)}" ${v === seeAs ? "selected" : ""}>${esc(l)}</option>`).join("");
   const events = result.events.filter((e) => visibleTo(e, seeAs));
   const brain = brainOf && result.brains[brainOf];
   const bp = result.players.find((p) => p.id === brainOf);
-  const brainHtml = brain ? `<h2>${t("brain")}: ${esc(bp.name)} (${bp.id})</h2>
+  const brainHtml = brain ? `<h2 id="brainTitle">${t("brain")}: ${esc(bp.name)} (${bp.id})</h2>
       <p class="muted">${t("notebook")}:</p><pre style="white-space:pre-wrap">${esc(brain.notebook || "—")}</pre>
-      ${brain.entries.map((b) => `<div class="entry"><b>${t("day", { n: b.day })} · ${esc(b.kind)}</b>
-        ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}${b.error ? ` <span class="muted">${esc(b.error)}</span>` : ""}
+      ${brain.entries.map((b) => `<div class="entry"><h3>${t("day", { n: b.day })} · ${esc(b.kind)}
+        ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}</h3>${b.error ? ` <p class="muted">${esc(b.error)}</p>` : ""}
         ${b.output.speech ? `<pre>“${esc(b.output.speech)}”</pre>` : ""}
         ${b.output.target !== undefined ? `<div class="muted">→ ${esc(b.output.action ? b.output.action + " " : "")}${esc(b.output.target ?? t("none"))}</div>` : ""}
         ${b.thinking ? `<pre>${esc(b.thinking)}</pre>` : ""}</div>`).join("")}` : "";
-  app.innerHTML = `
+  const head = over
+    ? `<h2>${t("gameOver")}</h2><p><b>${t("winner", { w: t(result.winner) })}</b></p>`
+    : `<h2>${t("live")}</h2><p class="live">${t("day", { n: result.days })}</p>`;
+  // Keep the log scrolled to the end if the reader was already there.
+  const oldLog = document.getElementById("log");
+  const atEnd = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 40;
+  const changed = setHTML(app, `
     <div class="controls">
-      <div class="panel"><h2>${t("gameOver")}</h2><p><b>${t("winner", { w: t(result.winner) })}</b></p><p class="muted">seed ${result.seed} · ${esc(result.rules.language)}</p></div>
-      <div class="panel"><h2>${t("seeAs")}</h2><select id="seeAs">${opts}</select></div>
-      <div class="panel"><h2>${t("roles")}</h2><ul class="players">${players}</ul></div>
+      <section class="panel" aria-label="${esc(t("gameOver"))}">${head}<p class="muted">seed ${result.seed} · ${esc(result.rules.language)}</p></section>
+      <section class="panel"><h2><label for="seeAs">${t("seeAs")}</label></h2><select id="seeAs">${opts}</select></section>
+      <section class="panel" aria-labelledby="rolesTitle"><h2 id="rolesTitle">${t("roles")}</h2><ul class="players">${players}</ul></section>
     </div>
-    <div class="panel"><h2>${t("log")}</h2><div class="log">${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div></div>
-    <div class="panel brain">${brainHtml}</div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle">${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div></section>
+    <section class="panel brain" aria-labelledby="brainTitle">${brainHtml}</section>`);
+  if (changed && live && atEnd) { const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight; }
+  else if (changed && oldLog) { const log = document.getElementById("log"); if (log && !atEnd) log.scrollTop = oldLog.scrollTop; }
+  if (live && result.events.length > seenEvents && seenEvents) {
+    const fresh = result.events.slice(seenEvents).filter((e) => visibleTo(e, seeAs));
+    if (fresh.length) announce(fresh.slice(-3).map((e) => e.text).join(" "));
+  }
+  seenEvents = result.events.length;
   document.getElementById("seeAs").onchange = (e) => { seeAs = e.target.value; if (seeAs !== "all" && seeAs !== "public") brainOf = seeAs; render(); };
-  document.querySelectorAll(".players li").forEach((li) => (li.onclick = () => { brainOf = li.dataset.id; render(); }));
+  document.querySelectorAll(".seat-btn").forEach((b) => (b.onclick = () => { brainOf = b.dataset.id; render(); }));
 }
 
-const params = new URLSearchParams(location.search);
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: adminKey ? { "x-admin-key": adminKey } : {} });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function pollLive() {
+  try {
+    const d = await fetchJson("/api/admin/live");
+    status = d.status;
+    if (d.result) load(d.result); else render();
+    if (d.status !== "over") setTimeout(pollLive, 2000);
+  } catch (e) { showError(e.message); }
+}
+
 const fromSession = localStorage.getItem("werewolf.lastResult");
-if (params.get("log")) fetch(params.get("log")).then((r) => r.json()).then(load);
+if (live) pollLive();
+else if (params.get("file")) fetchJson("/api/games/" + encodeURIComponent(params.get("file"))).then(load).catch((e) => showError(e.message));
+else if (params.get("log")) fetch(params.get("log")).then((r) => r.json()).then(load).catch((e) => showError(e.message));
 else if (fromSession) load(JSON.parse(fromSession));
 else render();
 </script>

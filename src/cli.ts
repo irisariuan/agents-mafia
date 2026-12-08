@@ -13,6 +13,7 @@ Usage:
   bun run werewolf <command> [options]
 
 Commands:
+  ui          Open the web app: set up providers and keys, pick models, run, watch and replay games
   play        Play one game in the terminal
   serve       Host a game in the browser that people can join and play alongside LLM agents
   batch       Play many games and print win rates (use with --bots to test the engine)
@@ -43,6 +44,11 @@ Options for serve (plus the play options above):
   --port <n>             Port (default 3000)
   --turn-seconds <n>     Time limit per move for people (default 300, 0 for none)
   --auto-start           Start as soon as all human seats are filled
+
+Options for ui:
+  --port <n>             Port (default 3000)
+  --config <file>        Start with providers and a default model from this config
+  --out <dir>            Where game logs are saved and replays are read (default games/)
 
 Options for models:
   --config <file>        Use providers from this config
@@ -185,6 +191,18 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
   if (!args.has("auto-start")) console.log(`Host: start the game at http://localhost:${port}/?host=${server.hostKey}`);
 }
 
+async function cmdUi(args: ReturnType<typeof parseArgs>) {
+  const { AppServer } = await import("./app.ts");
+  const config = await loadConfig(args.one("config"));
+  const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json" });
+  await app.load();
+  const port = Number(args.one("port") ?? 3000);
+  Bun.serve({ port, fetch: (req) => app.handle(req) });
+  console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
+  console.log(`Open that link to set up and run games. Keep it private: it can start games with your API keys.`);
+  console.log(`People who join a game use http://<this computer>:${port}/play`);
+}
+
 async function cmdBatch(args: ReturnType<typeof parseArgs>) {
   const config = await loadConfig(args.one("config"));
   const o = overridesFrom(args);
@@ -259,6 +277,8 @@ async function main() {
       return cmdBatch(args);
     case "serve":
       return cmdServe(args);
+    case "ui":
+      return cmdUi(args);
     case "models":
       return cmdModels(args);
     case "setups":

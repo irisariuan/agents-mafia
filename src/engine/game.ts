@@ -202,6 +202,7 @@ export class Game {
 
   /** Ask one player for a decision, validate it, record the brain entry. */
   private async ask(id: PlayerId, req: DecisionRequest): Promise<Decision> {
+    if (this.stopped) throw new Error("The game was stopped.");
     const p = this.get(id);
     const view = this.viewFor(id);
     let decision: Decision;
@@ -279,6 +280,13 @@ export class Game {
   }
 
   // ---------- main loop ----------
+
+  private stopped = false;
+
+  /** Stop the game before its next move. run() then rejects. */
+  stop(): void {
+    this.stopped = true;
+  }
 
   async run(): Promise<GameResult> {
     this.setup();

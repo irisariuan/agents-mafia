@@ -8,6 +8,10 @@ export interface ProviderConfig {
   baseURL?: string;
   /** Name of the env var holding the API key. Keys are never written in config files. */
   apiKeyEnv?: string;
+  /** API key held in memory, e.g. typed into the web UI. Takes priority over apiKeyEnv. */
+  apiKey?: string;
+  /** Web UI only: write apiKey to the local save file so it survives a restart. */
+  remember?: boolean;
   /** For OpenAI-compatible servers: how to ask for JSON. "auto" tries json_schema, then json_object, then plain text. */
   jsonMode?: "auto" | "json_schema" | "json_object" | "none";
   /** Extra headers, e.g. OpenRouter's HTTP-Referer. */
