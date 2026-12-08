@@ -278,10 +278,10 @@ export function KnownMarks({ k }: { k: Known }) {
   );
 }
 
-/** A seat's icon, with a white wolf scratch over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
+/** A seat's icon, with a wolf scratch over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
 export function MarkWithCross({ id, role, dead }: { id: string; role?: string | null; dead: boolean }) {
   return (
-    <span className="chip-mark">
+    <span className={role && ROLE_ICONS[role] ? "chip-mark role" : "chip-mark"}>
       <PlayerMark id={id} role={role} />
       {dead ? (
         <svg className="chip-x" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -730,7 +730,7 @@ function speechParts(e: GameEvent, players: Player[] | undefined) {
   return { p, note: head.slice(label.length).replace(/[:：]\s*$/, "").trim(), speech };
 }
 
-/** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a white wolf scratch for them. */
+/** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a wolf scratch for them. */
 export function EventLine({ e, players, meId, dead }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Set<string> }) {
   if (dead)
     return (

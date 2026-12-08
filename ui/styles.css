@@ -6,6 +6,8 @@
   --bg: #14161a; --panel: #1d2026; --line: #2c3038; --field: #262a31; --edge: #6f7684; --text: #e7e9ee;
   --muted: #a9b0bc; --accent: #e8b94f; --on-accent: #16130c; --wolf: #f07c6c; --priv: #6cb6ec; --ok: #7fd18b;
   --focus: #ffd76a; --sel: #2a2f38; --pmfg: #111;
+  /* The wolf scratch on a dead seat: dark red over the light seat discs, white over the dark role disc. */
+  --scratch-seat: #8f1d16; --scratch-role: #fff;
   /* One color per seat (P1 = pc0 ...). Names and seat ids are always written too, so color is never the only cue. */
   --pc0: #f2a65a; --pc1: #6cb6ec; --pc2: #7fd18b; --pc3: #e58ad8; --pc4: #f07c6c; --pc5: #e8d35a;
   --pc6: #5fd3c6; --pc7: #b59cf5; --pc8: #f5a3b8; --pc9: #9ccf5f; --pc10: #7ab0ff; --pc11: #d8b48a;
@@ -16,6 +18,7 @@
     --bg: #f6f6f4; --panel: #ffffff; --line: #d7d9de; --field: #ffffff; --edge: #6b7180; --text: #15171c;
     --muted: #4b5160; --accent: #8a5a00; --on-accent: #ffffff; --wolf: #b3261e; --priv: #0b5ea8; --ok: #1d6b2c;
     --focus: #1a56db; --sel: #eef0f4; --pmfg: #fff;
+    --scratch-seat: #fff; --scratch-role: #b3261e;
     --pc0: #a6510c; --pc1: #0b5ea8; --pc2: #1d6b2c; --pc3: #9a2f8c; --pc4: #b3261e; --pc5: #7a6400;
     --pc6: #00716a; --pc7: #5b3fb5; --pc8: #a8325a; --pc9: #4d6b12; --pc10: #2b54b8; --pc11: #7a5326;
     color-scheme: light;
@@ -127,10 +130,10 @@
   .dead { @apply line-through text-muted; }
   /* The sheriff's badge beside a name: same size and baseline everywhere. */
   /* A generated icon (see Icon): a 1em glyph in the current text color. */
-  .icon { display: inline-block; width: 1.2em; height: 1.2em; flex: none; vertical-align: -.22em; overflow: visible; }
-  .badge-icon { display: inline-block; margin-left: .25em; font-size: 1em; line-height: 1; vertical-align: -.05em; text-decoration: none; color: var(--accent); }
+  .icon { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -.125em; overflow: visible; }
+  .badge-icon { display: inline-block; margin-left: .25em; font-size: .95em; line-height: 1; vertical-align: -.05em; text-decoration: none; color: var(--accent); }
   /* What a check found, on a chip: good is green, a wolf is the wolf colour. */
-  .chip-check { @apply ml-1 text-[1em] font-bold whitespace-nowrap; }
+  .chip-check { @apply ml-1 text-[.8em] font-bold whitespace-nowrap; }
   .chip-check.good { @apply text-ok; }
   .chip-check.bad { @apply text-wolf; }
   /* A former sheriff: the same badge, greyed out. */
@@ -154,11 +157,15 @@
 
   /* A seat's colored icon. Decorative: the name and seat id are always written beside it. */
   .pmark {
-    @apply inline-grid place-items-center size-[1.3em] rounded-full text-[.95em] mr-1.5 align-[.05em] font-sans;
+    @apply inline-grid place-items-center size-[1.3em] rounded-full text-[.8em] mr-1.5 align-[-.025em] font-sans;
     background: var(--pc);
     color: var(--pmfg);
   }
-  .pmark > .icon { width: .95em; height: .95em; }
+  .pmark > .icon { width: 1em; height: 1em; }
+  /* A seat whose role is shown: an accent-tinted disc with an accent ring and the role icon in the seat's color,
+     so special roles stand out from villagers (who keep the solid disc). Seat colors keep 3:1+ on this tint. */
+  .pmark.role { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); color: var(--pc); box-shadow: inset 0 0 0 .09em var(--accent); }
+  .pmark.role > .icon { width: .92em; height: .92em; }
   /* A player mention: a button with the seat's color as its border. */
   .chip {
     @apply inline min-h-0 px-1.5 mx-0.5 rounded-full text-[.95em] leading-snug bg-transparent border text-text cursor-pointer whitespace-nowrap py-0;
@@ -171,7 +178,7 @@
     text-decoration-color: var(--color-accent, currentColor);
   }
   .term:focus-visible { @apply outline-2 outline-accent; }
-  .term-icon { @apply no-underline inline-block mr-1 text-[1em]; }
+  .term-icon { @apply no-underline inline-block mr-0.5 text-[.9em]; }
   /* Floating cards (see Floating): on top of the page, never wider than the window. */
   .floating {
     @apply fixed z-50 w-max rounded-md border border-edge bg-panel px-2.5 py-1.5 text-text shadow-lg;
@@ -204,22 +211,23 @@
   .chip-tip .chip-sub { @apply text-[1em]; }
   .chip-tip-hint { @apply text-muted text-xs; }
   .chip[data-open] { @apply bg-sel; }
-  /* A player who is out: a white wolf scratch over their icon (the words "dead" are in the chip's text for screen readers). */
+  /* A player who is out: a wolf scratch over their icon (the words "dead" are in the chip's text for screen readers). */
   .chip-ai { margin-inline-start: .2em; }
   .standin-tag { @apply ml-1.5 inline-block rounded border border-line px-1.5 text-[.8rem] text-muted; }
   /* The icon and the scratch share one grid cell, so the scratch is centred on the icon's own box
      whatever its font, emoji or size. The icon's right margin moves to the wrapper. */
-  .chip-mark { display: inline-grid; vertical-align: .05em; margin-right: .375rem; }
+  .chip-mark { display: inline-grid; vertical-align: -.025em; margin-right: .375rem; }
   .chip-mark > * { grid-area: 1 / 1; }
   .chip-mark > .pmark { margin: 0; vertical-align: 0; }
-  .chip-x { width: 100%; height: 100%; contain: size; color: #fff; pointer-events: none; overflow: visible; }
-  /* The wolf scratch: three plain white claw marks over the seat icon. */
+  .chip-x { width: 100%; height: 100%; contain: size; color: var(--scratch-seat); pointer-events: none; overflow: visible; }
+  /* The wolf scratch: three claw marks over the seat icon, white on a dark disc and red on a light one (no outline). */
+  .chip-mark.role .chip-x { color: var(--scratch-role); }
   .chip-x path { fill: currentColor; }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
      looks like a mention; the lock and the words say it, not the color alone. */
   .chip-private { border-style: dashed; }
-  .chip-lock { @apply mr-1 text-[.95em]; }
-  .order-dir { width: .95em; height: .95em; vertical-align: -.05em; margin-left: .05em; }
+  .chip-lock { @apply mr-1 text-[.85em]; }
+  .order-dir { width: .8em; height: .8em; vertical-align: -.05em; margin-left: .05em; }
   .order-dir.flip { transform: rotate(180deg); }
   .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
   /* Title variant: the speaker's chip heading a speech. */
