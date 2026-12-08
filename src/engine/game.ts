@@ -80,6 +80,8 @@ export interface AgentResult {
 }
 
 interface PlayerState extends PlayerInfo {
+  /** A light speaking style for this game, so the table doesn't all sound alike. */
+  style?: string;
   role: RoleName;
   team: Team;
   alive: boolean;
@@ -108,7 +110,7 @@ export interface GameResult {
   seed: number;
   roles: RoleCounts;
   rules: Rules;
-  players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string }[];
+  players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string; style?: string }[];
   events: EventLog["events"];
   brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }>;
   /** Live only: say tokens left in the conversation in progress (moderator view). */
@@ -118,6 +120,26 @@ export interface GameResult {
   /** Lessons written after the game (added by the host once the game is over). */
   reflections?: { player: PlayerId; model: string; pickedAs: "winner" | "random"; lesson?: string; error?: string }[];
 }
+
+/** Light speaking styles, one per player per game. They flavor how an agent talks, not how it plays. */
+export const SPEAKING_STYLES = [
+  "laid-back and dry, short sentences, a bit of deadpan humor",
+  "chatty and warm, thinks out loud, a little scattered",
+  "blunt and impatient, gets straight to the point",
+  "cautious and hedging, often unsure, asks a lot of questions",
+  "playful teaser, jokes around even when accused",
+  "intense and suspicious of everyone, easily fired up",
+  "calm and friendly, tries to keep the peace",
+  "confident, a bit cocky, likes to lead the table",
+  "quiet, speaks briefly, but notices small details",
+  "dramatic and expressive, big reactions",
+  "earnest newcomer energy, honest about being confused",
+  "sarcastic and sharp, quick comebacks",
+  "methodical but casual, likes to point at who voted for whom",
+  "easygoing, uses lots of casual filler and slang",
+  "gruff and stubborn, sticks to a read once made",
+  "upbeat and encouraging, cheers good plays",
+] as const;
 
 export const DEFAULT_NAMES = [
   "Alex", "Blair", "Casey", "Drew", "Emery", "Finley", "Gray", "Harper",
@@ -182,6 +204,9 @@ export class Game {
         agent,
       };
     });
+    // Speaking styles come from their own random stream, so seeded games still deal and play the same.
+    const styles = new Rng(this.seed ^ 0x51ed5).shuffle(SPEAKING_STYLES);
+    this.players.forEach((p, i) => (p.style = styles[i % styles.length]));
     if (opts.memories?.size) {
       this.memoriesGiven = {};
       for (const [i, list] of opts.memories) {
@@ -248,7 +273,7 @@ export class Game {
       revealed: this.publicRevealOf(p),
     }));
     return {
-      me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive },
+      me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive, style: me.style },
       teammates: me.team === "wolves" ? this.players.filter((p) => p.team === "wolves" && p.id !== id).map((p) => p.id) : [],
       players,
       rules: { ...this.rules },
@@ -1003,6 +1028,7 @@ export class Game {
         team: p.team,
         alive: p.alive,
         agent: p.agent.label,
+        ...(p.style ? { style: p.style } : {}),
       })),
       events: this.log.events,
       brains: this.brains,

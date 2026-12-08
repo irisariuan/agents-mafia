@@ -139,6 +139,10 @@ bun run werewolf memories                              # list them (--clear, --d
 
 In the web app, the same settings are under "Experience memories" in Game setup, and the Memories section lists every lesson with buttons to delete one or clear them all.
 
+## How agents talk
+
+Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every player also gets a light speaking style for the game (dry, chatty, blunt, cautious, and so on), picked from `SPEAKING_STYLES` with its own seeded random stream, so a seed still deals and plays the same. The style is saved with each player in the game result. This only shapes speech; prompts still never ask for reasoning.
+
 ## Model thinking summaries (optional)
 
 Off by default. Turn it on with `--native-thinking`, `"showThinking": true` in a config file (for the whole game or one seat), or the checkbox under "AI players" in the web app. The brain panel and replays then show what the API itself returns:

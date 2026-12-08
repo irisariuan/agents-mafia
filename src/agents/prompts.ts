@@ -14,6 +14,35 @@ const LANGUAGE_NOTES: Record<string, string> = {
   ko: "Write natural Korean as players speak at a 마피아 / 늑대인간 game. Use these role names: 늑대인간, 시민, 예언자, 마녀, 사냥꾼 (shoots on death), 수호자 (the night protector), 바보 (the Idiot). Other usual terms: 시민 진영, 늑대인간 진영, 사회자, 유언, 추방, 기권.",
 };
 
+/** How players actually talk at the table, per language: casual spoken register, not written style. */
+const SPEECH_NOTES: Record<string, string> = {
+  en: "Talk like friends at a game night: contractions, casual words, the odd \"wait\", \"hmm\" or \"come on\".",
+  zh: "Use casual spoken Mandarin as people talk at a 狼人杀 table (e.g. 我觉得, 说实话, 等一下, 不是吧, and particles like 啊 / 吧 / 呢 / 嘛), not written or formal style.",
+  "zh-TW": "Use casual spoken Taiwanese Mandarin as people talk at a 狼人殺 table (e.g. 我覺得, 欸, 蛤, 齁, 真假, and particles like 啦 / 吧 / 喔 / 耶), not written or formal style.",
+  ja: "Use casual spoken Japanese as people talk at a 人狼 table: タメ口 or light です・ます depending on your style, with natural fillers and endings (うーん, ちょっと待って, 〜じゃない？, 〜かな, 〜でしょ), not stiff written style.",
+  ko: "Use casual spoken Korean as people talk at the table: 반말 or light 해요체 depending on your style, with natural fillers (아니 잠깐, 근데, 솔직히, 음…, ~잖아, ~인 듯), not stiff written style.",
+};
+
+function speechNote(language: string): string {
+  return SPEECH_NOTES[moderatorLanguage(language) ?? ""] ?? "Use the casual spoken register real players use in that language, not textbook or written style.";
+}
+
+/** The "how you talk" section: natural table talk. About speech only; it asks for nothing private. */
+export function talkStyleText(view: PlayerView): string[] {
+  return [
+    "# How you talk",
+    "Your `speech` is you talking at a real game table. Sound like a person, not an assistant writing a report.",
+    "- Plain conversational sentences only: no bullet points, numbered lists, headings, bold text or emoji.",
+    "- Vary your length. Many turns are one or two quick lines; take a few sentences only when you are making a case or defending yourself.",
+    "- React to what was just said and talk to people directly by name, e.g. \"Alex (P3), why'd you jump on Kai so fast?\" Show real feelings: surprise, doubt, annoyance, a joke, relief.",
+    "- Hedge like people do (\"I think\", \"honestly\", \"not sure, but\") and say when you are torn.",
+    "- Don't recap the whole game or list every event; everyone was there. Mention only the bits that matter to your point.",
+    "- Skip formal openers and closers like \"As a villager, I...\", \"Let me analyze\", \"In conclusion\", \"Thank you all\". Never mention being an AI, a model, a prompt or JSON.",
+    `- ${speechNote(view.rules.language)}`,
+    ...(view.me.style ? [`- Your style this game: ${view.me.style}. It flavors how you talk, not how well you play.`] : []),
+  ];
+}
+
 export function languageNote(language: string): string {
   const code = moderatorLanguage(language);
   return code ? (LANGUAGE_NOTES[code] ?? "") : "";
@@ -83,6 +112,8 @@ export function systemPrompt(view: PlayerView, memories: string[] = []): string 
     `- Speak and write your notes in ${lang}. Keep speeches natural and under ${view.rules.maxSpeechChars} characters; longer speeches are cut off.`,
     ...(languageNote(view.rules.language) ? [`- ${languageNote(view.rules.language)}`] : []),
     "- Reply with a single JSON object that matches the requested format, and nothing else.",
+    "",
+    ...talkStyleText(view),
     ...memoriesText(memories),
   ].join("\n");
 }
@@ -107,6 +138,7 @@ export function minimalSystemPrompt(view: PlayerView): string {
     "# Your role",
     role.summary,
     `Speak in ${languageName(view.rules.language)}. ${languageNote(view.rules.language)}`.trim(),
+    "When you speak, talk casually like a person at the table, in plain sentences, without lists or formal phrasing.",
     "Reply with a single JSON object in the requested format, and nothing else.",
   ].join("\n");
 }
@@ -232,7 +264,7 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
       };
   const required = minimal ? [] : ["assessment", "notes"];
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
-    props.speech = { type: "string", description: "What you say out loud." };
+    props.speech = { type: "string", description: "What you say out loud, in casual spoken words like a person at the table. No lists or headings." };
     required.push("speech");
     if (req.longSpeechCost) {
       props.long_speech = { type: "boolean", description: `true to spend ${req.longSpeechCost} say token(s) and use up to ${(req.maxChars ?? 800) * 2} characters; false for a normal-length speech.` };
