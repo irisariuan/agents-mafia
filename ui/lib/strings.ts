@@ -2,6 +2,7 @@ import { ROLE_UI } from "./strings-roles.ts";
 import { SHERIFF_UI } from "./strings-sheriff.ts";
 import { SEATS_UI } from "./strings-seats.ts";
 import { PRESET_NAMES, ROLE_DESC } from "../../src/engine/role-text.ts";
+import { GLOSSARY } from "../../src/engine/glossary.ts";
 
 // Interface strings for the browser pages, by interface language. The game's own language (what agents speak) is chosen separately.
 export const UI: Record<string, Record<string, string>> = {
@@ -1920,4 +1921,20 @@ const ROLE_TEXT_UI: Record<string, Record<string, string>> = Object.fromEntries(
   ]),
 );
 
-for (const extra of [ROLE_UI, SHERIFF_UI, SEATS_UI, ROLE_TEXT_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);
+// Glossary terms ([[id]] in game text): term_<id> = name, termdesc_<id> = description.
+const GLOSSARY_UI: Record<string, Record<string, string>> = {};
+for (const g of GLOSSARY)
+  for (const [lang, name] of Object.entries(g.name)) {
+    const table = (GLOSSARY_UI[lang] ??= {});
+    table["term_" + g.id] = name;
+    table["termdesc_" + g.id] = (g.desc as Record<string, string>)[lang] ?? g.desc.en;
+  }
+const INSERT_TERM: Record<string, string> = {
+  en: "Insert a game term",
+  zh: "插入游戏术语",
+  "zh-TW": "插入遊戲術語",
+  ja: "用語を挿入",
+  ko: "게임 용어 넣기",
+};
+for (const [lang, label] of Object.entries(INSERT_TERM)) (GLOSSARY_UI[lang] ??= {}).insertTerm = label;
+for (const extra of [ROLE_UI, SHERIFF_UI, SEATS_UI, ROLE_TEXT_UI, GLOSSARY_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);

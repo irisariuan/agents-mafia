@@ -1,6 +1,7 @@
 import { languageName } from "../engine/config.ts";
 import { moderatorLanguage, translator } from "../engine/i18n.ts";
 import { roleDescription } from "../engine/role-text.ts";
+import { termName, termsFor } from "../engine/glossary.ts";
 import { ROLES, ROLE_NAMES } from "../engine/roles.ts";
 import type { DecisionRequest, GameEvent, PlayerView, Rules } from "../engine/types.ts";
 
@@ -41,6 +42,21 @@ export function talkStyleText(view: PlayerView): string[] {
     "- Skip formal openers and closers like \"As a villager, I...\", \"Let me analyze\", \"In conclusion\", \"Thank you all\". Never mention being an AI, a model, a prompt or JSON.",
     `- ${speechNote(view.rules.language)}`,
     ...(view.me.style ? [`- Your style this game: ${view.me.style}. It shapes how you come across at the table. You still play to win for your side, and you only know what you have actually been told.`] : []),
+  ];
+}
+
+/**
+ * The game-terms section: which terms to mark as [[id]] when they come up. Everyone sees a marked
+ * term in their own language, underlined, with a short explanation.
+ */
+export function glossaryText(view: PlayerView): string[] {
+  const terms = termsFor(view.roleCounts, view.rules);
+  const lang = view.rules.language;
+  const local = moderatorLanguage(lang) && moderatorLanguage(lang) !== "en";
+  return [
+    "# Game terms",
+    "When you use one of these game terms in `speech`, `assessment` or `notes`, write its id in double square brackets, e.g. [[seer]] or [[wolf_check]]. Everyone sees it as the term in their own language, with a short explanation. Write the id exactly as listed (not a translation), and mark only real uses of the term.",
+    terms.map((g) => (local ? `[[${g.id}]] = ${termName(g.id, lang)}` : `[[${g.id}]]`)).join(", "),
   ];
 }
 
@@ -148,6 +164,8 @@ export function systemPrompt(view: PlayerView, memories: string[] = []): string 
     `- Speak and write your notes in ${lang}. Keep speeches natural and under ${view.rules.maxSpeechChars} characters; longer speeches are cut off.`,
     ...(languageNote(view.rules.language) ? [`- ${languageNote(view.rules.language)}`] : []),
     "- Reply with a single JSON object that matches the requested format, and nothing else.",
+    "",
+    ...glossaryText(view),
     "",
     ...talkStyleText(view),
     ...memoriesText(memories),

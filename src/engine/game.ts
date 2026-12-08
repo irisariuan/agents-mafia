@@ -1,6 +1,7 @@
 import { DEFAULT_RULES, languageName, totalPlayers, validateSetup } from "./config.ts";
 import { translator } from "./i18n.ts";
 import { normalizeMentions } from "./mentions.ts";
+import { normalizeGlossary } from "./glossary.ts";
 import { EventLog, MODERATOR, PUBLIC, WOLVES, only } from "./log.ts";
 import { ROLES, ROLE_NAMES, SHOOTER_ROLES, channelTeam, seerSeesWolf } from "./roles.ts";
 import { Rng } from "./rng.ts";
@@ -519,10 +520,10 @@ export class Game {
     // Mentions become @P3 everywhere, so every view can show them as name chips.
     const roster = this.players.map((x) => ({ id: x.id, name: x.name }));
     if (decision.speech !== undefined) {
-      decision.speech = normalizeMentions(String(decision.speech), roster).slice(0, this.speechLimit(req, decision.longSpeech === true)).trim();
+      decision.speech = normalizeGlossary(normalizeMentions(String(decision.speech), roster), this.rules.language).slice(0, this.speechLimit(req, decision.longSpeech === true)).trim();
     }
-    if (typeof decision.thinking === "string") decision.thinking = normalizeMentions(decision.thinking, roster);
-    if (typeof decision.notes === "string") decision.notes = normalizeMentions(decision.notes, roster);
+    if (typeof decision.thinking === "string") decision.thinking = normalizeGlossary(normalizeMentions(decision.thinking, roster), this.rules.language);
+    if (typeof decision.notes === "string") decision.notes = normalizeGlossary(normalizeMentions(decision.notes, roster), this.rules.language);
     const brain = this.brains[id]!;
     if (typeof decision.notes === "string" && decision.notes.trim()) brain.notebook = decision.notes.slice(0, 4000);
     brain.entries.push({

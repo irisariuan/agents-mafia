@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { glossaryPlain } from "./engine/glossary.ts";
 import { mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import type { RetryPolicy } from "./agents/llm.ts";
@@ -254,12 +255,12 @@ async function memoryStore(args: ReturnType<typeof parseArgs>): Promise<MemorySt
 
 const COLORS = { dim: "\x1b[2m", red: "\x1b[31m", cyan: "\x1b[36m", yellow: "\x1b[33m", reset: "\x1b[0m", bold: "\x1b[1m" };
 
-function printEvent(e: GameEvent, showPrivate: boolean) {
+function printEvent(e: GameEvent, showPrivate: boolean, language = "en") {
   const v = e.visibility;
   if (v.kind !== "public" && !showPrivate) return;
   const tag = v.kind === "team" ? `${COLORS.red}[wolves] ` : v.kind === "players" ? `${COLORS.cyan}[private ${v.ids.join(",")}] ` : v.kind === "moderator" ? `${COLORS.dim}[moderator] ` : "";
   const style = e.type === "phase" || e.type === "death" || e.type === "game_over" ? COLORS.bold : "";
-  console.log(`${tag}${style}${e.text}${COLORS.reset}`);
+  console.log(`${tag}${style}${glossaryPlain(e.text, language)}${COLORS.reset}`);
 }
 
 async function cmdPlay(args: ReturnType<typeof parseArgs>) {
@@ -291,7 +292,7 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
     for (const w of balanceWarnings(game.roles, game.rules)) console.log(`${COLORS.yellow}Warning: ${w}${COLORS.reset}`);
     console.log(`${COLORS.dim}Seats: ${seats.map((s, i) => `P${i + 1}=${s}`).join(", ")}${COLORS.reset}\n`);
     const showPrivate = args.has("show-private");
-    game.log.onEvent((e) => printEvent(e, showPrivate));
+    game.log.onEvent((e) => printEvent(e, showPrivate, game.rules.language));
   }
   const result = await game.run();
   if (!quiet && result.memoriesGiven) {

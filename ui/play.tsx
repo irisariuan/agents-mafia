@@ -11,6 +11,7 @@ import {
   LogBox,
   MentionProvider,
   MentionTextarea,
+  TermPicker,
   PersonalityPicker,
   PlayerMark,
   StreamLines,
@@ -1156,6 +1157,13 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
           onChange={setSpeech}
           players={others}
           announce={announce}
+        />
+        <TermPicker
+          id="speechTerm"
+          onPick={(token) => {
+            setSpeech((s) => (s && !/\s$/.test(s) ? s + " " : s) + token + " ");
+            document.getElementById("speech")?.focus();
+          }}
         />
         {r.longSpeechCost ? (
           <div className="field-inline">
