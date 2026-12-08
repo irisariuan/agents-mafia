@@ -92,6 +92,14 @@
   .ev { @apply py-2 border-b border-dashed border-line whitespace-pre-wrap; }
   .ev-phase { @apply text-accent font-semibold border-b-0 pt-4 pb-1; }
   .ev-streaming { @apply border-b-0 border-l-3 border-l-accent pl-3 mt-2; }
+  /* A speech: the speaker's chip as a title line, the words below it. */
+  .ev-speech { @apply py-3; }
+  .speech-head { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
+  .speech-head .chip, .speech-head .tag { @apply mx-0 mr-0; }
+  .speech-body { @apply mt-1.5 pl-1; }
+  .speaking-dots span { animation: speaking 1.2s ease-in-out infinite; }
+  .speaking-dots span:nth-child(2) { animation-delay: .2s; }
+  .speaking-dots span:nth-child(3) { animation-delay: .4s; }
   .dead { @apply line-through text-muted; }
   .error { @apply text-wolf font-semibold; }
   .caret { @apply text-accent; animation: blink 1s steps(1) infinite; }
@@ -127,6 +135,14 @@
     .chip:hover .chip-more { grid-template-columns: 1fr; opacity: 1; }
   }
   .chip[data-open] { @apply bg-sel; }
+  /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
+     looks like a mention; the lock and the words say it, not the color alone. */
+  .chip-private { border-style: dashed; }
+  .chip-lock { @apply mr-1 text-[.8em]; }
+  .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
+  /* Title variant: the speaker's chip heading a speech. */
+  .chip-title { @apply text-[1em] font-semibold px-2.5 py-0.5 leading-normal; }
+  .chip-team:hover { border-color: var(--wolf); }
   .chip.wolf .chip-role { @apply text-wolf; }
   .hl { @apply rounded outline-2 outline-accent outline-offset-2; }
   .mention-list { @apply list-none mt-1 mb-0 p-1 border border-edge rounded-md bg-panel max-h-48 overflow-auto; }
@@ -135,3 +151,4 @@
   .conn-on::before { content: "● "; color: var(--ok); }
 }
 @keyframes blink { 50% { opacity: 0; } }
+@keyframes speaking { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
