@@ -51,7 +51,7 @@ export interface Rules {
   speechRounds: number;
   /** After the set rounds of a conversation (day discussion or wolf chat), ask who wants to say more; repeat until nobody does. */
   followUps: boolean;
-  /** Extra speeches each player may make per conversation (0 = no limit). Each follow-up speech costs one; resets every conversation. */
+  /** Say tokens each player gets per conversation (0 = no limit). A player's 1st speech costs 1, the 2nd 2, and so on; passing is free. Resets every conversation (every day, every night's wolf chat). */
   sayTokens: number;
   /** Safety cap on follow-up rounds per conversation. */
   maxFollowUpRounds: number;
@@ -69,7 +69,7 @@ export interface Rules {
   showSayTokens: boolean;
   /** Extra say tokens for a long speech (double maxSpeechChars). 0 = no long speeches. Needs sayTokens > 0. */
   longSpeechCost: number;
-  /** Say tokens an interrupt costs (speak before everyone else who asked). 0 = no interrupts. Needs sayTokens > 0. */
+  /** Extra say tokens an interrupt costs on top of the speech's own cost. 0 = no interrupts. Needs sayTokens > 0. */
   interruptCost: number;
   /** Max characters per speech; longer speeches are cut. */
   maxSpeechChars: number;
@@ -203,18 +203,18 @@ export interface DecisionRequest {
   allowNone?: boolean;
   /** How many different targets to pick from `options` (Cupid picks 2). Default 1. */
   picks?: number;
-  /** Follow-up speeches this player has left in this conversation; null = no limit. */
+  /** Say tokens this player has left in this conversation; null = no limit. */
   tokensLeft?: number | null;
   /** Speech requests: the normal length limit in characters. */
   maxChars?: number;
   /** Speech requests: extra say tokens a long speech (double maxChars) costs, when this player can afford it. */
   longSpeechCost?: number;
-  /** Say tokens an interrupt would cost, when this player can afford one; otherwise absent. */
+  /** Say tokens an interrupt would cost in all (next speech + surcharge), when this player can afford one; otherwise absent. */
   interruptCost?: number;
   /** Speech requests: the player may pass (say nothing this turn). */
   canPass?: boolean;
-  /** Speech requests: say tokens a pass saves for later in this conversation (0 or absent = none). */
-  passSaves?: number;
+  /** Say tokens this speech costs (speech requests) or the next speech would cost (raise_hand), when tokens are limited. */
+  speechCost?: number;
   /** Extra fields for the witch. */
   witch?: {
     victim: PlayerId | null;
@@ -285,6 +285,8 @@ export interface SayTokens {
   max: number;
   /** Tokens left, for the players this viewer may see: only themself unless showSayTokens is on. */
   left: Record<PlayerId, number>;
+  /** What each of those players' next speech costs (it goes up by one with every speech). */
+  next?: Record<PlayerId, number>;
 }
 
 export interface BrainEntry {

@@ -103,15 +103,21 @@ export interface SayTokensView {
   channel: string;
   max: number;
   left: Record<string, number>;
+  /** What each player's next speech costs (one more with every speech). */
+  next?: Record<string, number>;
 }
 
 /** A player's say tokens left in the conversation in progress ("2/3"), marked when none are left. Nothing when tokens are unlimited or unknown. */
 export function TokensPill({ st, id }: { st: SayTokensView | null | undefined; id: string }) {
   const n = st?.left[id];
   if (!st || n === undefined) return null;
+  const next = st.next?.[id];
+  // Out once the next speech is more than they have left.
+  const out = n <= 0 || (next !== undefined && next > n);
   return (
-    <span className={`tokens-pill${n <= 0 ? " tokens-out" : ""}`} title={t("sayTokensTip")}>
+    <span className={`tokens-pill${out ? " tokens-out" : ""}`} title={t("sayTokensTip")}>
       {t("sayTokensLeft", { n, max: st.max })}
+      {next !== undefined ? ` · ${t("sayTokensNext", { n: next })}` : ""}
       {st.channel === "wolves" ? ` (${t("wolfChatShort")})` : ""}
     </span>
   );

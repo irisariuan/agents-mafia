@@ -240,9 +240,15 @@ function sayTokensText(view: PlayerView): string[] {
   if (!st) return [];
   const lines = ["# Say tokens (this conversation)"];
   const mine = st.left[view.me.id];
-  if (mine !== undefined) lines.push(`You have ${mine} of ${st.max} left. Speaking is optional: passing a regular turn or a follow-up keeps a token for later (an interrupt is not refunded).`);
+  const next = (id: string) => st.next?.[id];
+  if (mine !== undefined) {
+    lines.push(
+      `You have ${mine} of ${st.max} left. Your next speech costs ${next(view.me.id) ?? 1}: each speech you make costs one more than your last (1, 2, 3, ...).`,
+      `Speaking is optional: a pass costs nothing. ${st.channel === "wolves" ? "Wolf chat tokens reset every night" : "Tokens reset every day"}, so weigh spending them now against saving them for a more important moment later in this conversation.`,
+    );
+  }
   const others = Object.entries(st.left).filter(([id]) => id !== view.me.id);
-  if (others.length) lines.push(`Others: ${others.map(([id, n]) => `${playerLabel(view, id)} ${n}`).join(", ")}.`);
+  if (others.length) lines.push(`Others (left, next speech cost): ${others.map(([id, n]) => `${playerLabel(view, id)} ${n}${next(id) !== undefined ? ` (next ${next(id)})` : ""}`).join(", ")}.`);
   return [...lines, ""];
 }
 
@@ -358,7 +364,7 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
     if (req.canPass) {
       props.pass = {
         type: "boolean",
-        description: `true to say nothing this turn${req.passSaves ? ` and keep ${req.passSaves} say token(s) for later in this conversation` : ""} (then leave speech empty); false to speak.`,
+        description: `true to say nothing this turn${req.speechCost ? ` and keep your say tokens (speaking costs ${req.speechCost})` : ""} (then leave speech empty); false to speak.`,
       };
       required.push("pass");
     }

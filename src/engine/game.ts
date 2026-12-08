@@ -29,10 +29,20 @@ import type {
 
 /** One conversation: a day's discussion or a night's wolf chat. Say tokens live here. */
 /** The prompt's note on passing a speech. */
-function passText(saves: number): string {
-  return saves
-    ? ` If you have nothing useful to add, you may set "pass" to true to say nothing this turn and keep ${saves} say token${saves === 1 ? "" : "s"} for later in this conversation.`
+function passText(limited: boolean): string {
+  return limited
+    ? ' Or set "pass" to true to say nothing: a pass costs no tokens and does not raise the price of your next speech.'
     : ' If you have nothing useful to add, you may set "pass" to true to say nothing.';
+}
+
+/** When a conversation's say tokens reset, for prompts. */
+function resetText(channel: "day" | "wolves"): string {
+  return channel === "wolves" ? "Wolf chat tokens reset every night." : "Say tokens reset every day.";
+}
+
+/** "N say token(s)". */
+function tokensWord(n: number): string {
+  return `${n} say token${n === 1 ? "" : "s"}`;
 }
 
 interface Conversation {
@@ -40,8 +50,10 @@ interface Conversation {
   channel: "day" | "wolves";
   limited: boolean;
   tokens: Map<PlayerId, number>;
-  /** Say tokens a pass on the current turn gives back: 1 for a regular turn or a follow-up, 0 for an interrupt. */
-  passSaves: number;
+  /** Speeches each player has made so far in this conversation. The next one costs one more. */
+  spoken: Map<PlayerId, number>;
+  /** Extra say tokens the current turn costs on top of the speech itself (an interrupt's surcharge). */
+  surcharge: number;
 }
 
 export interface Agent {
@@ -417,7 +429,12 @@ export class Game {
     else ids = this.rules.showSayTokens ? [...conv.tokens.keys()] : [viewer];
     ids = ids.filter((id) => id === viewer || this.present(this.get(id)));
     if (!ids.length) return null;
-    return { channel: conv.channel, max: this.rules.sayTokens, left: Object.fromEntries(ids.map((id) => [id, conv.tokens.get(id) ?? 0])) };
+    return {
+      channel: conv.channel,
+      max: this.rules.sayTokens,
+      left: Object.fromEntries(ids.map((id) => [id, conv.tokens.get(id) ?? 0])),
+      next: Object.fromEntries(ids.map((id) => [id, this.nextCost(conv, id)])),
+    };
   }
 
   /**
@@ -1029,7 +1046,7 @@ export class Game {
     const d = await this.ask(id, {
       kind: "last_words",
       day: this.day,
-      prompt: "You have died. Give your last words to the players still alive." + passText(0),
+      prompt: "You have died. Give your last words to the players still alive." + passText(false),
       promptKey: "prompt_last_words",
       canPass: true,
     });
@@ -1095,54 +1112,62 @@ export class Game {
   }
 
   /**
-   * Ask for one speech in the current conversation. With say tokens limited, a player who can
-   * afford `longSpeechCost` more tokens may make this a long speech: double the length limit.
-   * The cost is on top of whatever this turn already cost (a follow-up or an interrupt).
-   * Any speech may be passed. With say tokens limited, passing a regular turn saves one token
-   * for later in the conversation, and passing a follow-up gives back the token it cost; an
-   * interrupt is not given back. The pass is announced to the same audience as the speech.
+   * Ask for one speech in the current conversation. With say tokens limited, each speech a player
+   * makes in a conversation costs one more token than their last (1, 2, 3, ...), plus the turn's
+   * surcharge (an interrupt). Tokens are paid when the player actually speaks. A player who can't
+   * afford it passes without being asked. A player who can afford `longSpeechCost` more may make
+   * this a long speech: double the length limit. Any speech may be passed; a pass costs nothing and
+   * doesn't raise the price of the next speech. The pass is announced to the speech's audience.
    */
   private async speech(kind: "speak" | "wolf_chat", id: PlayerId, prompt: string, promptKey: string): Promise<{ speech: string; long: boolean; passed: boolean }> {
     const conv = this.currentConv;
-    const cost = this.rules.longSpeechCost;
+    const longCost = this.rules.longSpeechCost;
     const max = this.rules.maxSpeechChars;
-    const left = conv?.limited ? (conv.tokens.get(id) ?? 0) : null;
-    const canLong = conv !== null && left !== null && cost > 0 && left >= cost;
-    const saves = conv?.limited ? conv.passSaves : 0;
+    const limited = conv !== null && conv.limited;
+    const left = limited ? (conv.tokens.get(id) ?? 0) : null;
+    const cost = limited ? this.nextCost(conv, id) + conv.surcharge : 0;
+    const wolves = kind === "wolf_chat";
+    const pass = (key: string, data: Record<string, unknown> = {}) => {
+      this.emit("speech_pass", wolves ? WOLVES : PUBLIC, this.t(key, { name: this.label(id) }), {
+        actor: id,
+        data: { channel: wolves ? "wolves" : "day", ...data },
+      });
+      return { speech: "", long: false, passed: true };
+    };
+    if (left !== null && left < cost) return pass("speech_pass_broke", { broke: true });
+    const canLong = left !== null && longCost > 0 && left - cost >= longCost;
     const d = await this.ask(id, {
       kind,
       day: this.day,
       prompt:
         prompt +
         ` Keep it under ${max} characters.` +
-        (canLong ? ` Or set "long_speech" to true to spend ${cost} of your ${left} say token${left === 1 ? "" : "s"} and use up to ${max * 2} characters.` : "") +
-        passText(saves),
+        (left !== null
+          ? ` Speaking now costs ${tokensWord(cost)} of your ${left}; each speech you make costs one more than your last. ${resetText(conv!.channel)} Decide whether this is worth spending on or whether to save your tokens for later.`
+          : "") +
+        (canLong ? ` Set "long_speech" to true to spend ${longCost} more and use up to ${max * 2} characters.` : "") +
+        passText(left !== null),
       promptKey,
       maxChars: max,
       canPass: true,
-      ...(saves ? { passSaves: saves } : {}),
-      ...(canLong ? { longSpeechCost: cost, tokensLeft: left } : {}),
+      ...(left !== null ? { tokensLeft: left, speechCost: cost } : {}),
+      ...(canLong ? { longSpeechCost: longCost } : {}),
     });
-    if (d.pass === true) {
-      if (saves) conv!.tokens.set(id, (conv!.tokens.get(id) ?? 0) + saves);
-      const wolves = kind === "wolf_chat";
-      this.emit("speech_pass", wolves ? WOLVES : PUBLIC, this.t(saves ? "speech_pass_saved" : "speech_pass", { name: this.label(id), n: saves }), {
-        actor: id,
-        data: { channel: wolves ? "wolves" : "day", ...(saves ? { saved: saves } : {}) },
-      });
-      return { speech: "", long: false, passed: true };
-    }
+    if (d.pass === true) return pass("speech_pass");
     const long = canLong && d.longSpeech === true;
-    if (long) conv!.tokens.set(id, left! - cost);
+    if (left !== null) {
+      conv!.tokens.set(id, left - cost - (long ? longCost : 0));
+      conv!.spoken.set(id, (conv!.spoken.get(id) ?? 0) + 1);
+    }
     return { speech: d.speech ?? "", long, passed: false };
   }
 
   /**
    * Follow-up rounds for one conversation. After the set rounds, every player who can
-   * speak here is asked (all at once) whether they want to add something. Those who
-   * raise a hand speak in seat order, each spending one say-round token when tokens
-   * are limited. A player who can afford it may interrupt instead: they pay
-   * `interruptCost` tokens and speak before everyone who only raised a hand. Repeats until nobody raises a hand or the round cap is reached.
+   * speak here (and, with say tokens limited, afford their next speech) is asked (all at once)
+   * whether they want to add something. Those who raise a hand speak in seat order, paying
+   * the escalating speech cost. A player who can afford `interruptCost` more may interrupt
+   * instead and speak before everyone who only raised a hand. Repeats until nobody raises a hand or the round cap is reached.
    * Tokens are per conversation (see conversation()); interrupts after speeches draw on the same tokens.
    */
   private async followUps(conv: Conversation, speak: (id: PlayerId) => Promise<boolean>) {
@@ -1150,13 +1175,14 @@ export class Game {
     const { order, channel, tokens, limited } = conv;
     const visibility = channel === "wolves" ? WOLVES : PUBLIC;
     for (let round = 0; round < this.rules.maxFollowUpRounds; round++) {
-      const eligible = order.filter((p) => this.present(p) && (!limited || (tokens.get(p.id) ?? 0) > 0));
+      const eligible = order.filter((p) => this.present(p) && (!limited || (tokens.get(p.id) ?? 0) >= this.nextCost(conv, p.id)));
       if (!eligible.length) break;
       const answers = await Promise.all(
         eligible.map(async (p) => {
           const left = limited ? tokens.get(p.id)! : null;
-          const cost = this.rules.interruptCost;
-          const canInterrupt = left !== null && cost > 0 && left >= cost;
+          const next = this.nextCost(conv, p.id);
+          const cost = next + this.rules.interruptCost;
+          const canInterrupt = left !== null && this.rules.interruptCost > 0 && left >= cost;
           const d = await this.ask(p.id, {
             kind: "raise_hand",
             day: this.day,
@@ -1165,12 +1191,13 @@ export class Game {
                 ? "The wolves' chat round is over. Do you want to add something before the wolves vote?"
                 : "The discussion round is over. Do you want to add something before the vote?") +
               " Only ask if you have something new to say." +
-              (left !== null ? ` You can speak ${left} more time${left === 1 ? "" : "s"} in this conversation.` : "") +
-              (canInterrupt
-                ? ` A normal turn costs 1. Or set "interrupt" to true to spend ${cost} and speak before everyone else who asks.`
-                : ""),
+              (left !== null
+                ? ` Your next speech costs ${tokensWord(next)} of your ${left}; each speech costs one more than your last. ${resetText(channel)} Decide whether to spend them now or save them.`
+                : "") +
+              (canInterrupt ? ` Or set "interrupt" to true to spend ${cost} instead and speak before everyone else who asks.` : ""),
             promptKey: channel === "wolves" ? "prompt_raise_hand_wolves" : "prompt_raise_hand_day",
             tokensLeft: left,
+            ...(left !== null ? { speechCost: next } : {}),
             ...(canInterrupt ? { interruptCost: cost } : {}),
           });
           const interrupt = canInterrupt && d.interrupt === true;
@@ -1191,22 +1218,26 @@ export class Game {
       if (!hands.length) break;
       for (const id of hands) {
         if (!this.present(this.get(id))) continue;
-        if (limited) tokens.set(id, (tokens.get(id) ?? 0) - (interrupters.includes(id) ? this.rules.interruptCost : 1));
-        conv.passSaves = interrupters.includes(id) ? 0 : 1;
+        conv.surcharge = interrupters.includes(id) ? this.rules.interruptCost : 0;
         await this.say(conv, id, () => speak(id));
-        conv.passSaves = 1;
+        conv.surcharge = 0;
       }
     }
   }
 
   /** Start a conversation (one day's discussion or one night's wolf chat). Say tokens reset here. */
   private conversation(order: PlayerState[], channel: "day" | "wolves"): Conversation {
-    return (this.currentConv = { order, channel, limited: this.rules.sayTokens > 0, tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])), passSaves: 1 });
+    return (this.currentConv = { order, channel, limited: this.rules.sayTokens > 0, tokens: new Map(order.map((p) => [p.id, this.rules.sayTokens])), spoken: new Map(), surcharge: 0 });
+  }
+
+  /** What a player's next speech in this conversation costs: 1 for the first, 2 for the second, and so on. */
+  private nextCost(conv: Conversation, id: PlayerId): number {
+    return (conv.spoken.get(id) ?? 0) + 1;
   }
 
   /**
    * One speech, then the chance to interrupt. After every speech, each other player in the
-   * conversation who can afford `interruptCost` tokens is asked (all at once, so it adds one
+   * conversation who can afford their next speech plus `interruptCost` tokens is asked (all at once, so it adds one
    * round-trip of latency, not one per player) whether they want to speak next. Those who do
    * pay the cost and speak in seat order; after them, the others get the same chance again.
    * Only runs when say tokens are limited and interruptCost > 0, so it always ends.
@@ -1214,24 +1245,26 @@ export class Game {
   private async say(conv: Conversation, id: PlayerId, speech: () => Promise<boolean>) {
     // A pass adds nothing to react to, so nobody is asked whether to interrupt it.
     if (!(await speech())) return;
-    const cost = this.rules.interruptCost;
-    if (!conv.limited || cost <= 0) return;
+    const extra = this.rules.interruptCost;
+    if (!conv.limited || extra <= 0) return;
+    const costOf = (pid: PlayerId) => this.nextCost(conv, pid) + extra;
     let last = id;
     for (;;) {
       if (this.checkWin()) return;
-      const eligible = conv.order.filter((p) => this.present(p) && p.id !== last && (conv.tokens.get(p.id) ?? 0) >= cost);
+      const eligible = conv.order.filter((p) => this.present(p) && p.id !== last && (conv.tokens.get(p.id) ?? 0) >= costOf(p.id));
       if (!eligible.length) return;
       const lastName = this.label(last);
       const answers = await Promise.all(
         eligible.map(async (p) => {
           const left = conv.tokens.get(p.id)!;
+          const cost = costOf(p.id);
           const d = await this.ask(p.id, {
             kind: "interrupt",
             day: this.day,
             prompt:
               `${lastName} just finished speaking${conv.channel === "wolves" ? " in the wolves' private chat" : ""}. ` +
               "Bring your plan up to date with what was just said: refresh your assessment and notes (claims, suspicions, who you now intend to vote for, your next night action if you have one). " +
-              `Then choose whether to interrupt and speak next, before anyone else. It costs ${cost} of your ${left} remaining say tokens for this conversation. ` +
+              `Then choose whether to interrupt and speak next, before anyone else. It costs ${tokensWord(cost)} of your ${left} (your next speech's price plus ${extra} for cutting in). ${resetText(conv.channel)} ` +
               "Only interrupt if it cannot wait; otherwise set interrupt to false.",
             promptKey: conv.channel === "wolves" ? "prompt_interrupt_wolves" : "prompt_interrupt_day",
             tokensLeft: left,
@@ -1248,14 +1281,12 @@ export class Game {
       let spoke = false;
       for (const x of ids) {
         if (!this.present(this.get(x))) continue;
-        conv.tokens.set(x, (conv.tokens.get(x) ?? 0) - cost);
-        // An interrupt is paid up front and a pass doesn't give it back.
-        conv.passSaves = 0;
+        conv.surcharge = extra;
         const said =
           conv.channel === "wolves"
             ? await this.wolfSpeech(x, "You interrupted in the wolves' private chat. Say it now. Only wolves see this.", "prompt_interrupt_speak_wolves", { interrupt: true })
             : await this.daySpeech(x, "You interrupted the day discussion. Say it now. Everyone alive will hear you.", "prompt_interrupt_speak_day", { interrupt: true });
-        conv.passSaves = 1;
+        conv.surcharge = 0;
         if (said) {
           last = x;
           spoke = true;

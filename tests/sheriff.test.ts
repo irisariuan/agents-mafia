@@ -95,7 +95,7 @@ describe("sheriff election", () => {
   test("campaign speeches use the say-token conversation (interrupts among candidates)", async () => {
     const run = { sheriff_run: { run: true } };
     const fns = table({}, { 3: { ...run, interrupt: { interrupt: true } }, 4: run, 5: run });
-    const { game, agents } = setup(deal, fns, { sayTokens: 2, interruptCost: 2 });
+    const { game, agents } = setup(deal, fns, { sayTokens: 2, interruptCost: 1 });
     const r = await game.run();
     expect(r.events.some((e) => e.type === "interrupted" && (e.data?.ids as string[]).includes("P3"))).toBe(true);
     // Non-candidates are not asked to interrupt campaign speeches.

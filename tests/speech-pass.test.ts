@@ -39,41 +39,41 @@ describe("passing a speech", () => {
     expect(passes.every((e) => e.data?.saved === undefined)).toBe(true);
   });
 
-  test("with say tokens, passing a regular turn saves one for a follow-up", async () => {
-    // P4 passes its regular turn, then raises a hand as long as it can. Everyone else never raises.
+  test("with say tokens, each speech costs one more than the last and passing is free", async () => {
+    // P4 speaks its regular turn and then raises a hand as long as it can. Everyone else never raises.
+    const move = (v: PlayerView, r: DecisionRequest): Decision => {
+      if (v.me.id !== "P4") return r.kind === "raise_hand" ? { raiseHand: false } : base(v, r);
+      if (r.kind === "raise_hand") return { raiseHand: true };
+      return base(v, r);
+    };
+    const { agents, run: p } = run({ sayTokens: 6, interruptCost: 0 }, move);
+    const r = await p;
+    const costs = agents[3]!.views.filter((x) => x.req.kind === "speak" && x.view.events.every((e) => e.day <= 1) && x.req.day === 1).map((x) => [x.req.speechCost, x.req.tokensLeft]);
+    // 6 tokens: speeches cost 1, 2, 3 (6 spent), then nothing is left for a 4th.
+    expect(costs).toEqual([[1, 6], [2, 5], [3, 3]]);
+    expect(r.events.filter((e) => e.type === "speech" && e.actor === "P4" && e.day === 1).length).toBe(3);
+  });
+
+  test("a pass keeps the tokens and the price", async () => {
     const move = (v: PlayerView, r: DecisionRequest): Decision => {
       if (v.me.id !== "P4") return r.kind === "raise_hand" ? { raiseHand: false } : base(v, r);
       if (r.kind === "speak" && r.promptKey === "prompt_speak") return { pass: true };
       if (r.kind === "raise_hand") return { raiseHand: true };
       return base(v, r);
     };
-    const { agents, run: p } = run({ sayTokens: 1 }, move);
+    const { agents, run: p } = run({ sayTokens: 3, interruptCost: 0 }, move);
     const r = await p;
-    const pass = r.events.find((e) => e.type === "speech_pass" && e.actor === "P4" && e.day === 1)!;
-    expect(pass.data?.saved).toBe(1);
-    const regular = agents[3]!.views.find((x) => x.req.promptKey === "prompt_speak")!.req;
-    expect(regular.passSaves).toBe(1);
-    // One saved token plus the usual one: two follow-up speeches that day.
-    const followUps = r.events.filter((e) => e.type === "speech" && e.actor === "P4" && e.day === 1);
-    expect(followUps.length).toBe(2);
+    const day1 = agents[3]!.views.filter((x) => x.req.kind === "speak" && x.req.day === 1).map((x) => [x.req.speechCost, x.req.tokensLeft]);
+    // Passing the regular turn costs nothing, so the follow-ups cost 1 then 2.
+    expect(day1).toEqual([[1, 3], [1, 3], [2, 2]]);
+    expect(r.events.some((e) => e.type === "speech_pass" && e.actor === "P4" && e.day === 1 && !e.data?.broke)).toBe(true);
   });
 
-  test("passing a follow-up gives its token back", async () => {
-    let followUpPasses = 0;
-    const move = (v: PlayerView, r: DecisionRequest): Decision => {
-      if (v.me.id !== "P5") return r.kind === "raise_hand" ? { raiseHand: false } : base(v, r);
-      if (r.kind === "raise_hand") return { raiseHand: followUpPasses < 2 };
-      if (r.kind === "speak" && r.promptKey === "prompt_day_followup") {
-        followUpPasses++;
-        return { pass: true };
-      }
-      return base(v, r);
-    };
-    const { run: p } = run({ sayTokens: 1 }, move);
+  test("a player who can't afford a regular turn passes without being asked", async () => {
+    const { agents, run: p } = run({ sayTokens: 1, speechRounds: 2, followUps: false, interruptCost: 0 }, base);
     const r = await p;
-    // With the token refunded each time, P5 could ask twice on one token.
-    expect(followUpPasses).toBe(2);
-    expect(r.events.filter((e) => e.type === "speech_pass" && e.actor === "P5" && e.data?.saved === 1).length).toBe(2);
+    expect(agents[3]!.views.filter((x) => x.req.kind === "speak" && x.req.day === 1).length).toBe(1);
+    expect(r.events.some((e) => e.type === "speech_pass" && e.actor === "P4" && e.day === 1 && e.data?.broke === true)).toBe(true);
   });
 
   test("last words may be passed", async () => {
@@ -85,7 +85,7 @@ describe("passing a speech", () => {
   });
 
   test("agents can reply with pass and an empty speech", () => {
-    const req: DecisionRequest = { kind: "speak", day: 1, prompt: "", canPass: true, passSaves: 1 };
+    const req: DecisionRequest = { kind: "speak", day: 1, prompt: "", canPass: true, speechCost: 1 };
     expect(toDecision({ assessment: "x", notes: "y", pass: true, speech: "" }, req).pass).toBe(true);
     expect(() => toDecision({ pass: false, speech: "" }, req)).toThrow();
     expect(() => toDecision({ pass: true, speech: "" }, { ...req, canPass: false })).toThrow();
