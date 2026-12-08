@@ -2,7 +2,7 @@ import type { Agent, AgentResult } from "../engine/game.ts";
 import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
 import type { Effort, LLMProvider } from "../providers/types.ts";
 import { RefusalError } from "../providers/types.ts";
-import { decisionSchema, minimalSystemPrompt, systemPrompt, userPrompt } from "./prompts.ts";
+import { decisionSchema, minimalSystemPrompt, reflectionSchema, systemPrompt, userPrompt } from "./prompts.ts";
 
 export interface LLMAgentOptions {
   provider: LLMProvider;
@@ -89,8 +89,37 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
  */
 export class LLMAgent implements Agent {
   readonly label: string;
+  /** Lessons from past games, shown in the system prompt. Set before the game starts. */
+  memories: string[] = [];
   constructor(private opts: LLMAgentOptions) {
     this.label = `${opts.provider.name}/${opts.model}`;
+  }
+
+  /** After the game: ask for a short note of lessons for future games. Returns the text. */
+  async reflect(view: PlayerView, prompt: string): Promise<string> {
+    const user = `${userPrompt(view, { kind: "speak", day: view.events.at(-1)?.day ?? 0, prompt }, true).replace(/\n\nReply with JSON only[\s\S]*$/, "")}\n\nReply with JSON only, in this shape: {"lessons": "..."}`;
+    let lastError = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await this.opts.provider.complete({
+        model: this.opts.model,
+        system: minimalSystemPrompt(view),
+        user,
+        schema: reflectionSchema(),
+        maxTokens: this.opts.maxTokens ?? 16000,
+        effort: this.opts.effort,
+      });
+      try {
+        const raw = extractJson(res.text) as Record<string, unknown>;
+        const text = typeof raw?.lessons === "string" ? raw.lessons : typeof raw?.notes === "string" ? raw.notes : "";
+        if (text.trim()) return text.trim();
+        lastError = '"lessons" must be a non-empty string';
+      } catch (e) {
+        // Some models answer in plain text; take it as the note.
+        if (res.text.trim() && !res.text.trim().startsWith("{")) return res.text.trim();
+        lastError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    throw new Error(lastError);
   }
 
   async decide(view: PlayerView, req: DecisionRequest): Promise<AgentResult> {
@@ -115,7 +144,7 @@ export class LLMAgent implements Agent {
     minimal: boolean,
     usage: { inputTokens: number; outputTokens: number },
   ): Promise<{ ok: true; decision: Decision; note?: string } | { ok: false; error: string; refused: boolean }> {
-    const system = minimal ? minimalSystemPrompt(view) : systemPrompt(view);
+    const system = minimal ? minimalSystemPrompt(view) : systemPrompt(view, this.memories);
     const baseUser = userPrompt(view, req, minimal);
     const schema = decisionSchema(req, minimal);
     const retries = this.opts.retries ?? 2;

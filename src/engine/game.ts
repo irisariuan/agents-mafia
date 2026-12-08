@@ -52,6 +52,8 @@ export interface GameOptions {
   seed?: number;
   /** Fixed role per seat instead of a random deal (tests, custom setups). Must match the role counts. */
   deal?: RoleName[];
+  /** Memories from past games given to some seats (seat index -> memories), recorded in the result. */
+  memories?: Map<number, { id: string; lesson: string }[]>;
 }
 
 export interface GameResult {
@@ -63,6 +65,10 @@ export interface GameResult {
   players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string }[];
   events: EventLog["events"];
   brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }>;
+  /** Memories from past games that some players started with. Set only when memories were handed out. */
+  memoriesGiven?: Record<PlayerId, { id: string; lesson: string }[]>;
+  /** Lessons written after the game (added by the host once the game is over). */
+  reflections?: { player: PlayerId; model: string; pickedAs: "winner" | "random"; lesson?: string; error?: string }[];
 }
 
 export const DEFAULT_NAMES = [
@@ -87,6 +93,7 @@ export class Game {
   private guardLast: Record<PlayerId, PlayerId | null> = {};
   private seerResults: Record<PlayerId, { day: number; target: PlayerId; wolf: boolean }[]> = {};
   private winner: Winner | null = null;
+  private memoriesGiven?: Record<PlayerId, { id: string; lesson: string }[]>;
 
   constructor(opts: GameOptions) {
     this.rules = { ...DEFAULT_RULES, ...opts.rules };
@@ -125,6 +132,13 @@ export class Game {
         agent,
       };
     });
+    if (opts.memories?.size) {
+      this.memoriesGiven = {};
+      for (const [i, list] of opts.memories) {
+        const p = this.players[i];
+        if (p && list.length) this.memoriesGiven[p.id] = list.map((m) => ({ id: m.id, lesson: m.lesson }));
+      }
+    }
     for (const p of this.players) {
       this.brains[p.id] = { notebook: "", entries: [] };
       if (p.role === "witch") this.witch[p.id] = { save: true, poison: true };
@@ -139,6 +153,10 @@ export class Game {
     if (!id) return this.t("none");
     const p = this.get(id);
     return `${p.name} (${p.id})`;
+  }
+  /** The agent playing a seat (used after the game, e.g. to ask for lessons). */
+  agentOf(id: PlayerId): Agent {
+    return this.get(id).agent;
   }
   private get(id: PlayerId): PlayerState {
     const p = this.players.find((x) => x.id === id);
@@ -770,6 +788,7 @@ export class Game {
       })),
       events: this.log.events,
       brains: this.brains,
+      ...(this.memoriesGiven ? { memoriesGiven: this.memoriesGiven } : {}),
     };
   }
 }

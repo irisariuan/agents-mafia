@@ -4,6 +4,7 @@ import { ScriptedAgent } from "./agents/scripted.ts";
 import { DEFAULT_PRESET, PRESETS, mergeRoleCounts, presetForPlayerCount, totalPlayers, validateSetup } from "./engine/config.ts";
 import { DEFAULT_NAMES, Game, type Agent } from "./engine/game.ts";
 import type { RoleCounts, Rules } from "./engine/types.ts";
+import { assignMemories, memoryLine, type Memory, type MemorySettings } from "./memory.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { Effort, ProviderConfig } from "./providers/types.ts";
 
@@ -46,6 +47,8 @@ export interface Overrides {
   rules?: Partial<Rules>;
   /** Seats taken by people (or any custom agent). They get random seats; the rest are filled as usual. */
   humans?: { agent: Agent; name: string }[];
+  /** Saved memories to draw from, and how many AI players get how many. */
+  memories?: { pool: Memory[]; settings: MemorySettings };
 }
 
 export function resolveRoles(config: GameConfig, o: Overrides): { roles: RoleCounts; rules: Partial<Rules> } {
@@ -141,6 +144,11 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
     const pool = DEFAULT_NAMES.filter((x) => !taken.has(x.toLowerCase()));
     names = allSeats.map((p, i) => ("agent" in p ? p.name : pool[i] ?? `Player${i + 1}`));
   }
-  const game = new Game({ roles, rules, agents, names, seed });
+  const memories = o.memories ? assignMemories(agents, o.memories.pool, o.memories.settings, seed) : new Map<number, Memory[]>();
+  for (const [i, list] of memories) {
+    const a = agents[i];
+    if (a instanceof LLMAgent) a.memories = list.map(memoryLine);
+  }
+  const game = new Game({ roles, rules, agents, names, seed, memories });
   return { game, registry, seats: agents.map((a) => a.label) };
 }

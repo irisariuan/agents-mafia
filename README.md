@@ -108,6 +108,20 @@ A person plays a seat exactly like an agent: the engine calls the same `decide()
 
 To let people on other machines join, run it on a reachable host or behind a tunnel. There is no account system: a seat is held by a random token in the browser.
 
+## Experience memories
+
+When a game with AI players ends, three of them write a short note of lessons for future games: the winners' MVP (a surviving AI player on the winning side, or any AI player on that side if none survived; skipped on a draw) and two other AI players picked at random. Names and seat ids from that game are removed, and the notes go to `memories.local.json` (change it with `--memory-file`).
+
+At the start of a game you can hand saved lessons to some AI players. They are chosen at random, each gets a random set of lessons, and the lessons go into that player's private instructions only, marked as advice from other games.
+
+```sh
+bun run werewolf play --memories 4 --memories-each 3   # 4 random AI players get 3 lessons each
+bun run werewolf play --no-reflect                     # don't write lessons after this game
+bun run werewolf memories                              # list them (--clear, --delete <id>, --json)
+```
+
+In the web app, the same settings are under "Experience memories" in Game setup, and the Memories section lists every lesson with buttons to delete one or clear them all.
+
 ## Config files
 
 See `configs/`. A config can set the preset, role counts, rules, language, providers and per-seat models:
