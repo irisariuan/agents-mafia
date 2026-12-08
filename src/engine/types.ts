@@ -125,6 +125,8 @@ export type EventType =
   | "interrupted"
   | "hands_raised"
   | "game_over"
+  | "stand_in"
+  | "seat_handover"
   | "note";
 
 export interface GameEvent {
@@ -284,6 +286,8 @@ export interface BrainEntry {
   error?: string;
   model?: string;
   usage?: { inputTokens?: number; outputTokens?: number };
+  /** An AI made this move for a person who left or lost their connection. */
+  standIn?: boolean;
 }
 
 /** Who won. "lovers": a wolf and a non-wolf linked by Cupid outlived everyone else. "jester": the Jester was voted out. */

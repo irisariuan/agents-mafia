@@ -548,6 +548,33 @@ Object.assign(ko, {
   sheriff_lost_explode: "선거 중 또 자폭이 일어나 보안관 배지가 사라졌습니다.",
 });
 
+// A person who leaves or drops out mid-game gets an AI stand-in until they come back.
+Object.assign(en, {
+  stand_in_start: "{name} left the table. An AI plays for them until they come back.",
+  stand_in_end: "{name} is back and plays for themself again.",
+  seat_handover: "From now on, {by} plays {name}.",
+});
+Object.assign(zh, {
+  stand_in_start: "{name} 离开了牌桌，由 AI 代为出战，直到其回来。",
+  stand_in_end: "{name} 回来了，重新亲自出战。",
+  seat_handover: "从现在起，由 {by} 接手 {name}。",
+});
+Object.assign(zhTW, {
+  stand_in_start: "{name} 離開了牌桌，由 AI 代為出戰，直到其回來。",
+  stand_in_end: "{name} 回來了，重新親自出戰。",
+  seat_handover: "從現在起，由 {by} 接手 {name}。",
+});
+Object.assign(ja, {
+  stand_in_start: "{name} が席を離れました。戻るまで AI が代わりにプレイします。",
+  stand_in_end: "{name} が戻り、再び自分でプレイします。",
+  seat_handover: "これからは {by} が {name} をプレイします。",
+});
+Object.assign(ko, {
+  stand_in_start: "{name}님이 자리를 떠났습니다. 돌아올 때까지 AI가 대신 플레이합니다.",
+  stand_in_end: "{name}님이 돌아와 다시 직접 플레이합니다.",
+  seat_handover: "이제부터 {by}님이 {name}을(를) 플레이합니다.",
+});
+
 const TABLES: Record<string, Table> = { en, zh, "zh-CN": zh, "zh-TW": zhTW, ja, ko };
 
 /** Maps a language code or alias (zh-Hant, ja-JP, ko-KR, ...) to a translated table's code, if any. */

@@ -1,5 +1,6 @@
 import { ROLE_UI } from "./strings-roles.ts";
 import { SHERIFF_UI } from "./strings-sheriff.ts";
+import { SEATS_UI } from "./strings-seats.ts";
 import { PRESET_NAMES, ROLE_DESC } from "../../src/engine/role-text.ts";
 
 // Interface strings for the browser pages, by interface language. The game's own language (what agents speak) is chosen separately.
@@ -1834,4 +1835,4 @@ const ROLE_TEXT_UI: Record<string, Record<string, string>> = Object.fromEntries(
   ]),
 );
 
-for (const extra of [ROLE_UI, SHERIFF_UI, ROLE_TEXT_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);
+for (const extra of [ROLE_UI, SHERIFF_UI, SEATS_UI, ROLE_TEXT_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);
