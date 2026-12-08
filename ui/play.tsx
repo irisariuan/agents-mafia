@@ -836,8 +836,8 @@ function Game(props: Ctx) {
             ) : null}
           </div>
           <div className="panel">
-            <h2 className="panel-title">{t("table")}</h2>
-            <ul className="m-0 p-0">
+            <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
+            <ul className="players-list m-0 p-0" tabIndex={0} aria-labelledby="tableTitle">
               {v.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === me.id ? "text-accent" : ""}`}>
                   <PlayerMark id={p.id} />
@@ -870,12 +870,11 @@ function Game(props: Ctx) {
             <h2 id="logTitle" className="panel-title">
               {t("log")}
             </h2>
-            <LogBox lang={gl} count={v.events.length}>
+            <LogBox lang={gl} count={v.events.length} live={lines.length ? <StreamLines lines={lines} lang={gl} /> : null}>
               {v.events.map((e: GameEvent, _i: number, all: GameEvent[]) => (
                 <EventLine key={e.seq} e={e} players={v.players} meId={me.id} dead={deadOf(all).get(e.seq)} />
               ))}
             </LogBox>
-            <StreamLines lines={lines} lang={gl} />
           </section>
         </div>
       </div>
@@ -1126,8 +1125,8 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
             </p>
           </div>
           <div className="panel">
-            <h2 className="panel-title">{t("roles")}</h2>
-            <ul className="m-0 p-0">
+            <h2 id="rolesTitle" className="panel-title">{t("roles")}</h2>
+            <ul className="players-list m-0 p-0" tabIndex={0} aria-labelledby="rolesTitle">
               {result.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === mySeat ? "text-accent" : ""}`}>
                   <PlayerMark id={p.id} role={p.role} />
@@ -1163,8 +1162,8 @@ function Spectate(props: Ctx) {
       <p className="text-muted">{t("spectating")}</p>
       <div className="grid gap-3.5 md:grid-cols-[280px_1fr]">
         <div className="panel">
-          <h2 className="panel-title">{t("table")}</h2>
-          <ul className="m-0 p-0">
+          <h2 id="tableTitle" className="panel-title">{t("table")}</h2>
+          <ul className="players-list m-0 p-0" tabIndex={0} aria-labelledby="tableTitle">
             {(state.players || []).map((p: any) => (
               <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={p.alive ? "" : "dead"}>
                 <PlayerMark id={p.id} />
@@ -1178,12 +1177,11 @@ function Spectate(props: Ctx) {
           <h2 id="logTitle" className="panel-title">
             {t("log")}
           </h2>
-          <LogBox lang={gl} count={events.length}>
+          <LogBox lang={gl} count={events.length} live={lines.length ? <StreamLines lines={lines} lang={gl} /> : null}>
             {events.map((e, _i, all) => (
               <EventLine key={e.seq} e={e} players={state.players} dead={deadOf(all).get(e.seq)} />
             ))}
           </LogBox>
-          <StreamLines lines={lines} lang={gl} />
         </section>
       </div>
     </>
