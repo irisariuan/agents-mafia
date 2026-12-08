@@ -141,6 +141,9 @@
   .caret { @apply text-accent; animation: blink 1s steps(1) infinite; }
   /* Streaming text: each newly revealed bit fades in. Reduced motion turns this off with every other animation. */
   .stream-in { animation: stream-in 380ms ease-out both; }
+  /* A raw @P3 or [[term]] turning into its chip while a speech streams (see SwapIn). */
+  .swap-in { display: inline-grid; vertical-align: bottom; overflow-x: clip; overflow-clip-margin: 4px; white-space: nowrap; }
+  .swap-in > * { grid-area: 1 / 1; justify-self: start; }
   .code-link { @apply flex-1 bg-field border border-line rounded-md px-2 py-1.5 break-all; }
 
   /* A seat's colored icon. Decorative: the name and seat id are always written beside it. */
