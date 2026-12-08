@@ -7,7 +7,7 @@ import { Game, type GameResult } from "../src/engine/game.ts";
 import { translator } from "../src/engine/i18n.ts";
 import type { Decision, DecisionKind, DecisionRequest, PlayerView, RoleName, Rules } from "../src/engine/types.ts";
 import { UI } from "../ui/lib/strings.ts";
-import { ScriptAgent, defaultMove } from "./helpers.ts";
+import { ScriptAgent, defaultMove, prey } from "./helpers.ts";
 
 type Move = (v: PlayerView, req: DecisionRequest) => Decision;
 const moves =
@@ -28,7 +28,7 @@ const ofType = (r: GameResult, type: string) => r.events.filter((e) => e.type ==
 
 // P1, P2 wolves; P3 seer; P4..P8 villagers. Wolves kill P8 on night 1 so the table is P1..P7 on day 1.
 const deal: RoleName[] = ["werewolf", "werewolf", "seer", "villager", "villager", "villager", "villager", "villager"];
-const kill8 = { wolf_kill: (_v: PlayerView, req: DecisionRequest) => ({ target: req.options!.includes("P8") ? "P8" : req.options!.at(-1)! }) };
+const kill8 = { wolf_kill: (v: PlayerView, req: DecisionRequest) => ({ target: req.options!.includes("P8") ? "P8" : prey(v, req).at(-1)! }) };
 const table = (m: Partial<Record<DecisionKind, Move | Decision>>, per: Record<number, Partial<Record<DecisionKind, Move | Decision>>> = {}) =>
   Object.fromEntries(deal.map((_, i) => [i + 1, moves({ ...kill8, ...m, ...(per[i + 1] ?? {}) })]));
 
@@ -210,7 +210,7 @@ describe("sheriff election", () => {
 
   test("a second self-destruct during the postponed election loses the badge", async () => {
     const wolves: RoleName[] = ["werewolf", "werewolf", "werewolf", "seer", "villager", "villager", "villager", "villager", "villager", "villager"];
-    const k = { wolf_kill: (_v: PlayerView, req: DecisionRequest) => ({ target: req.options!.at(-1)! }) };
+    const k = { wolf_kill: (v: PlayerView, req: DecisionRequest) => ({ target: prey(v, req).at(-1)! }) };
     const fns = Object.fromEntries(wolves.map((_, i) => [i + 1, moves({ ...k, sheriff_run: { run: i === 3 || i === 4 } })]));
     fns[1] = moves({ ...k, wolf_self_destruct: (_v, req) => ({ destruct: req.day === 1 && req.promptKey === "prompt_self_destruct_election" }) });
     fns[2] = moves({ ...k, wolf_self_destruct: (_v, req) => ({ destruct: req.day === 2 && req.promptKey === "prompt_self_destruct_election" }) });

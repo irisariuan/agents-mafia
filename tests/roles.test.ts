@@ -8,7 +8,7 @@ import { translator } from "../src/engine/i18n.ts";
 import { ROLES, ROLE_NAMES, wolfCount } from "../src/engine/roles.ts";
 import type { Decision, DecisionKind, DecisionRequest, PlayerView, RoleName, Rules } from "../src/engine/types.ts";
 import { UI } from "../ui/lib/strings.ts";
-import { ScriptAgent, defaultMove } from "./helpers.ts";
+import { ScriptAgent, defaultMove, prey } from "./helpers.ts";
 
 type Move = (v: PlayerView, req: DecisionRequest) => Decision;
 /** A seat's moves by decision kind; anything not listed plays the default move. */
@@ -176,7 +176,7 @@ describe("Gravekeeper", () => {
   test("learns at night whether the player voted out was a wolf", async () => {
     // P1 wolf, P2 wolf, P3 gravekeeper, P4..P8 villagers. Day 1 votes out P4 (good), day 2 votes out P1 (wolf).
     const deal: RoleName[] = ["werewolf", "werewolf", "gravekeeper", "villager", "villager", "villager", "villager", "villager"];
-    const m = moves({ ...vote((req) => (req.day === 1 ? "P4" : req.options!.includes("P1") ? "P1" : null)), wolf_kill: (_v, req) => ({ target: req.options!.filter((o) => o !== "P3" && o !== "P4").at(-1)! }) });
+    const m = moves({ ...vote((req) => (req.day === 1 ? "P4" : req.options!.includes("P1") ? "P1" : null)), wolf_kill: (v, req) => ({ target: prey(v, req).filter((o) => o !== "P3" && o !== "P4").at(-1)! }) });
     const { game, agents } = setup(deal, everyone(8, m), { maxDays: 3 });
     const r = await game.run();
     const found = ofType(r, "gravekeeper_result");

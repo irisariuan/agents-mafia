@@ -787,7 +787,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const personalities: string[] = Array.from({ length: aiSeats }, (_, i) => s.personalities?.[i] ?? "");
   const canStart = state.status === "lobby";
@@ -863,6 +863,16 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
       <div className="field">
         <label>
           <input type="checkbox" id="setSheriff" checked={!!s.sheriff} onChange={(e) => set("sheriff", e.target.checked)} /> {t("rule_sheriff")}
+        </label>
+      </div>
+      <div className="field">
+        <label>
+          <input type="checkbox" id="setWolfSkip" checked={s.wolfSkipKill !== false} onChange={(e) => set("wolfSkipKill", e.target.checked)} /> {t("rule_wolfSkipKill")}
+        </label>
+      </div>
+      <div className="field">
+        <label>
+          <input type="checkbox" id="setWolfKnife" checked={s.wolfSelfKnife !== false} onChange={(e) => set("wolfSelfKnife", e.target.checked)} /> {t("rule_wolfSelfKnife")}
         </label>
       </div>
       <fieldset className="field">
@@ -1296,11 +1306,12 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         {r.options.map((id: string) => (
           <button key={id} disabled={busy} onClick={() => act({ target: id })}>
             {playerName(state.view, id)}
+            {r.kind === "wolf_kill" && (id === state.view.me.id || state.view.teammates?.includes(id)) ? ` (${t("wolfMate")})` : ""}
           </button>
         ))}
         {r.allowNone ? (
           <button disabled={busy} onClick={() => act({ target: "none" })}>
-            {r.kind === "sheriff_pass" ? t("tearBadge") : t("none")}
+            {r.kind === "sheriff_pass" ? t("tearBadge") : r.kind === "wolf_kill" ? t("noKill") : t("none")}
           </button>
         ) : null}
       </div>
