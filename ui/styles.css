@@ -135,6 +135,14 @@
     .chip:hover .chip-more { grid-template-columns: 1fr; opacity: 1; }
   }
   .chip[data-open] { @apply bg-sel; }
+  /* A player who is out: a red cross over their icon (the words "dead" are in the chip's text for screen readers). */
+  .chip-mark { position: relative; display: inline-flex; }
+  .chip-x {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--wolf); font-weight: 800; font-size: 1.15em; line-height: 1;
+    text-shadow: 0 0 2px var(--panel), 0 0 2px var(--panel);
+    pointer-events: none;
+  }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
      looks like a mention; the lock and the words say it, not the color alone. */
   .chip-private { border-style: dashed; }

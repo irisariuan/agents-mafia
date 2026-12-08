@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { EventLine, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
+import { deadOf, EventLine, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { langTag, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
@@ -188,6 +188,7 @@ function Replay(props: {
   const { result, seeAs, brainOf, setBrainOf, over, lines, drafts } = props;
   const gl = langTag(result.rules.language);
   const events = result.events.filter((e) => visibleTo(result, e, seeAs));
+  const dead = deadOf(result.events);
   const brain = brainOf ? result.brains[brainOf] : undefined;
   const bp = result.players.find((p) => p.id === brainOf);
   // Show a speech in progress only to the view that would see the finished speech.
@@ -296,7 +297,7 @@ function Replay(props: {
         </h2>
         <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live}>
           {events.map((e) => (
-            <EventLine key={e.seq} e={e} players={result.players} meId={seeAs} />
+            <EventLine key={e.seq} e={e} players={result.players} meId={seeAs} dead={dead.get(e.seq)} />
           ))}
         </LogBox>
         {live ? <StreamLines lines={shown} lang={gl} /> : null}
