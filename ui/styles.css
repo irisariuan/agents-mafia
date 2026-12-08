@@ -6,7 +6,7 @@
   --bg: #14161a; --panel: #1d2026; --line: #2c3038; --field: #262a31; --edge: #6f7684; --text: #e7e9ee;
   --muted: #a9b0bc; --accent: #e8b94f; --on-accent: #16130c; --wolf: #f07c6c; --priv: #6cb6ec; --ok: #7fd18b;
   --focus: #ffd76a; --sel: #2a2f38; --pmfg: #111;
-  /* The wolf scratch where it sits on the bare panel (on seat colors it is white). */
+  /* The wolf scratch on the bare panel (in dark mode it is white on seat colors). */
   --scratch: #ff1f2d;
   /* One color per seat (P1 = pc0 ...). Names and seat ids are always written too, so color is never the only cue. */
   --pc0: #f2a65a; --pc1: #6cb6ec; --pc2: #7fd18b; --pc3: #e58ad8; --pc4: #f07c6c; --pc5: #e8d35a;
@@ -260,21 +260,18 @@
   .chip-mark > * { grid-area: 1 / 1; }
   .chip-mark > .pmark { margin: 0; vertical-align: 0; }
   /* A dead seat: a small claw mark over the icon's lower right corner, so the role or seat icon stays whole
-     and recognizable. On a seat-color fill (a villager's disc, a role chip, the speaker's disc) it is white,
-     edged in the icon color in dark mode (so it reads on the light seat colors) and cut out in the seat color
-     in light mode (where the icons are white too). On the bare panel
-     (a role icon in the players list) it is red, edged in the panel color or white. */
+     and recognizable. In dark mode it is white, edged in the dark icon color, on a seat-color fill (a villager's
+     disc, a role chip, the speaker's disc), and red on the bare panel (a role icon in the players list).
+     In light mode it is red with a white edge everywhere. */
   .chip-x {
     position: relative; z-index: 1; width: 100%; height: 100%; contain: size; pointer-events: none; overflow: visible;
     transform: translate(28%, 22%) scale(.62); color: #fff; --x-edge: var(--pmfg);
   }
   .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge, var(--panel)); }
   .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { color: #fff; --x-edge: var(--pmfg); }
-  /* In light mode the icons are white too, so the white mark is cut out of them in the seat color instead. */
+  /* Light mode keeps the red mark everywhere, with a white edge like the icons. */
   @media (prefers-color-scheme: light) {
-    .chip-x, .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { --x-edge: var(--pc); }
-    .chip-mark.role .chip-x { --x-edge: var(--scratch-edge, var(--panel)); }
-    .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { --x-edge: var(--pc); }
+    .chip-x, .chip-mark.role .chip-x, .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge); }
   }
   .chip-x path { fill: currentColor; stroke: var(--x-edge); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
