@@ -260,7 +260,7 @@
   .chip-mark { display: inline-grid; place-items: center; vertical-align: -.16em; margin-right: .375rem; }
   .chip-mark > * { grid-area: 1 / 1; }
   .chip-mark > .pmark { margin: 0; vertical-align: 0; }
-  .chip-x { width: 100%; height: 100%; contain: size; color: var(--scratch-seat); --edge-c: var(--scratch-seat-edge); pointer-events: none; overflow: visible; }
+  .chip-x { position: relative; z-index: 1; width: 100%; height: 100%; contain: size; color: var(--scratch-seat); --edge-c: var(--scratch-seat-edge); pointer-events: none; overflow: visible; }
   /* The wolf scratch: three claw marks over the seat icon, white on a dark disc and red on a light one (no outline). */
   .chip-mark.role .chip-x { color: var(--scratch-role); --edge-c: var(--scratch-role-edge); }
   .chip-x path { fill: currentColor; stroke: var(--edge-c); stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; }
