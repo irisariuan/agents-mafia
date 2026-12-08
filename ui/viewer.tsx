@@ -6,6 +6,7 @@ import { EventLine, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, 
 import { announce } from "./lib/a11y.ts";
 import { langTag, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
+import { replyFields } from "./lib/partial-json.ts";
 
 const params = new URLSearchParams(location.search);
 const adminKey = localStorage.getItem("werewolf.admin." + location.host);
@@ -346,19 +347,24 @@ function BrainPanel({ brainOf, children }: { brainOf: string | null; children: R
   );
 }
 
-const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "thinking", "notes", "nativeThinking"];
+const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "longSpeech", "thinking", "notes", "nativeThinking"];
 const actionName = (a: string) => (a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a);
 
-/** A block of model text that scrolls on its own when it's long. */
-function Pre({ text, gl, mentions = true }: { text: string; gl: string; mentions?: boolean }) {
+/** A block of model text that scrolls on its own when it's long. Mentions show as name chips. */
+function Pre({ text, gl, caret }: { text: string; gl: string; caret?: boolean }) {
   const long = text.length > 600;
   return (
     <pre
       lang={gl || undefined}
       tabIndex={long ? 0 : undefined}
-      className={`mt-1 mb-0 whitespace-pre-wrap font-mono text-sm leading-relaxed wrap-anywhere text-text ${long ? "max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
+      className={`mt-1 mb-0 whitespace-pre-wrap font-sans text-sm leading-relaxed wrap-anywhere text-text ${long ? "max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
     >
-      {mentions ? <Mentioned text={text} /> : text}
+      <Mentioned text={text} />
+      {caret ? (
+        <span className="caret" aria-hidden="true">
+          ▍
+        </span>
+      ) : null}
     </pre>
   );
 }
@@ -381,29 +387,10 @@ function BrainBody({ brain, gl }: { brain: { notebook: string; entries: BrainEnt
 
 /** One decision, with every detail the log keeps: the move, tokens, model, problems, thinking and notes. */
 function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
-  const o: Record<string, any> = b.output || {};
-  const rows: [string, React.ReactNode][] = [];
-  const label = (id: unknown) => {
-    if (id === null || id === undefined) return t("none");
-    return String(id);
-  };
-  if (o.speech)
-    rows.push([
-      t("outSpeech"),
-      <span lang={gl || undefined}>
-        “<Mentioned text={o.speech} />”
-      </span>,
-    ]);
-  if (o.action) rows.push([t("outAction"), actionName(o.action)]);
-  if (o.target !== undefined && (o.action === undefined || o.action === "poison")) rows.push([t("outTarget"), <TargetLabel id={o.target} fallback={label(o.target)} />]);
-  if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), t(o.raiseHand ? "yes" : "no")]);
-  if (typeof o.interrupt === "boolean") rows.push([t("outInterrupt"), t(o.interrupt ? "yes" : "no")]);
-  // Moves added later (new decision kinds) still show, by their field name.
-  for (const [k, v] of Object.entries(o)) {
-    if (KNOWN_OUTPUT.includes(k) || v === undefined || v === null || v === "") continue;
-    rows.push([k, <span lang={gl || undefined}>{typeof v === "string" ? v : JSON.stringify(v)}</span>]);
-  }
-  if (b.usage && (b.usage.inputTokens || b.usage.outputTokens)) rows.push([t("tokensHeader"), t("tokensUsed", { in: b.usage.inputTokens ?? 0, out: b.usage.outputTokens ?? 0 })]);
+  const o: Record<string, unknown> = { ...(b.output || {}) };
+  if (b.thinking) o.thinking = b.thinking;
+  if (b.notes) o.notes = b.notes;
+  if (b.nativeThinking) o.nativeThinking = b.nativeThinking;
   return (
     <div className="border-b border-line py-4">
       <h3 className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-base">
@@ -414,78 +401,147 @@ function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
         <span className="text-muted">{b.model ? t("modelLabel", { model: b.model }) : ""}</span>
       </h3>
       {b.error ? <p className="error">{t("errorLabel", { error: b.error })}</p> : null}
-      {rows.length ? (
-        <dl className="mt-2.5 mb-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
-          {rows.map(([k, v], i) => (
-            <div key={i} className="contents">
-              <dt className="text-muted">{k}</dt>
-              <dd className="m-0 wrap-anywhere">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {b.thinking ? (
-        <details open className="mt-3">
-          <summary className="text-muted">{t("assessment")}</summary>
-          <Pre text={b.thinking} gl={gl} />
-        </details>
-      ) : null}
-      {b.nativeThinking ? (
-        <details className="mt-3">
-          <summary className="text-muted">{t("modelThinking")}</summary>
-          <Pre text={b.nativeThinking} gl={gl} mentions={false} />
-        </details>
-      ) : null}
-      {b.notes ? (
-        <details className="mt-3">
-          <summary className="text-muted">{t("notesAfter")}</summary>
-          <Pre text={b.notes} gl={gl} />
-        </details>
-      ) : null}
+      <DecisionFields o={o} usage={b.usage} gl={gl} />
+      <Raw text={JSON.stringify(b, null, 2)} />
     </div>
   );
 }
 
-/** A target as "Name (P3)", via the mention chips' player list. */
-function TargetLabel({ id, fallback }: { id: unknown; fallback: string }) {
-  if (typeof id !== "string") return <>{fallback}</>;
-  return <Mentioned text={`@${id}`} />;
+/** The fields shown as their own sections, after the move. */
+const SECTIONS = ["thinking", "notes", "nativeThinking"];
+
+/**
+ * A decision's fields, labelled: the move (speech, target, action, say-more, interrupt, long speech),
+ * token use, then the assessment, notes and model thinking. Player ids and @mentions become name
+ * chips. Works on a finished brain entry and on a reply still arriving (open = fields being written).
+ */
+function DecisionFields({ o, open, usage, gl }: { o: Record<string, unknown>; open?: Set<string>; usage?: BrainEntry["usage"]; gl: string }) {
+  const rows: [string, React.ReactNode][] = [];
+  const caret = (k: string) =>
+    open?.has(k) ? (
+      <span className="caret" aria-hidden="true">
+        ▍
+      </span>
+    ) : null;
+  if (typeof o.speech === "string" && o.speech)
+    rows.push([
+      t("outSpeech"),
+      <span lang={gl || undefined}>
+        “<Mentioned text={o.speech} />
+        {caret("speech")}
+        {open?.has("speech") ? "" : "”"}
+      </span>,
+    ]);
+  if (typeof o.action === "string") rows.push([t("outAction"), actionName(o.action)]);
+  if (o.target !== undefined && (o.action === undefined || o.action === "poison")) rows.push([t("outTarget"), <Value v={o.target} gl={gl} />]);
+  if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), t(o.raiseHand ? "yes" : "no")]);
+  if (typeof o.interrupt === "boolean") rows.push([t("outInterrupt"), t(o.interrupt ? "yes" : "no")]);
+  if (typeof o.longSpeech === "boolean") rows.push([t("outLongSpeech"), t(o.longSpeech ? "yes" : "no")]);
+  // Moves added later (new decision kinds) still show, by their field name.
+  for (const [k, v] of Object.entries(o)) {
+    if (KNOWN_OUTPUT.includes(k) || SECTIONS.includes(k) || v === undefined || v === "") continue;
+    rows.push([
+      k,
+      <>
+        <Value v={v} gl={gl} />
+        {caret(k)}
+      </>,
+    ]);
+  }
+  if (usage && (usage.inputTokens || usage.outputTokens)) rows.push([t("tokensHeader"), t("tokensUsed", { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0 })]);
+  const section = (k: string, label: string, openByDefault: boolean) =>
+    typeof o[k] === "string" && o[k] ? (
+      <details open={openByDefault || open?.has(k)} className="mt-3">
+        <summary className="text-muted">{label}</summary>
+        <Pre text={o[k] as string} gl={gl} caret={!!open?.has(k)} />
+      </details>
+    ) : null;
+  return (
+    <>
+      {rows.length ? <Fields rows={rows} /> : null}
+      {section("thinking", t("assessment"), true)}
+      {section("nativeThinking", t("modelThinking"), false)}
+      {section("notes", t("notesAfter"), false)}
+    </>
+  );
 }
 
-/** Live: the selected player's decision in progress. A finished one stays until the next snapshot brings its entry. */
+function Fields({ rows }: { rows: [string, React.ReactNode][] }) {
+  return (
+    <dl className="mt-2.5 mb-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
+      {rows.map(([k, v], i) => (
+        <div key={i} className="contents">
+          <dt className="text-muted">{k}</dt>
+          <dd className="m-0 wrap-anywhere">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Any value from a reply, readable: player ids as name chips, yes/no, lists, nested fields. */
+function Value({ v, gl }: { v: unknown; gl: string }) {
+  if (v === null || v === undefined) return <>{t("none")}</>;
+  if (typeof v === "boolean") return <>{t(v ? "yes" : "no")}</>;
+  if (typeof v === "number") return <>{String(v)}</>;
+  if (typeof v === "string") {
+    if (/^P\d{1,2}$/i.test(v.trim())) return <Mentioned text={`@${v.trim().toUpperCase()}`} />;
+    if (/^none$/i.test(v.trim())) return <>{t("none")}</>;
+    return (
+      <span lang={gl || undefined}>
+        <Mentioned text={v} />
+      </span>
+    );
+  }
+  if (Array.isArray(v))
+    return (
+      <span className="inline-flex flex-wrap gap-x-1.5 gap-y-1">
+        {v.map((x, i) => (
+          <span key={i}>
+            <Value v={x} gl={gl} />
+            {i < v.length - 1 ? "," : ""}
+          </span>
+        ))}
+      </span>
+    );
+  if (typeof v === "object") return <Fields rows={Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, <Value v={x} gl={gl} />])} />;
+  return <>{String(v)}</>;
+}
+
+/** The exact data, folded away, for debugging. */
+function Raw({ text, live }: { text: string; live?: boolean }) {
+  return (
+    <details className="mt-3">
+      <summary className="text-muted">{t("rawJson")}</summary>
+      <pre
+        tabIndex={0}
+        className={`mt-1 mb-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-line px-2 py-1.5 font-mono text-xs wrap-anywhere ${live ? "" : "text-muted"}`}
+      >
+        {text}
+      </pre>
+    </details>
+  );
+}
+
+/** Live: the selected player's decision in progress, read field by field as the reply arrives. A finished one stays until the next snapshot brings its entry. */
 function Draft({ d, gl }: { d: DraftChunk | undefined; gl: string }) {
   const refs = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     for (const pre of refs.current?.querySelectorAll("pre") ?? []) pre.scrollTop = pre.scrollHeight;
   });
   if (!d) return null;
-  const pre = "mt-1 mb-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-line px-2 py-1.5 font-mono text-sm wrap-anywhere";
+  const reply = d.text ? replyFields(d.text) : null;
+  const fields: Record<string, unknown> = { ...(reply?.fields ?? {}) };
+  if (d.thinking) fields.nativeThinking = d.thinking;
+  const open = new Set(d.done ? [] : [...(reply?.open ?? []), ...(d.thinking && !d.text ? ["nativeThinking"] : [])]);
+  const any = Object.keys(fields).length > 0;
   return (
     <div ref={refs} className="my-3 rounded-lg border border-accent px-3.5 py-3" aria-busy={d.done ? undefined : true}>
       <h3 className="text-base">{t("decidingNow", { kind: t("kind_" + d.kind) })}</h3>
-      {d.thinking ? (
-        <>
-          <p className="text-muted">{t("modelThinking")}</p>
-          <pre className={pre} lang={gl || undefined}>
-            {d.thinking}
-          </pre>
-        </>
-      ) : null}
-      {d.text ? (
-        <>
-          <p className="text-muted">{t("rawReply")}</p>
-          <pre className={pre} lang={gl || undefined}>
-            {d.text}
-            {d.done ? null : (
-              <span className="caret" aria-hidden="true">
-                ▍
-              </span>
-            )}
-          </pre>
-        </>
-      ) : !d.thinking && !d.done ? (
-        <p className="text-muted">{t("waitingForPerson")}</p>
-      ) : null}
+      {any ? <DecisionFields o={fields} open={open} gl={gl} /> : null}
+      {d.text && !reply?.found ? <Pre text={d.text} gl={gl} caret={!d.done} /> : null}
+      {d.text ? <Raw text={d.text} live /> : null}
+      {!d.text && !d.thinking && !d.done ? <p className="text-muted">{t("waitingForPerson")}</p> : null}
     </div>
   );
 }
