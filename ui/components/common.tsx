@@ -136,7 +136,7 @@ export function speakOrderOf(events: GameEvent[]): SpeakOrder | null {
       out = order.length ? { order, direction: e.data?.direction === "counterclockwise" ? "counterclockwise" : "clockwise", current: null, day: e.day } : null;
     } else if (!out) continue;
     else if (e.phase === "night" || e.day !== out.day) out = null;
-    else if (e.type === "speech" && e.actor && out.order.includes(e.actor)) out.current = e.actor;
+    else if ((e.type === "speech" || (e.type === "speech_pass" && !e.data?.lastWords)) && e.actor && out.order.includes(e.actor)) out.current = e.actor;
   }
   return out;
 }

@@ -1232,7 +1232,17 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
           <button className="btn-primary" disabled={busy} onClick={() => act(long ? { speech, long_speech: true } : { speech })}>
             {t("send")}
           </button>
+          {r.canPass ? (
+            <button disabled={busy} aria-describedby="passHelp" onClick={() => act({ pass: true, speech: "" })}>
+              {t("passSpeech")}
+            </button>
+          ) : null}
         </div>
+        {r.canPass ? (
+          <p id="passHelp" className="text-muted">
+            {r.passSaves ? t("passHelpSaves", { n: r.passSaves }) : t("passHelp")}
+          </p>
+        ) : null}
       </>
     );
   } else if (r.kind === "raise_hand") {
