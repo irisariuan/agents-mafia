@@ -204,6 +204,10 @@ function renderTurn() {
   let body = "";
   if (["speak", "last_words", "wolf_chat"].includes(r.kind)) {
     body = `<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
+  } else if (r.kind === "raise_hand") {
+    body = `<p>${t("raiseHandHelp")}${r.tokensLeft != null ? " " + esc(t("tokensLeft", { n: r.tokensLeft })) : ""}</p><div class="choices">
+      <button class="primary" data-act="hand" data-raise="true" data-key="hand-yes">${t("raiseHand")}</button>
+      <button data-act="hand" data-raise="false" data-key="hand-no">${t("passTurn")}</button></div>`;
   } else if (r.kind === "witch_act") {
     const w = r.witch;
     body = `<p>${w.victim ? t("victimTonight", { name: esc(playerName(state.view, w.victim)) }) : t("victimUnknown")}</p><div class="choices">
@@ -228,6 +232,7 @@ function bindGame(changed) {
       let decision = { notes };
       if (act === "speech") decision.speech = document.getElementById("speech").value;
       if (act === "target") decision.target = b.dataset.target;
+      if (act === "hand") decision.raise_hand = b.dataset.raise === "true";
       if (act === "save") decision.action = "save";
       if (act === "poison") { decision.action = "poison"; decision.target = b.dataset.target; }
       if (act === "nothing") decision.action = "none";

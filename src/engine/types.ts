@@ -41,6 +41,12 @@ export interface Rules {
   wolfChatRounds: number;
   /** Rounds of public speeches per day (each living player speaks once per round). */
   speechRounds: number;
+  /** After the set rounds of a conversation (day discussion or wolf chat), ask who wants to say more; repeat until nobody does. */
+  followUps: boolean;
+  /** Extra speeches each player may make per conversation (0 = no limit). Each follow-up speech costs one; resets every conversation. */
+  sayTokens: number;
+  /** Safety cap on follow-up rounds per conversation. */
+  maxFollowUpRounds: number;
   /** Max characters per speech; longer speeches are cut. */
   maxSpeechChars: number;
   /** Game is a draw after this many days. */
@@ -84,6 +90,7 @@ export type EventType =
   | "vote_result"
   | "idiot_revealed"
   | "hunter_shot"
+  | "hands_raised"
   | "game_over"
   | "note";
 
@@ -121,6 +128,7 @@ export type DecisionKind =
   | "witch_act"
   | "seer_check"
   | "speak"
+  | "raise_hand"
   | "vote"
   | "hunter_shoot"
   | "last_words";
@@ -137,6 +145,8 @@ export interface DecisionRequest {
   options?: PlayerId[];
   /** True if the player may choose no target (abstain / skip). */
   allowNone?: boolean;
+  /** Follow-up speeches this player has left in this conversation; null = no limit. */
+  tokensLeft?: number | null;
   /** Extra fields for the witch. */
   witch?: {
     victim: PlayerId | null;
@@ -156,6 +166,8 @@ export interface Decision {
   target?: PlayerId | null;
   /** Witch only. */
   action?: "save" | "poison" | "none";
+  /** raise_hand only: true to ask for another turn to speak. */
+  raiseHand?: boolean;
 }
 
 /**

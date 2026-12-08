@@ -176,6 +176,8 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
     case "last_words":
     case "wolf_chat":
       return `{${base}"speech": "..."}`;
+    case "raise_hand":
+      return `{${base}"raise_hand": true | false}`;
     case "witch_act":
       return `{${base}"action": "save" | "poison" | "none", "target": "<player id to poison, or none>"}`;
     default:
@@ -195,6 +197,9 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
     props.speech = { type: "string", description: "What you say out loud." };
     required.push("speech");
+  } else if (req.kind === "raise_hand") {
+    props.raise_hand = { type: "boolean", description: "true to ask for another turn to speak, false to pass." };
+    required.push("raise_hand");
   } else if (req.kind === "witch_act") {
     props.action = { type: "string", enum: ["save", "poison", "none"] };
     props.target = { type: "string", enum: [...(req.options ?? []), "none"] };
