@@ -13,7 +13,7 @@ import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
 import { PersonalityStore, parsePersonality } from "./personalities.ts";
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_WRITERS, MemoryStore, parseWriters, reflectOnReplay, replaySeats } from "./memory.ts";
 import { HttpError, RoomServer, callJson, json, type RoomHandle, type RoomInfo, type WorkerSettings } from "./server.ts";
-import { agentFromLabel, type GameConfig, type PlayerConfig } from "./setup.ts";
+import { agentFromLabel, poolProblems, type GameConfig, type PlayerConfig, type PoolEntry } from "./setup.ts";
 import { NAME_CHOICES } from "./engine/names.ts";
 
 export interface AppOptions {
@@ -295,6 +295,36 @@ export class AppServer {
       const effort = typeof s.effort === "string" && ["low", "medium", "high", "xhigh", "max"].includes(s.effort) ? (s.effort as PlayerConfig["effort"]) : undefined;
       seats.push({ model, ...(effort ? { effort } : {}), ...(s.showThinking === true ? { showThinking: true } : {}), ...(s.fast === true ? { fast: true } : {}), ...extra });
     }
+    // Model pool: each model fills as many AI seats as its count, shuffled at game start.
+    let modelPool: PoolEntry[] | undefined;
+    if (Array.isArray(body.modelPool)) {
+      modelPool = [];
+      for (const [k, raw] of body.modelPool.slice(0, 50).entries()) {
+        const e = (raw ?? {}) as Record<string, unknown>;
+        const model = typeof e.model === "string" ? e.model.trim() : "";
+        const count = Number(e.count);
+        if (!Number.isInteger(count) || count < 0) throw new HttpError(400, `Pool model ${k + 1}: the count must be a whole number of 0 or more.`);
+        if (!count) continue;
+        if (!model || model === "bot") {
+          modelPool.push({ model: "bot", count });
+          continue;
+        }
+        let provider: string;
+        try {
+          provider = parseModelRef(model).provider;
+        } catch (ex) {
+          throw new HttpError(400, `Pool model ${k + 1}: ${ex instanceof Error ? ex.message : ex}`);
+        }
+        if (!this.providers[provider]) throw new HttpError(400, `Pool model ${k + 1}: unknown provider "${provider}".`);
+        if (this.keySource(provider) === "none") throw new HttpError(400, `Pool model ${k + 1}: no API key for ${provider}. Add one under Providers.`);
+        const effort = typeof e.effort === "string" && ["low", "medium", "high", "xhigh", "max"].includes(e.effort) ? (e.effort as PoolEntry["effort"]) : undefined;
+        modelPool.push({ model, count, ...(effort ? { effort } : {}), ...(e.fast === true ? { fast: true } : {}), ...(e.showThinking === true ? { showThinking: true } : {}) });
+      }
+      const problems = poolProblems(modelPool, n - humanSeats);
+      if (problems.length) throw new HttpError(400, problems.join(" "));
+      // With a pool, the seats only carry each AI player's personality; the models come from the pool.
+      for (let i = 0; i < seats.length; i++) seats[i] = seats[i]!.personality ? { personality: seats[i]!.personality } : {};
+    }
     const rules = parseRules(body.rules);
     const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 40) : "en";
     const seed = body.seed === undefined || body.seed === null || body.seed === "" ? undefined : Math.trunc(Number(body.seed));
@@ -308,7 +338,9 @@ export class AppServer {
     };
     // Bound the counts to what the game can use: only seats with a model can hold memories (seats
     // for people left empty at the start may get one), and nobody gets more memories than are saved.
-    const llmSeats = seats.filter((x) => !x.bot).length + (seats.some((x) => x.model) ? humanSeats : 0);
+    const llmSeats = modelPool
+      ? modelPool.filter((e) => e.model !== "bot").reduce((a, e) => a + e.count, 0) + (modelPool.some((e) => e.model !== "bot") ? humanSeats : 0)
+      : seats.filter((x) => !x.bot).length + (seats.some((x) => x.model) ? humanSeats : 0);
     await this.memories.reload().catch(() => {});
     const memorySettings = {
       agents: Math.min(count(body.memoryAgents, 0, "AI players with memories"), llmSeats),
@@ -319,8 +351,10 @@ export class AppServer {
       rules,
       providers: this.providers,
       players: seats,
-      // Seats for people left empty at the start go to the model chosen for the AI seats.
-      defaultModel: seats.find((x) => x.model)?.model,
+      ...(modelPool ? { modelPool } : {}),
+      // Seats for people left empty at the start go to the model chosen for the AI seats (with a pool,
+      // they draw from the pool; the default is the pool's biggest model, for a room that turns its pool off).
+      defaultModel: modelPool ? [...modelPool].filter((e) => e.model !== "bot").sort((a, b) => b.count - a.count)[0]?.model : seats.find((x) => x.model)?.model,
       shuffleSeats: body.shuffleSeats !== false,
     };
     const room = await this.rooms.open({

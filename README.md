@@ -32,6 +32,13 @@ bun run werewolf play --players 12 \
   --model openai/<model-id> --model ollama/llama3.3
 ```
 
+Or use a model pool: give each model a count and the AI seats are shuffled between them when the game starts. For `play` the counts must add up to the number of seats. Add `:effort` and `:fast` to an entry if you like.
+
+```sh
+bun run werewolf play --players 9 \
+  --pool anthropic/claude-haiku-5-5=3,anthropic/claude-opus-5-5=5:high,anthropic/claude-fable-5-2=1:fast
+```
+
 Useful flags: `--show-private` prints wolf chat and night actions as they happen, `--show-brains` prints every player's reasoning at the end, `--seed 42` replays a game.
 
 ## Web app (no command line needed)
@@ -45,7 +52,7 @@ Open the printed link. Everything the CLI does is on one page:
 
 - **Providers and API keys.** Paste a key for Anthropic, OpenAI or OpenRouter, or add any OpenAI-compatible server (LM Studio, vLLM, a remote Ollama) by name and base URL. Keys from environment variables are picked up too. Keys live in memory unless you tick *Remember*, which writes them to `werewolf.local.json` (git-ignored, mode 600). Keys are never sent back to the browser.
 - **Find models** lists every model each provider offers, for the model pickers.
-- **Game setup.** Start from a preset, change any role count (the page checks the setup as you type), pick the language, set the other rules, choose how many seats are for people, and pick one model for every AI seat or a model per seat.
+- **Game setup.** Start from a preset, change any role count (the page checks the setup as you type), pick the language, set the other rules, choose how many seats are for people, and pick how the AI seats get their models: one model for every AI seat, a model per seat, or a **model pool** (models with counts, such as Haiku ×3, Opus ×5, Fable ×1, each with its own thinking effort and fast mode). The pool's step counters stop at the number of AI seats, and the game starts only once the counts fill every AI seat. Which seat gets which model is drawn at random from the game's seed, so replays match. Seats for people left empty at the start also draw from the pool.
 - **Current game.** A game with no people starts right away. With people, the game gets a room with its own invite link (`/r/CODE`); start when you're ready or let it start when the seats fill. Each new game opens a new room, so several can run at once; the Rooms table switches between them. Watch live with every private view and each player's reasoning, watch as a public spectator, or stop the game.
 - **Replays** lists saved games in `games/` and opens them in the replay viewer.
 
@@ -152,6 +159,7 @@ bun run werewolf serve --humans 2 --config configs/humans-vs-ai.json
 
 The server opens a first room and prints its **invite link** (`http://<your LAN address>:3000/r/K7QF2M`), a private **host link**, and a private **create link** for more rooms. Anyone with the invite link or the six-letter room code joins from their own browser.
 
+- **Model pool in a room.** The host can turn the model pool on or off and set how many AI seats each of the room's models plays (the models the room was set up with, plus the scripted bot). Counts can't go past the AI seats; seats left over draw from the pool at random. In `serve`, `--pool` sets the pool for every room people create, and its counts work as proportions when a room's table is a different size.
 - **Host.** Whoever holds the host link (or created the room from the start page) can change the game language, seats for people, seconds per move, auto-start and whether spectators are allowed; remove people from the lobby; start the game; and stop it. Empty seats for people go to AI players.
 - **Seats.** People can pick a seat number when they join or change it in the lobby, or take any free seat. Roles are still dealt at random.
 - **Reconnecting.** A seat is held by a random token in the browser, so a refresh or a dropped connection picks up where you were. The lobby shows who is online. Each player also gets a private *resume link* that brings their seat back on another device. Someone who stays away just runs out the move timer and gets the safe default move.
@@ -250,6 +258,19 @@ See `configs/`. A config can set the preset, role counts, rules, language, provi
   },
   "defaultModel": "anthropic/claude-sonnet-5-5",
   "players": [{ "model": "anthropic/claude-opus-5-5", "effort": "high" }, { "model": "ollama/llama3.3" }]
+}
+```
+
+Instead of `players`, a `modelPool` fills the AI seats from models with counts, shuffled at game start (see `configs/model-pool.json`). Each entry may set `effort`, `fast`, `showThinking` and `maxTokens`. `players` can still give AI players names and personalities; `--model` wins over the pool, and `--pool` replaces it.
+
+```json
+{
+  "preset": "9",
+  "modelPool": [
+    { "model": "anthropic/claude-haiku-5-5", "count": 3 },
+    { "model": "anthropic/claude-opus-5-5", "count": 5, "effort": "high" },
+    { "model": "anthropic/claude-fable-5-2", "count": 1, "fast": true }
+  ]
 }
 ```
 

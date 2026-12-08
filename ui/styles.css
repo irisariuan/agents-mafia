@@ -63,7 +63,7 @@
   select, input, textarea, button {
     @apply font-[inherit] text-text bg-field border border-edge rounded-md px-2.5 py-1.5 min-h-9;
   }
-  input[type="checkbox"] { @apply min-h-0 size-5 p-0 align-middle; accent-color: var(--accent); }
+  input[type="checkbox"], input[type="radio"] { @apply min-h-0 size-5 p-0 align-middle; accent-color: var(--accent); }
   button { @apply cursor-pointer; }
   button:hover { @apply border-accent; }
   button:disabled { @apply cursor-not-allowed opacity-65; }
@@ -94,6 +94,15 @@
   .hint { @apply text-muted text-[.9rem] m-0; }
   .field { @apply flex flex-col gap-1.5 my-3; }
   .field-inline { @apply flex flex-row items-center gap-2 my-3; }
+  /* A number with − and + buttons (Stepper). */
+  .stepper { @apply inline-flex items-stretch; }
+  .stepper > button { @apply min-w-9 px-0 font-semibold leading-none; }
+  .stepper > button:first-of-type { @apply rounded-r-none; }
+  .stepper > button:last-of-type { @apply rounded-l-none; }
+  .stepper > input { @apply w-14 rounded-none border-x-0 text-center; -moz-appearance: textfield; }
+  .stepper > input::-webkit-inner-spin-button, .stepper > input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  /* One model in a model pool: model, count, effort, fast mode, remove. */
+  .pool-row { @apply flex flex-wrap items-end gap-x-3 gap-y-1 py-2 border-b border-dashed border-line; }
   .tag { @apply text-xs px-1.5 py-px rounded mr-2 border border-current align-[1px]; }
   /* Scroll boxes are positioned, so screen-reader-only text inside them (position: absolute) is clipped with
      the rest instead of stretching the page. */

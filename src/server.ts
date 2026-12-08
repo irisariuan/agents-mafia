@@ -18,7 +18,7 @@ import { channelTeam } from "./engine/roles.ts";
 import type { Team } from "./engine/types.ts";
 import { basename } from "node:path";
 import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
-import { STAND_IN_BOT, buildGame, resolveRoles, standInAgent, standInModels, type GameConfig, type Overrides } from "./setup.ts";
+import { STAND_IN_BOT, activePool, buildGame, poolTotal, resolveRoles, type PoolEntry, standInAgent, standInModels, type GameConfig, type Overrides } from "./setup.ts";
 import { NAME_CHOICES, isNameChoice } from "./engine/names.ts";
 
 /** How long a failed model request waits for the host's choice before the seat makes its default move. */
@@ -79,6 +79,11 @@ export interface RoomSettings {
   takeoverModel: string;
   /** People without a seat may take over a seat an AI is playing; the handover happens when the round ends. */
   seatTakeover: boolean;
+  /**
+   * Model pool for the AI seats: each model fills as many seats as its count, shuffled at game start.
+   * Seats beyond the counts draw from the pool at random. null: the AI seats use the models from the setup.
+   */
+  modelPool: { model: string; count: number }[] | null;
 }
 
 /** Defaults for AI stand-ins. */
@@ -213,7 +218,10 @@ export class Room {
       takeoverSeconds: clampTakeover(opts.standIn?.seconds ?? DEFAULT_TAKEOVER_SECONDS),
       takeoverModel: "",
       seatTakeover: opts.seatTakeover !== false,
+      modelPool: null,
     };
+    const pool = activePool(opts.config, opts.overrides);
+    if (pool.length) this.settings.modelPool = this.poolModels().map((model) => ({ model, count: pool.filter((e) => e.model === model).reduce((a, e) => a + e.count, 0) }));
     // The server's own choice (CLI flag or admin setup) is trusted and joins the list.
     if (opts.standIn?.model) this.settings.takeoverModel = opts.standIn.model.trim();
   }
@@ -223,6 +231,57 @@ export class Room {
     const list = standInModels(this.opts.config, this.opts.overrides);
     const own = this.opts.standIn?.model?.trim();
     return own && !list.includes(own) ? [own, ...list] : list;
+  }
+
+  /** Models the host can put in the model pool: the room's own AI models (pool first) and the scripted bot. */
+  poolModels(): string[] {
+    const pool = activePool(this.opts.config, this.opts.overrides).map((e) => e.model);
+    return [...new Set([...pool, ...this.takeoverModels()])];
+  }
+
+  /** The pool for buildGame: the host's counts, with each model's effort and fast mode from the setup. */
+  private poolForGame(): PoolEntry[] | null {
+    if (!this.settings.modelPool) return null;
+    const setup = activePool(this.opts.config, this.opts.overrides);
+    const out: PoolEntry[] = [];
+    for (const { model, count } of this.settings.modelPool) {
+      if (count <= 0) continue;
+      const own = setup.filter((e) => e.model === model);
+      if (!own.length) {
+        const p = (this.opts.config.players ?? []).find((x) => x.model === model);
+        out.push({ model, count, ...(p?.effort ? { effort: p.effort } : {}), ...(p?.fast ? { fast: true } : {}) });
+        continue;
+      }
+      // The setup may list a model twice (say, at two efforts): share the host's count out in the same proportion.
+      const total = own.reduce((a, e) => a + e.count, 0);
+      let left = count;
+      own.forEach((e, k) => {
+        const c = k === own.length - 1 ? left : Math.round((count * e.count) / total);
+        left -= c;
+        if (c > 0) out.push({ ...e, count: c });
+      });
+    }
+    return out;
+  }
+
+  private checkPool(raw: unknown, aiSeats: number): { model: string; count: number }[] | null {
+    if (raw === null || raw === false) return null;
+    if (!Array.isArray(raw)) throw new HttpError(400, "modelPool must be a list of {model, count}, or null.");
+    const allowed = this.poolModels();
+    const counts = new Map<string, number>();
+    for (const item of raw.slice(0, 50)) {
+      const e = (item ?? {}) as Record<string, unknown>;
+      const model = String(e.model ?? "").trim();
+      if (!allowed.includes(model)) throw new HttpError(400, "Pick pool models from this room's AI models, or the scripted bot.");
+      const n = Number(e.count);
+      if (!Number.isInteger(n) || n < 0) throw new HttpError(400, `The count for ${model} must be a whole number of 0 or more.`);
+      counts.set(model, (counts.get(model) ?? 0) + n);
+    }
+    const list = allowed.map((model) => ({ model, count: counts.get(model) ?? 0 }));
+    const total = poolTotal(list);
+    if (total > aiSeats) throw new HttpError(400, `The model pool has ${total} models for ${aiSeats} AI seats.`);
+    if (total === 0) throw new HttpError(400, "Put at least one model in the pool, or turn the pool off.");
+    return list;
   }
 
   private checkTakeoverModel(raw: unknown): string {
@@ -539,6 +598,18 @@ export class Room {
       s.takeoverSeconds = n;
     }
     if (patch.takeoverModel !== undefined) s.takeoverModel = this.checkTakeoverModel(patch.takeoverModel);
+    if (patch.modelPool !== undefined) s.modelPool = this.checkPool(patch.modelPool, this.totalSeats - s.humanSeats);
+    else if (s.modelPool && poolTotal(s.modelPool) > this.totalSeats - s.humanSeats) {
+      // More seats for people leave fewer AI seats: take the extra models off the biggest counts.
+      const list = s.modelPool.map((e) => ({ ...e }));
+      let extra = poolTotal(list) - (this.totalSeats - s.humanSeats);
+      while (extra > 0) {
+        const top = list.reduce((a, b) => (b.count > a.count ? b : a));
+        top.count--;
+        extra--;
+      }
+      s.modelPool = list;
+    }
     this.settings = s;
     for (const m of this.members) m.agent = this.newAgent(m.name);
     this.touch();
@@ -554,6 +625,7 @@ export class Room {
       rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff, wolfSkipKill: this.settings.wolfSkipKill, wolfSelfKnife: this.settings.wolfSelfKnife, playerNames: this.settings.playerNames },
       language: this.settings.language,
       personalities: this.settings.personalities,
+      modelPool: this.poolForGame(),
       humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),
       ...(this.opts.memory && this.opts.memory.settings.agents > 0 ? { memories: { pool: this.opts.memory.store.list(), settings: this.opts.memory.settings } } : {}),
     });
@@ -802,7 +874,7 @@ export class Room {
   /** What only the room's host gets on top of their normal view: requests waiting for their choice. */
   hostExtras(isHost: boolean) {
     if (!isHost) return {};
-    return { takeoverModels: this.takeoverModels(), ...(this.failures.size ? { failures: this.failureList() } : {}) };
+    return { takeoverModels: this.takeoverModels(), poolModels: this.poolModels(), ...(this.failures.size ? { failures: this.failureList() } : {}) };
   }
 
   private snapshot(w: Watcher): unknown {

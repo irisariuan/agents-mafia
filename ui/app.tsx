@@ -1,7 +1,7 @@
 // The admin app: providers and keys, game setup, the games running, replays and memories.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Header, Icon, MAX_PERSONALITY_CHARS, PersonalityPicker, ROLE_ICONS } from "./components/common.tsx";
+import { Header, Icon, MAX_PERSONALITY_CHARS, PersonalityPicker, ROLE_ICONS, Stepper } from "./components/common.tsx";
 import type { IconName } from "./lib/icons.ts";
 import { announce, copyText } from "./lib/a11y.ts";
 import { formatDate, gameLangName, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
@@ -373,6 +373,15 @@ function toPick(v: unknown, models: ModelGroup[]): Pick {
   return models.some((m) => m.models.some((x) => `${m.provider}/${x.id}` === s)) ? { sel: s, typed: "" } : { sel: "__typed", typed: s };
 }
 
+/** One model in the model pool and how many AI seats it plays. */
+interface PoolRow {
+  pick: Pick;
+  count: number;
+  effort: string;
+  fast: boolean;
+}
+type ModelMode = "all" | "seat" | "pool";
+
 interface Form {
   preset: string;
   roles: Record<string, string>;
@@ -386,6 +395,9 @@ interface Form {
   nativeThinking: boolean;
   fast: boolean;
   perSeat: boolean;
+  /** One model for all, one per seat, or a pool of models with counts. */
+  modelMode: ModelMode;
+  pool: PoolRow[];
   seats: Pick[];
   /** Personality per AI player: "" for a random preset. */
   personalities: string[];
@@ -425,6 +437,10 @@ function initialForm(opts: any, models: ModelGroup[]): Form {
     nativeThinking: !!s.nativeThinking,
     fast: !!s.fast,
     perSeat: !!s.perSeat,
+    modelMode: s.modelMode === "pool" || s.modelMode === "seat" || s.modelMode === "all" ? s.modelMode : s.perSeat ? "seat" : "all",
+    pool: Array.isArray(s.pool)
+      ? s.pool.map((r: any) => ({ pick: toPick(r?.pick, models), count: Math.max(0, Math.trunc(Number(r?.count)) || 0), effort: typeof r?.effort === "string" ? r.effort : "", fast: !!r?.fast }))
+      : [],
     seats: (s.seats || []).map((x: unknown) => toPick(x, models)),
     personalities: Array.isArray(s.personalities) ? s.personalities.map((x: unknown) => (typeof x === "string" ? x : "")) : [],
     shuffle: s.shuffle !== false,
@@ -569,9 +585,15 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
       Object.entries(form.rules).map(([k, v]) => [k, typeof v === "boolean" || opts.ruleChoices[k] ? v : Number(v)]),
     );
 
+  // Model pool: each row's counter can go up to what the other rows leave of the AI seats.
+  const mode = form.modelMode;
+  const poolUsed = form.pool.reduce((a, r) => a + r.count, 0);
+  const setPool = (pool: PoolRow[]) => set("pool", pool);
+  const perSeatPicks = mode === "seat" ? seats : seats.map(() => form.modelAll);
+
   // Memory counts are bounded by what the game can use: AI seats that play with a model (bots
   // can't hold or write memories) and the number of memories saved now.
-  const llmSeats = (form.perSeat ? seats : seats.map(() => form.modelAll)).filter((p) => pickValue(p) !== "bot").length;
+  const llmSeats = mode === "pool" ? Math.min(aiSeats, form.pool.filter((r) => pickValue(r.pick) !== "bot").reduce((a, r) => a + r.count, 0)) : perSeatPicks.filter((p) => pickValue(p) !== "bot").length;
   const [memoryCount, setMemoryCount] = useState<number>(opts.memoryCount || 0);
   useEffect(() => {
     const onCount = (e: Event) => setMemoryCount((e as CustomEvent<number>).detail);
@@ -619,14 +641,28 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
 
   const lang = opts.languages.find((l: any) => l.code === form.language);
   // Offer fast mode only when a chosen model may take it.
-  const fastShown = (form.perSeat ? seats : [form.modelAll]).some((p) => mayBeFast(p, models));
+  const fastShown = mode !== "pool" && (mode === "seat" ? seats : [form.modelAll]).some((p) => mayBeFast(p, models));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const effort = form.effort || undefined;
     const all = pickValue(form.modelAll);
-    const seatList = seats.map((s, i) => ({ model: form.perSeat ? pickValue(s) : all, effort, showThinking: form.nativeThinking, ...(form.fast && fastShown ? { fast: true } : {}), personality: personalities[i]!.trim() }));
+    if (mode === "pool" && poolUsed !== aiSeats) {
+      setError(poolUsed < aiSeats ? t("poolStatus", { used: poolUsed, seats: aiSeats }) + " " + t("poolShort", { left: aiSeats - poolUsed }) : t("poolOver", { used: poolUsed, seats: aiSeats }));
+      focusSoon("poolStatus");
+      return;
+    }
+    const seatList =
+      mode === "pool"
+        ? seats.map((_, i) => ({ personality: personalities[i]!.trim() }))
+        : seats.map((s, i) => ({ model: mode === "seat" ? pickValue(s) : all, effort, showThinking: form.nativeThinking, ...(form.fast && fastShown ? { fast: true } : {}), personality: personalities[i]!.trim() }));
+    const modelPool =
+      mode === "pool"
+        ? form.pool
+            .filter((r) => r.count > 0)
+            .map((r) => ({ model: pickValue(r.pick), count: r.count, ...(r.effort ? { effort: r.effort } : {}), ...(r.fast && mayBeFast(r.pick, models) ? { fast: true } : {}), showThinking: form.nativeThinking }))
+        : undefined;
     const language = form.language === "__other" ? form.languageOther.trim() : form.language;
     try {
       await api("/api/admin/game", {
@@ -637,6 +673,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
         turnSeconds: Number(form.turnSeconds),
         autoStart: form.autoStart,
         seats: seatList,
+        ...(modelPool ? { modelPool } : {}),
         shuffleSeats: form.shuffle,
         seed: form.seed,
         memoryAgents: Number(memoryAgents) || 0,
@@ -798,20 +835,119 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
         <fieldset>
           <legend>{t("modelsLegend")}</legend>
           {models.some((m) => m.models.length) ? null : <p className="hint">{t("noModelsYet")}</p>}
-          <div className={row}>
-            <ModelPicker id="modelAll" label={t("modelAll")} value={form.modelAll} models={models} onChange={(p) => set("modelAll", p)} />
-            <div className="field">
-              <label htmlFor="effort">{t("effort")}</label>
-              <select id="effort" value={form.effort} onChange={(e) => set("effort", e.target.value)}>
-                <option value="">{t("effortDefault")}</option>
-                {["low", "medium", "high", "xhigh", "max"].map((x) => (
-                  <option key={x} value={x}>
-                    {t("effort_" + x)}
-                  </option>
-                ))}
-              </select>
+          <fieldset className="border-0 p-0 m-0 mb-2">
+            <legend className="px-0 font-semibold">{t("modelMode")}</legend>
+            {(["all", "seat", "pool"] as const).map((m) => (
+              <div key={m} className="field-inline my-1.5">
+                <input
+                  type="radio"
+                  name="modelMode"
+                  id={`modelMode-${m}`}
+                  value={m}
+                  checked={mode === m}
+                  onChange={() => {
+                    setForm((f) => ({
+                      ...f,
+                      modelMode: m,
+                      perSeat: m === "seat",
+                      // Opening the pool for the first time: start with the chosen model on every AI seat.
+                      pool: m === "pool" && !f.pool.length ? [{ pick: f.modelAll, count: aiSeats, effort: f.effort, fast: f.fast }] : f.pool,
+                    }));
+                  }}
+                />
+                <label htmlFor={`modelMode-${m}`}>{t("modelMode_" + m)}</label>
+              </div>
+            ))}
+          </fieldset>
+          {mode !== "pool" ? (
+            <div className={row}>
+              <ModelPicker id="modelAll" label={t("modelAll")} value={form.modelAll} models={models} onChange={(p) => set("modelAll", p)} />
+              <div className="field">
+                <label htmlFor="effort">{t("effort")}</label>
+                <select id="effort" value={form.effort} onChange={(e) => set("effort", e.target.value)}>
+                  <option value="">{t("effortDefault")}</option>
+                  {["low", "medium", "high", "xhigh", "max"].map((x) => (
+                    <option key={x} value={x}>
+                      {t("effort_" + x)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </div>
+          ) : null}
+          {mode === "pool" ? (
+            <div id="poolList">
+              <p className="hint" id="poolHint">
+                {t("poolHelp")} {humans > 0 ? t("poolEmptySeats") : ""}
+              </p>
+              {form.pool.map((r, i) => (
+                <div key={i} className="pool-row">
+                  <ModelPicker
+                    id={`pool${i}`}
+                    label={t("poolModelN", { n: i + 1 })}
+                    value={r.pick}
+                    models={models}
+                    onChange={(p) => setPool(form.pool.map((x, k) => (k === i ? { ...x, pick: p } : x)))}
+                  />
+                  <div className="field">
+                    <span aria-hidden="true">{t("poolCount")}</span>
+                    <Stepper
+                      id={`poolCount${i}`}
+                      label={t("poolCountFor", { n: i + 1 })}
+                      value={r.count}
+                      min={0}
+                      max={Math.max(0, aiSeats - (poolUsed - r.count))}
+                      describedBy="poolStatus"
+                      onChange={(n) => setPool(form.pool.map((x, k) => (k === i ? { ...x, count: n } : x)))}
+                    />
+                  </div>
+                  {pickValue(r.pick) !== "bot" ? (
+                    <div className="field">
+                      <label htmlFor={`poolEffort${i}`}>{t("poolEffort")}</label>
+                      <select id={`poolEffort${i}`} value={r.effort} onChange={(e) => setPool(form.pool.map((x, k) => (k === i ? { ...x, effort: e.target.value } : x)))}>
+                        <option value="">{t("effortDefault")}</option>
+                        {["low", "medium", "high", "xhigh", "max"].map((x) => (
+                          <option key={x} value={x}>
+                            {t("effort_" + x)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null}
+                  {mayBeFast(r.pick, models) ? (
+                    <div className="field-inline">
+                      <input type="checkbox" id={`poolFast${i}`} checked={r.fast} aria-describedby="fastModeHint" onChange={(e) => setPool(form.pool.map((x, k) => (k === i ? { ...x, fast: e.target.checked } : x)))} />
+                      <label htmlFor={`poolFast${i}`}>{t("poolFast")}</label>
+                    </div>
+                  ) : form.pool.some((x) => mayBeFast(x.pick, models)) ? (
+                    // Keeps the rows lined up when only some models take fast mode.
+                    <div className="field-inline invisible max-sm:hidden" aria-hidden="true">
+                      <input type="checkbox" tabIndex={-1} disabled />
+                      <span>{t("poolFast")}</span>
+                    </div>
+                  ) : null}
+                  <div className="field">
+                    <button type="button" aria-label={t("poolRemoveN", { n: i + 1 })} onClick={() => setPool(form.pool.filter((_, k) => k !== i))}>
+                      {t("poolRemove")}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-3 mt-2">
+                <button type="button" onClick={() => setPool([...form.pool, { pick: form.modelAll, count: Math.max(0, Math.min(1, aiSeats - poolUsed)), effort: "", fast: false }])}>
+                  {t("poolAdd")}
+                </button>
+                <p id="poolStatus" tabIndex={-1} className={poolUsed === aiSeats ? "m-0 text-ok" : "m-0 error"} aria-live="polite">
+                  {poolUsed === aiSeats ? t("poolStatusFull", { seats: aiSeats }) : poolUsed > aiSeats ? t("poolOver", { used: poolUsed, seats: aiSeats }) : t("poolStatus", { used: poolUsed, seats: aiSeats }) + " " + t("poolShort", { left: aiSeats - poolUsed })}
+                </p>
+              </div>
+              {form.pool.some((r) => mayBeFast(r.pick, models)) ? (
+                <p className="hint mt-2" id="fastModeHint">
+                  {t("fastModeHint")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {box("nativeThinking", t("nativeThinking"), { "aria-describedby": "nativeThinkingHint" })}
           <p className="hint" id="nativeThinkingHint">
             {t("nativeThinkingHint")}
@@ -824,8 +960,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
               </p>
             </>
           ) : null}
-          {box("perSeat", t("perSeat"), { "aria-controls": "seatList" })}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-4 gap-y-2" id="seatList" hidden={!form.perSeat}>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-4 gap-y-2" id="seatList" hidden={mode !== "seat"}>
             {seats.map((s, i) => (
               <div key={i}>
                 <ModelPicker
@@ -842,7 +977,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
               </div>
             ))}
           </div>
-          {box("shuffle", t("shuffle"))}
+          {mode !== "pool" ? box("shuffle", t("shuffle")) : null}
         </fieldset>
 
         <fieldset>

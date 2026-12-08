@@ -1,0 +1,9 @@
+{
+  "preset": "9",
+  "language": "en",
+  "modelPool": [
+    { "model": "anthropic/claude-haiku-5-5", "count": 3 },
+    { "model": "anthropic/claude-opus-5-5", "count": 5, "effort": "high" },
+    { "model": "anthropic/claude-fable-5-2", "count": 1, "fast": true }
+  ]
+}

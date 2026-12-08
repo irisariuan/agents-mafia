@@ -26,6 +26,18 @@ export interface PlayerConfig {
   personality?: string;
 }
 
+/** One model in a model pool, with how many AI seats it fills. */
+export interface PoolEntry {
+  /** "provider/model", or "bot" for the scripted bot. */
+  model: string;
+  count: number;
+  effort?: Effort;
+  /** Fast output mode, where the model takes it. */
+  fast?: boolean;
+  showThinking?: boolean;
+  maxTokens?: number;
+}
+
 export interface GameConfig {
   /** Start from a preset ("6", "8", "9", "10", "12"). */
   preset?: string;
@@ -39,6 +51,11 @@ export interface GameConfig {
   defaultModel?: string;
   /** Seats in order. Missing seats use defaultModel (or a bot). */
   players?: PlayerConfig[];
+  /**
+   * Fill the AI seats from a pool instead: each model sits in as many seats as its count, shuffled
+   * across the AI seats at game start. Names and personalities in players still go to AI players in order.
+   */
+  modelPool?: PoolEntry[];
   /** Automatic retries for failed model requests (network, timeout, 429, 5xx). */
   retry?: Partial<RetryPolicy>;
   /** Default showThinking for every AI seat (a seat's own setting wins). */
@@ -56,6 +73,8 @@ export interface Overrides {
   roles?: RoleCounts;
   language?: string;
   models?: string[];
+  /** Model pool for the AI seats (wins over the config's). null turns a config's pool off. */
+  modelPool?: PoolEntry[] | null;
   bots?: boolean;
   /** Show the API's own thinking summary for every AI seat. */
   showThinking?: boolean;
@@ -124,7 +143,13 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
   const agentCount = n - humans.length;
   let seatConfigs: PlayerConfig[] = [...(config.players ?? [])].slice(0, agentCount);
   const cliModels = o.models ?? [];
+  const pool = activePool(config, o);
   if (cliModels.length) seatConfigs = Array.from({ length: agentCount }, (_, i) => ({ model: cliModels[i % cliModels.length] }));
+  else if (pool.length) {
+    // Names and personalities set for AI players stay with them; the models come from the pool.
+    const own = config.players ?? [];
+    seatConfigs = poolSeats(pool, agentCount, seed).map((p, i) => ({ ...p, ...(own[i]?.name ? { name: own[i]!.name } : {}), ...(own[i]?.personality ? { personality: own[i]!.personality } : {}) }));
+  }
   const fallbackModel = config.defaultModel;
   while (seatConfigs.length < agentCount) seatConfigs.push(fallbackModel && !o.bots ? { model: fallbackModel } : { bot: true });
   if (o.bots) seatConfigs = seatConfigs.map((p) => ({ bot: true, ...(p.name ? { name: p.name } : {}), ...(p.personality ? { personality: p.personality } : {}) }));
@@ -225,6 +250,7 @@ export function standInModels(config: GameConfig, o: Overrides = {}): string[] {
     if (m && m !== STAND_IN_BOT) counts.set(m, (counts.get(m) ?? 0) + 1);
   };
   for (const m of o.models ?? []) add(m);
+  for (const e of activePool(config, o)) for (let k = 0; k < e.count; k++) add(e.model);
   for (const p of config.players ?? []) if (!p.bot) add(p.model);
   add(config.defaultModel);
   return [...[...counts].sort((a, b) => b[1] - a[1]).map(([m]) => m), STAND_IN_BOT];
@@ -246,7 +272,89 @@ export function standInAgent(config: GameConfig, o: Overrides, model: string, se
   const { provider, model: id } = ref;
   // No key for that provider here: the scripted bot keeps the seat playing rather than failing every move.
   if (!registry.configs[provider] || !registry.hasCredentials(provider)) return new ScriptedAgent(seed);
-  const p = (config.players ?? []).find((x) => x.model === model);
+  const p: PlayerConfig | undefined = activePool(config, o).find((x) => x.model === model) ?? (config.players ?? []).find((x) => x.model === model);
   const showThinking = p?.showThinking ?? o.showThinking ?? config.showThinking ?? false;
   return new LLMAgent({ provider: registry.get(provider), model: id, effort: p?.effort, fast: p?.fast ?? o.fast ?? config.fast ?? false, maxTokens: p?.maxTokens, showThinking, retry: { ...config.retry, ...o.retry } });
+}
+
+// ---------- model pool ----------
+
+/** The pool in use: the overrides' (null turns it off), else the config's. Entries with no seats are left out. */
+export function activePool(config: GameConfig, o: Overrides = {}): PoolEntry[] {
+  if (o.bots) return [];
+  const pool = o.modelPool === undefined ? config.modelPool : o.modelPool;
+  return (pool ?? []).filter((e) => e && typeof e.model === "string" && e.model.trim() && Number.isInteger(e.count) && e.count > 0);
+}
+
+export function poolTotal(pool: readonly { count: number }[] | null | undefined): number {
+  return (pool ?? []).reduce((a, e) => a + (Number.isInteger(e.count) && e.count > 0 ? e.count : 0), 0);
+}
+
+function poolSeat(e: PoolEntry): PlayerConfig {
+  if (e.model.trim() === STAND_IN_BOT) return { bot: true };
+  return {
+    model: e.model.trim(),
+    ...(e.effort ? { effort: e.effort } : {}),
+    ...(e.fast ? { fast: true } : {}),
+    ...(e.showThinking ? { showThinking: true } : {}),
+    ...(e.maxTokens ? { maxTokens: e.maxTokens } : {}),
+  };
+}
+
+/**
+ * Seat configs for `count` AI seats from a pool, shuffled from the seed (so replays match). Each model
+ * fills as many seats as its count. With fewer seats than the pool, a random part of the pool plays;
+ * with more (seats for people left empty, or a room with a bigger table), the extra seats draw models
+ * at random, weighted by their counts.
+ */
+export function poolSeats(pool: PoolEntry[], count: number, seed: number): PlayerConfig[] {
+  const live = pool.filter((e) => Number.isInteger(e.count) && e.count > 0);
+  if (!live.length || count <= 0) return [];
+  const rng = new Rng(seed ^ 0x7f4a7c15);
+  const bag = live.flatMap((e) => Array.from({ length: e.count }, () => e));
+  for (let i = bag.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    [bag[i], bag[j]] = [bag[j]!, bag[i]!];
+  }
+  const picked = bag.slice(0, count);
+  const total = bag.length;
+  while (picked.length < count) picked.push(bag[rng.int(total)]!);
+  return picked.map(poolSeat);
+}
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+/**
+ * Parse a pool spec: "provider/model=count[:effort][:fast]" items, comma separated, e.g.
+ * "anthropic/claude-haiku-5-5=3,anthropic/claude-opus-5-5=5:high,anthropic/claude-fable-5-2=1:fast".
+ */
+export function parsePool(spec: string): PoolEntry[] {
+  const out: PoolEntry[] = [];
+  for (const part of spec.split(",").map((x) => x.trim()).filter(Boolean)) {
+    const eq = part.lastIndexOf("=");
+    if (eq <= 0) throw new Error(`Bad pool entry "${part}". Use provider/model=count, e.g. anthropic/claude-haiku-5-5=3`);
+    const model = part.slice(0, eq).trim();
+    const [rawCount, ...opts] = part.slice(eq + 1).split(":").map((x) => x.trim());
+    const count = Number(rawCount);
+    if (!Number.isInteger(count) || count < 1) throw new Error(`Pool count for ${model} must be a whole number of 1 or more, got "${rawCount}"`);
+    if (model !== STAND_IN_BOT) parseModelRef(model);
+    const entry: PoolEntry = { model, count };
+    for (const opt of opts) {
+      if (opt === "fast") entry.fast = true;
+      else if ((EFFORTS as readonly string[]).includes(opt)) entry.effort = opt as Effort;
+      else throw new Error(`Bad pool option "${opt}" for ${model}. Use an effort (${EFFORTS.join(", ")}) or "fast".`);
+    }
+    const same = out.find((e) => e.model === model && e.effort === entry.effort && !!e.fast === !!entry.fast);
+    if (same) same.count += count;
+    else out.push(entry);
+  }
+  return out;
+}
+
+/** Problems with a pool for a table with `aiSeats` AI seats; empty means it fits exactly. */
+export function poolProblems(pool: PoolEntry[], aiSeats: number): string[] {
+  const total = poolTotal(pool);
+  if (!pool.length) return ["The model pool is empty."];
+  if (total !== aiSeats) return [`The model pool has ${total} model${total === 1 ? "" : "s"} for ${aiSeats} AI seat${aiSeats === 1 ? "" : "s"}. The counts must add up to the number of AI seats.`];
+  return [];
 }

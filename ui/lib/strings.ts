@@ -3,6 +3,7 @@ import { SHERIFF_UI } from "./strings-sheriff.ts";
 import { SEATS_UI } from "./strings-seats.ts";
 import { LABELS_UI } from "./strings-labels.ts";
 import { WOLVES_UI } from "./strings-wolves.ts";
+import { POOL_UI } from "./strings-pool.ts";
 import { DEATHS_UI } from "./strings-deaths.ts";
 import { NAMES_UI } from "./strings-names.ts";
 import { PRESET_NAMES, ROLE_DESC } from "../../src/engine/role-text.ts";
@@ -2056,4 +2057,4 @@ const INSERT_TERM: Record<string, string> = {
   ko: "게임 용어 넣기",
 };
 for (const [lang, label] of Object.entries(INSERT_TERM)) (GLOSSARY_UI[lang] ??= {}).insertTerm = label;
-for (const extra of [ROLE_UI, SHERIFF_UI, SEATS_UI, LABELS_UI, WOLVES_UI, DEATHS_UI, NAMES_UI, ROLE_TEXT_UI, GLOSSARY_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);
+for (const extra of [ROLE_UI, SHERIFF_UI, SEATS_UI, LABELS_UI, WOLVES_UI, POOL_UI, DEATHS_UI, NAMES_UI, ROLE_TEXT_UI, GLOSSARY_UI]) for (const [lang, table] of Object.entries(extra)) Object.assign((UI[lang] ??= {}), table);
