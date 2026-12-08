@@ -1,4 +1,4 @@
-import type { Agent, AgentResult } from "../engine/game.ts";
+import type { Agent, AgentResult, DecideHooks } from "../engine/game.ts";
 import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
 import type { Effort, LLMProvider } from "../providers/types.ts";
 import { RefusalError } from "../providers/types.ts";
@@ -35,6 +35,37 @@ export function extractJson(text: string): unknown {
   throw new Error("no JSON object in reply");
 }
 
+/**
+ * Read a string field out of JSON that is still arriving, e.g. `{"notes":"..","speech":"Hello, I th`
+ * gives "Hello, I th". Returns null until the field has started. Handles escapes, and stops before
+ * an escape that is cut off.
+ */
+export function partialJsonString(text: string, key: string): string | null {
+  const m = new RegExp(`"${key}"\\s*:\\s*"`).exec(text);
+  if (!m) return null;
+  let out = "";
+  for (let i = m.index + m[0].length; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') return out;
+    if (c !== "\\") {
+      out += c;
+      continue;
+    }
+    const n = text[i + 1];
+    if (n === undefined) return out;
+    if (n === "u") {
+      const hex = text.slice(i + 2, i + 6);
+      if (hex.length < 4) return out;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 5;
+      continue;
+    }
+    out += ({ n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" } as Record<string, string>)[n] ?? n;
+    i++;
+  }
+  return out;
+}
+
 /** Turn raw JSON into a Decision and check it against the request. Throws with a message the model can act on. */
 export function toDecision(raw: unknown, req: DecisionRequest): Decision {
   if (!raw || typeof raw !== "object") throw new Error("reply must be a JSON object");
@@ -56,6 +87,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     else if (v === "true" || v === "yes") d.raiseHand = true;
     else if (v === "false" || v === "no") d.raiseHand = false;
     else throw new Error('"raise_hand" must be true or false');
+    const i = r.interrupt;
+    if (req.interruptCost && (i === true || i === "true" || i === "yes")) d.interrupt = true;
     return d;
   }
   if (req.kind === "witch_act") {
@@ -122,7 +155,10 @@ export class LLMAgent implements Agent {
     throw new Error(lastError);
   }
 
-  async decide(view: PlayerView, req: DecisionRequest): Promise<AgentResult> {
+  private hooks?: DecideHooks;
+
+  async decide(view: PlayerView, req: DecisionRequest, hooks?: DecideHooks): Promise<AgentResult> {
+    this.hooks = hooks;
     const usage = { inputTokens: 0, outputTokens: 0 };
     const first = await this.attempt(view, req, false, usage);
     if (first.ok) return { decision: first.decision, meta: { model: this.label, usage, error: first.note } };
@@ -132,6 +168,7 @@ export class LLMAgent implements Agent {
     }
     // The model declined the normal prompt. Try once more with a minimal prompt that asks only for the move.
     const second = await this.attempt(view, req, true, usage);
+    this.hooks = undefined;
     if (second.ok) {
       return { decision: second.decision, meta: { model: this.label, usage, error: `${first.error}; used the minimal prompt` } };
     }
@@ -154,8 +191,25 @@ export class LLMAgent implements Agent {
 
     for (let attempt = 0; attempt <= retries; attempt++) {
       let text: string;
+      // Stream the speech to listeners as the model writes it. Only the "speech" field is shown;
+      // the assessment and notes stay private even while streaming.
+      const onSpeech = this.hooks?.onSpeech;
+      let raw = "";
+      let shown = "";
+      if (onSpeech && (attempt > 0 || minimal)) onSpeech("");
+      const onText = onSpeech
+        ? (chunk: string) => {
+            raw += chunk;
+            const speech = partialJsonString(raw, "speech");
+            if (speech !== null && speech !== shown) {
+              shown = speech;
+              onSpeech(speech);
+            }
+          }
+        : undefined;
       try {
         const res = await this.opts.provider.complete({
+          onText,
           model: this.opts.model,
           system,
           user,

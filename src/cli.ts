@@ -232,7 +232,7 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
     if (!probe.registry.hasCredentials(p)) throw new Error(`No API key for provider "${p}". Set ${probe.registry.configs[p]?.apiKeyEnv} or use --bots.`);
   }
   const port = Number(args.one("port") ?? 3000);
-  Bun.serve({ port, fetch: (req) => server.handle(req) });
+  Bun.serve({ port, idleTimeout: 0, fetch: (req) => server.handle(req) });
   console.log(`${COLORS.bold}Werewolf lobby: http://localhost:${port}/${COLORS.reset}`);
   console.log(`${server.totalSeats} seats, ${Number(args.one("humans") ?? 1)} open to people, language ${server.language}.`);
   console.log(`Players: open the link above and pick a name. Spectators: http://localhost:${port}/?spectate`);
@@ -245,7 +245,7 @@ async function cmdUi(args: ReturnType<typeof parseArgs>) {
   const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", memoryPath: args.one("memory-file") ?? DEFAULT_MEMORY_FILE });
   await app.load();
   const port = Number(args.one("port") ?? 3000);
-  Bun.serve({ port, fetch: (req) => app.handle(req) });
+  Bun.serve({ port, idleTimeout: 0, fetch: (req) => app.handle(req) });
   console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
   console.log(`Open that link to set up and run games. Keep it private: it can start games with your API keys.`);
   console.log(`People who join a game use http://<this computer>:${port}/play`);

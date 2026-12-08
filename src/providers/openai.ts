@@ -7,6 +7,15 @@ const NON_CHAT = /(embed|whisper|tts|dall-e|gpt-image|image|moderation|audio|rea
 
 type JsonMode = "json_schema" | "json_object" | "none";
 
+interface Collected {
+  text: string;
+  reasoning: string | undefined;
+  refusal: string | undefined;
+  finishReason: string | undefined;
+  usage: { inputTokens?: number; outputTokens?: number };
+  model: string;
+}
+
 /**
  * OpenAI Chat Completions API. Works with OpenAI and any compatible server
  * (OpenRouter, Ollama, LM Studio, vLLM, Groq, DeepSeek, ...) through baseURL.
@@ -62,15 +71,59 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return known ? all.slice(all.indexOf(known)) : all;
   }
 
+  private fromResponse(res: OpenAI.Chat.ChatCompletion, model: string): Collected {
+    const choice = res.choices[0];
+    const message = choice?.message as (OpenAI.Chat.ChatCompletionMessage & { reasoning_content?: string; reasoning?: string }) | undefined;
+    return {
+      text: message?.content ?? "",
+      reasoning: message?.reasoning_content ?? message?.reasoning ?? undefined,
+      refusal: message?.refusal ?? undefined,
+      finishReason: choice?.finish_reason ?? undefined,
+      usage: { inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens },
+      model: res.model ?? model,
+    };
+  }
+
+  /** Stream the reply, passing each piece of content to onText, and collect it into one result. */
+  private async streamed(body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, onText: (chunk: string) => void): Promise<Collected> {
+    // Usage in the stream is OpenAI's option; OpenRouter sends usage on its own and other servers may reject it.
+    const stream = await this.client.chat.completions.create({
+      ...body,
+      stream: true,
+      ...(this.isOpenAI ? { stream_options: { include_usage: true } } : {}),
+    });
+    const out: Collected = { text: "", reasoning: undefined, refusal: undefined, finishReason: undefined, usage: {}, model: body.model };
+    for await (const chunk of stream) {
+      if (chunk.model) out.model = chunk.model;
+      if (chunk.usage) out.usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens };
+      const choice = chunk.choices?.[0];
+      if (!choice) continue;
+      const delta = choice.delta as { content?: string | null; refusal?: string | null; reasoning_content?: string; reasoning?: string };
+      if (delta?.content) {
+        out.text += delta.content;
+        try {
+          onText(delta.content);
+        } catch {
+          // A listener error must not break the call.
+        }
+      }
+      const r = delta?.reasoning_content ?? delta?.reasoning;
+      if (r) out.reasoning = (out.reasoning ?? "") + r;
+      if (delta?.refusal) out.refusal = (out.refusal ?? "") + delta.refusal;
+      if (choice.finish_reason) out.finishReason = choice.finish_reason;
+    }
+    return out;
+  }
+
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     let lastError: unknown;
     for (const mode of this.modesToTry(req.model)) {
       try {
-        const res = await this.client.chat.completions.create({
+        const body = {
           model: req.model,
           messages: [
-            { role: "system", content: req.system },
-            { role: "user", content: req.user },
+            { role: "system" as const, content: req.system },
+            { role: "user" as const, content: req.user },
           ],
           ...(this.isOpenAI ? { max_completion_tokens: req.maxTokens } : { max_tokens: req.maxTokens }),
           ...(req.effort && this.isOpenAI ? { reasoning_effort: req.effort === "xhigh" || req.effort === "max" ? "high" : req.effort } : {}),
@@ -79,18 +132,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
             : mode === "json_object"
               ? { response_format: { type: "json_object" as const } }
               : {}),
-        });
+        } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming;
+        const out = req.onText ? await this.streamed(body, req.onText) : this.fromResponse(await this.client.chat.completions.create(body), req.model);
         if (this.jsonMode === "auto") this.learned.set(req.model, mode);
-        const choice = res.choices[0];
-        const message = choice?.message as (OpenAI.Chat.ChatCompletionMessage & { reasoning_content?: string; reasoning?: string }) | undefined;
-        if (choice?.finish_reason === "content_filter") throw new RefusalError("content_filter");
-        if (message?.refusal) throw new RefusalError(null, message.refusal.slice(0, 200));
-        return {
-          text: message?.content ?? "",
-          reasoning: message?.reasoning_content ?? message?.reasoning ?? undefined,
-          usage: { inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens },
-          model: res.model ?? req.model,
-        };
+        if (out.finishReason === "content_filter") throw new RefusalError("content_filter");
+        if (out.refusal) throw new RefusalError(null, out.refusal.slice(0, 200));
+        return { text: out.text, reasoning: out.reasoning, usage: out.usage, model: out.model };
       } catch (e) {
         lastError = e;
         // A 400/422 with a response_format usually means the server doesn't support that mode: try the next one.

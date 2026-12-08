@@ -3,7 +3,9 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
 import { LANGUAGES, totalPlayers } from "./engine/config.ts";
-import type { Game, GameResult } from "./engine/game.ts";
+import type { Game, GameResult, SpeechStream } from "./engine/game.ts";
+import { canSee } from "./engine/log.ts";
+import type { Team } from "./engine/types.ts";
 import { collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
 
@@ -25,6 +27,22 @@ export interface ServerOptions {
 
 type Status = "lobby" | "running" | "over";
 
+/** Who a live stream is for. Each gets only what that viewer may see. */
+export type WatchMode = { kind: "lobby" } | { kind: "spectator" } | { kind: "player"; token: string } | { kind: "moderator" };
+
+interface Watcher {
+  mode: WatchMode;
+  send(event: string, data: string): void;
+  close(): void;
+  last?: string;
+  lastAt?: number;
+}
+
+/** How often each kind of viewer gets a fresh snapshot at most (ms). The moderator's includes every brain, so it is slower. */
+const SNAPSHOT_MS = { normal: 40, moderator: 300 };
+const SPEECH_MS = 50;
+const HEARTBEAT_MS = 8000;
+
 interface Joined {
   token: string;
   name: string;
@@ -39,6 +57,10 @@ export class GameServer {
   private game?: Game;
   private result?: GameResult;
   private error?: string;
+  private watchers = new Set<Watcher>();
+  private teams = new Map<string, Team>();
+  private timers: { normal?: ReturnType<typeof setTimeout>; moderator?: ReturnType<typeof setTimeout>; speech?: ReturnType<typeof setTimeout> } = {};
+  private pendingSpeech = new Map<string, SpeechStream>();
   /** Path of the saved game log, once the game is over. */
   savedFile?: string;
   /** True while agents write their end-of-game lessons. */
@@ -62,7 +84,10 @@ export class GameServer {
     if (!name || !/^[\p{L}\p{N} _.-]+$/u.test(name)) throw new HttpError(400, "Pick a name of letters, numbers, spaces, dots or dashes.");
     if (this.joined.some((j) => j.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, "That name is taken.");
     const token = randomBytes(16).toString("hex");
-    this.joined.push({ token, name, agent: new HumanAgent(name, this.opts.turnSeconds === undefined ? 300 : this.opts.turnSeconds) });
+    const agent = new HumanAgent(name, this.opts.turnSeconds === undefined ? 300 : this.opts.turnSeconds);
+    agent.onChange = () => this.changed();
+    this.joined.push({ token, name, agent });
+    this.changed();
     if (this.opts.autoStart && this.joined.length === this.opts.humanSeats) this.start();
     return { token, name };
   }
@@ -79,7 +104,11 @@ export class GameServer {
     this.game = game;
     const view = game.result();
     for (const j of this.joined) j.seatId = view.players.find((p) => p.agent === j.agent.label)?.id;
+    for (const p of view.players) this.teams.set(p.id, p.team);
+    game.log.onEvent(() => this.changed());
+    game.onStream((st) => this.onSpeech(st));
     this.status = "running";
+    this.changed();
     game
       .run()
       .then(async (result) => {
@@ -94,6 +123,7 @@ export class GameServer {
         await save();
         if (this.opts.memory?.reflect) {
           this.reflecting = true;
+          this.changed();
           try {
             result.reflections = await collectReflections(game, result, this.opts.memory.store);
             await save();
@@ -101,10 +131,12 @@ export class GameServer {
             this.reflecting = false;
           }
         }
+        this.changed();
       })
       .catch((e) => {
         this.error = e instanceof Error ? e.message : String(e);
         this.status = "over";
+        this.changed();
       });
   }
 
@@ -182,6 +214,144 @@ export class GameServer {
     for (const j of this.joined) j.agent.cancel();
   }
 
+  // ---------- live streams (server-sent events) ----------
+
+  private snapshot(mode: WatchMode): unknown {
+    switch (mode.kind) {
+      case "lobby":
+        return this.lobby();
+      case "spectator":
+        return this.spectate();
+      case "player":
+        return this.state(mode.token);
+      case "moderator":
+        return this.moderate();
+    }
+  }
+
+  /** Something changed: push fresh snapshots soon. Changes close together are sent as one. */
+  changed() {
+    if (!this.watchers.size) return;
+    for (const kind of ["normal", "moderator"] as const) {
+      if (this.timers[kind]) continue;
+      this.timers[kind] = setTimeout(() => {
+        this.timers[kind] = undefined;
+        this.flushSnapshots(kind === "moderator");
+      }, SNAPSHOT_MS[kind]);
+    }
+  }
+
+  private flushSnapshots(moderators: boolean) {
+    for (const w of this.watchers) {
+      if ((w.mode.kind === "moderator") !== moderators) continue;
+      this.sendSnapshot(w);
+    }
+  }
+
+  private sendSnapshot(w: Watcher) {
+    let data: string;
+    try {
+      data = JSON.stringify(this.snapshot(w.mode));
+    } catch (e) {
+      data = JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
+    }
+    if (data === w.last) return;
+    w.last = data;
+    w.send("state", data);
+  }
+
+  /** May this viewer see this speech while it is being written? Same rule as for the finished speech. */
+  private canView(mode: WatchMode, st: SpeechStream): boolean {
+    if (mode.kind === "moderator") return true;
+    if (mode.kind !== "player") return st.visibility.kind === "public";
+    const j = this.joined.find((x) => x.token === mode.token);
+    if (!j?.seatId) return false;
+    return canSee(st.visibility, j.seatId, this.teams.get(j.seatId) ?? "village");
+  }
+
+  private onSpeech(st: SpeechStream) {
+    if (!this.watchers.size) return;
+    if (st.done) {
+      // Send what is pending for this speaker first, then the end marker, right away.
+      const key = `${st.actor}:${st.kind}`;
+      const last = this.pendingSpeech.get(key);
+      this.pendingSpeech.delete(key);
+      if (last) this.sendSpeech(last);
+      this.sendSpeech(st);
+      return;
+    }
+    this.pendingSpeech.set(`${st.actor}:${st.kind}`, st);
+    if (this.timers.speech) return;
+    this.timers.speech = setTimeout(() => {
+      this.timers.speech = undefined;
+      const all = [...this.pendingSpeech.values()];
+      this.pendingSpeech.clear();
+      for (const p of all) this.sendSpeech(p);
+    }, SPEECH_MS);
+  }
+
+  private sendSpeech(st: SpeechStream) {
+    const data = JSON.stringify({
+      actor: st.actor,
+      speaker: st.speaker,
+      kind: st.kind,
+      day: st.day,
+      channel: st.visibility.kind === "team" ? "wolves" : "public",
+      text: st.text,
+      done: st.done,
+    });
+    for (const w of this.watchers) if (this.canView(w.mode, st)) w.send("speech", data);
+  }
+
+  /** A server-sent event stream of snapshots ("state") and speeches as they are written ("speech"). */
+  stream(mode: WatchMode, signal?: AbortSignal): Response {
+    if (mode.kind === "player") this.player(mode.token);
+    const enc = new TextEncoder();
+    let watcher: Watcher | undefined;
+    let beat: ReturnType<typeof setInterval> | undefined;
+    const cleanup = () => {
+      if (beat) clearInterval(beat);
+      if (watcher) this.watchers.delete(watcher);
+    };
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const write = (s: string) => {
+          try {
+            controller.enqueue(enc.encode(s));
+          } catch {
+            cleanup();
+          }
+        };
+        watcher = {
+          mode,
+          send: (event, data) => write(`event: ${event}\ndata: ${data}\n\n`),
+          close: () => {
+            cleanup();
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          },
+        };
+        this.watchers.add(watcher);
+        write("retry: 2000\n\n");
+        this.sendSnapshot(watcher);
+        beat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS);
+        signal?.addEventListener("abort", () => watcher?.close());
+      },
+      cancel: cleanup,
+    });
+    return new Response(body, {
+      headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" },
+    });
+  }
+
+  /** End every live stream, e.g. when a new game replaces this one. Browsers reconnect by themselves. */
+  closeStreams() {
+    for (const w of [...this.watchers]) w.close();
+  }
+
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     try {
@@ -202,6 +372,11 @@ export class GameServer {
             return json(this.act(body.token, body.turnId, body.decision));
           case "GET /api/spectate":
             return json(this.spectate());
+          case "GET /api/stream": {
+            const token = url.searchParams.get("token");
+            const mode: WatchMode = token ? { kind: "player", token } : url.searchParams.has("spectate") ? { kind: "spectator" } : { kind: "lobby" };
+            return this.stream(mode, req.signal);
+          }
         }
         throw new HttpError(404, "Not found");
       }

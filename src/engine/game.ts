@@ -17,6 +17,7 @@ import type {
   RoleName,
   Rules,
   Team,
+  Visibility,
   Winner,
 } from "./types.ts";
 
@@ -24,8 +25,28 @@ import type {
 export interface Agent {
   /** Label for logs, e.g. "anthropic/claude-opus-5-5". Never shown to other players. */
   readonly label: string;
-  decide(view: PlayerView, request: DecisionRequest): Promise<AgentResult>;
+  /** hooks.onSpeech, when given, may be called with the speech written so far while the agent is still deciding. */
+  decide(view: PlayerView, request: DecisionRequest, hooks?: DecideHooks): Promise<AgentResult>;
 }
+
+export interface DecideHooks {
+  /** The speech so far (the whole text, not a delta). "" means start over, e.g. on a retry. */
+  onSpeech?: (textSoFar: string) => void;
+}
+
+/** A speech being written right now. Seen by the same players who will see the finished speech. */
+export interface SpeechStream {
+  actor: PlayerId;
+  /** Display label, e.g. "Alex (P2)". */
+  speaker: string;
+  kind: DecisionKind;
+  day: number;
+  visibility: Visibility;
+  text: string;
+  done: boolean;
+}
+
+const SPEECH_KINDS: DecisionKind[] = ["speak", "last_words", "wolf_chat"];
 
 export interface AgentResult {
   decision: Decision;
@@ -227,13 +248,25 @@ export class Game {
     let meta: Partial<BrainEntry> = {};
     let fallback = false;
     let error: string | undefined;
+    let streamed = false;
+    const visibility = req.kind === "wolf_chat" ? WOLVES : PUBLIC;
+    const stream = (text: string, done: boolean) => {
+      const s: SpeechStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, visibility, text: text.slice(0, this.rules.maxSpeechChars), done };
+      for (const l of this.streamListeners) l(s);
+    };
+    const hooks: DecideHooks | undefined =
+      SPEECH_KINDS.includes(req.kind) && this.streamListeners.length
+        ? { onSpeech: (text) => { streamed = true; stream(text, false); } }
+        : undefined;
     try {
-      const res = await p.agent.decide(view, req);
+      const res = await p.agent.decide(view, req, hooks);
       decision = res.decision ?? {};
       meta = res.meta ?? {};
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       decision = {};
+    } finally {
+      if (streamed) stream("", true);
     }
     const problem = this.checkDecision(req, decision);
     if (problem) {
@@ -252,7 +285,7 @@ export class Game {
       kind: req.kind,
       thinking: decision.thinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand },
+      output: { speech: decision.speech, target: decision.target, action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -305,6 +338,12 @@ export class Game {
   // ---------- main loop ----------
 
   private stopped = false;
+  private streamListeners: ((s: SpeechStream) => void)[] = [];
+
+  /** Listen to speeches as they are written. Check s.visibility before showing one to a player. */
+  onStream(listener: (s: SpeechStream) => void): void {
+    this.streamListeners.push(listener);
+  }
 
   /** Stop the game before its next move. run() then rejects. */
   stop(): void {
@@ -580,7 +619,8 @@ export class Game {
    * Follow-up rounds for one conversation. After the set rounds, every player who can
    * speak here is asked (all at once) whether they want to add something. Those who
    * raise a hand speak in seat order, each spending one say-round token when tokens
-   * are limited. Repeats until nobody raises a hand or the round cap is reached.
+   * are limited. A player who can afford it may interrupt instead: they pay
+   * `interruptCost` tokens and speak before everyone who only raised a hand. Repeats until nobody raises a hand or the round cap is reached.
    * Tokens are per conversation: a new Map is made for each call.
    */
   private async followUps(order: PlayerState[], channel: "day" | "wolves", speak: (id: PlayerId) => Promise<void>) {
@@ -594,6 +634,8 @@ export class Game {
       const answers = await Promise.all(
         eligible.map(async (p) => {
           const left = limited ? tokens.get(p.id)! : null;
+          const cost = this.rules.interruptCost;
+          const canInterrupt = left !== null && cost > 0 && left >= cost;
           const d = await this.ask(p.id, {
             kind: "raise_hand",
             day: this.day,
@@ -602,24 +644,33 @@ export class Game {
                 ? "The wolves' chat round is over. Do you want to add something before the wolves vote?"
                 : "The discussion round is over. Do you want to add something before the vote?") +
               " Only ask if you have something new to say." +
-              (left !== null ? ` You can speak ${left} more time${left === 1 ? "" : "s"} in this conversation.` : ""),
+              (left !== null ? ` You can speak ${left} more time${left === 1 ? "" : "s"} in this conversation.` : "") +
+              (canInterrupt
+                ? ` A normal turn costs 1. Or set "interrupt" to true to spend ${cost} and speak before everyone else who asks.`
+                : ""),
             promptKey: channel === "wolves" ? "prompt_raise_hand_wolves" : "prompt_raise_hand_day",
             tokensLeft: left,
+            ...(canInterrupt ? { interruptCost: cost } : {}),
           });
-          return { id: p.id, raise: d.raiseHand === true };
+          const interrupt = canInterrupt && d.interrupt === true;
+          return { id: p.id, raise: d.raiseHand === true || interrupt, interrupt };
         }),
       );
-      const hands = answers.filter((a) => a.raise).map((a) => a.id);
-      this.emit(
-        "hands_raised",
-        visibility,
-        hands.length ? this.t("hands_raised", { names: hands.map((id) => this.label(id)).join(", ") }) : this.t("no_hands"),
-        { data: { ids: hands, channel, round: round + 1 } },
-      );
+      // Interrupters skip the queue: they speak first (in seat order), then everyone else who asked.
+      const interrupters = answers.filter((a) => a.interrupt).map((a) => a.id);
+      const queue = answers.filter((a) => a.raise && !a.interrupt).map((a) => a.id);
+      const hands = [...interrupters, ...queue];
+      const names = (ids: PlayerId[]) => ids.map((id) => this.label(id)).join(", ");
+      const text = !hands.length
+        ? this.t("no_hands")
+        : [interrupters.length ? this.t("interrupting", { names: names(interrupters) }) : "", queue.length ? this.t("hands_raised", { names: names(queue) }) : ""]
+            .filter(Boolean)
+            .join(" ");
+      this.emit("hands_raised", visibility, text, { data: { ids: hands, interrupters, channel, round: round + 1 } });
       if (!hands.length) break;
       for (const id of hands) {
         if (!this.get(id).alive) continue;
-        if (limited) tokens.set(id, (tokens.get(id) ?? 0) - 1);
+        if (limited) tokens.set(id, (tokens.get(id) ?? 0) - (interrupters.includes(id) ? this.rules.interruptCost : 1));
         await speak(id);
       }
     }

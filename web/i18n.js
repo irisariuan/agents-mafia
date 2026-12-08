@@ -162,6 +162,10 @@ const UI = {
     selectPlayer: "Show {name}'s reasoning",
     noGameYet: "No game has been set up yet. Ask the host for the link.",
     liveWaiting: "Waiting for the game to start…",
+    speakingNow: "{name} is speaking…",
+    wolvesSpeaking: "{name} is speaking to the wolves…",
+    connLive: "Live",
+    connRetry: "Reconnecting… (checking every few seconds)",
     rule_winCondition: "How the wolves win",
     rule_deathReveal: "What is revealed when someone dies",
     rule_guardCanRepeat: "Guard may protect the same player two nights in a row",
@@ -175,9 +179,12 @@ const UI = {
     rule_followUps: "After each round, ask who wants to say more (repeat until nobody does)",
     rule_sayTokens: "Extra speeches per player per conversation (0 = no limit)",
     rule_maxFollowUpRounds: "Most follow-up rounds per conversation",
+    rule_interruptCost: "Say tokens an interrupt costs (0 = no interrupts; needs a token limit)",
     raiseHand: "Speak",
     passTurn: "Pass",
     raiseHandHelp: "Do you want to say something more?",
+    interrupt: "Interrupt",
+    interruptHelp: "Interrupting costs {n} and lets you speak before everyone else who asks.",
     tokensLeft: "You can speak {n} more times in this conversation.",
     rule_maxSpeechChars: "Longest speech (characters)",
     rule_maxDays: "Draw after this many days",
@@ -404,6 +411,10 @@ const UI = {
     selectPlayer: "查看 {name} 的思考",
     noGameYet: "还没有设置游戏，请向房主索取链接。",
     liveWaiting: "等待游戏开始……",
+    speakingNow: "{name} 正在发言……",
+    wolvesSpeaking: "{name} 正在对狼队发言……",
+    connLive: "实时",
+    connRetry: "正在重新连接……（每隔几秒检查一次）",
     rule_winCondition: "狼人获胜条件",
     rule_deathReveal: "玩家死亡时公布的信息",
     rule_guardCanRepeat: "守卫可连续两晚守护同一人",
@@ -417,9 +428,12 @@ const UI = {
     rule_followUps: "每轮结束后询问谁要补充发言（直到无人要求）",
     rule_sayTokens: "每人每次讨论的补充发言次数（0 为不限）",
     rule_maxFollowUpRounds: "每次讨论最多补充轮数",
+    rule_interruptCost: "插话（插队发言）消耗的发言次数（0 为不允许；需设发言次数上限）",
     raiseHand: "发言",
     passTurn: "过",
     raiseHandHelp: "你还要补充发言吗？",
+    interrupt: "插话",
+    interruptHelp: "插话消耗 {n} 次发言机会，可以抢在其他申请者之前发言。",
     tokensLeft: "本次讨论你还可以发言 {n} 次。",
     rule_maxSpeechChars: "发言最长字数",
     rule_maxDays: "超过多少天判平局",
@@ -646,6 +660,10 @@ const UI = {
     selectPlayer: "查看 {name} 的思考",
     noGameYet: "還沒有設定遊戲，請向房主索取連結。",
     liveWaiting: "等待遊戲開始…",
+    speakingNow: "{name} 正在發言…",
+    wolvesSpeaking: "{name} 正在對狼隊發言…",
+    connLive: "即時",
+    connRetry: "正在重新連線…（每隔幾秒檢查一次）",
     rule_winCondition: "狼人獲勝條件",
     rule_deathReveal: "玩家死亡時公布的資訊",
     rule_guardCanRepeat: "守衛可連續兩晚守護同一人",
@@ -683,9 +701,12 @@ const UI = {
     rule_followUps: "每輪結束後詢問誰要補充發言（直到沒有人要求）",
     rule_sayTokens: "每人每次討論的補充發言次數（0 為不限）",
     rule_maxFollowUpRounds: "每次討論最多補充幾輪",
+    rule_interruptCost: "插話（插隊發言）消耗的發言次數（0 為不允許；需設定發言次數上限）",
     raiseHand: "發言",
     passTurn: "過",
     raiseHandHelp: "你還要補充發言嗎？",
+    interrupt: "插話",
+    interruptHelp: "插話消耗 {n} 次發言機會，可以搶在其他申請者之前發言。",
     tokensLeft: "這次討論你還可以發言 {n} 次。",
     kind_raise_hand: "申請補充發言",
     prompt_raise_hand_day: "本輪討論結束。投票前你還要補充發言嗎？有新內容時再申請。",
@@ -877,6 +898,10 @@ const UI = {
     selectPlayer: "{name} の思考を表示",
     noGameYet: "まだゲームが設定されていません。ホストにリンクを聞いてください。",
     liveWaiting: "ゲームの開始を待っています…",
+    speakingNow: "{name} が発言中…",
+    wolvesSpeaking: "{name} が人狼に向けて発言中…",
+    connLive: "ライブ",
+    connRetry: "再接続中…（数秒ごとに確認）",
     rule_winCondition: "人狼の勝利条件",
     rule_deathReveal: "死亡時に公開される情報",
     rule_guardCanRepeat: "騎士は 2 晩続けて同じ人を護衛できる",
@@ -914,9 +939,12 @@ const UI = {
     rule_followUps: "各ラウンドの後、追加で発言したい人を募る（いなくなるまで繰り返す）",
     rule_sayTokens: "1 回の議論で 1 人ができる追加発言の回数（0 で無制限）",
     rule_maxFollowUpRounds: "1 回の議論での追加発言ラウンドの上限",
+    rule_interruptCost: "割り込み（順番を飛ばして発言）に使う発言回数（0 で割り込みなし。回数制限が必要）",
     raiseHand: "発言する",
     passTurn: "パス",
     raiseHandHelp: "もっと発言しますか？",
+    interrupt: "割り込む",
+    interruptHelp: "割り込むと発言回数を {n} 使い、手を挙げた他の人より先に発言できます。",
     tokensLeft: "この議論では、あと {n} 回発言できます。",
     kind_raise_hand: "追加発言の希望",
     prompt_raise_hand_day: "議論のラウンドが終わりました。投票の前に付け加えたいことはありますか？新しい話がある場合だけ手を挙げてください。",
@@ -1108,6 +1136,10 @@ const UI = {
     selectPlayer: "{name}의 생각 보기",
     noGameYet: "아직 게임이 설정되지 않았습니다. 방장에게 링크를 요청하세요.",
     liveWaiting: "게임 시작을 기다리는 중…",
+    speakingNow: "{name} 님이 말하는 중…",
+    wolvesSpeaking: "{name} 님이 늑대들에게 말하는 중…",
+    connLive: "실시간",
+    connRetry: "다시 연결하는 중… (몇 초마다 확인)",
     rule_winCondition: "늑대인간의 승리 조건",
     rule_deathReveal: "사망 시 공개되는 정보",
     rule_guardCanRepeat: "수호자가 이틀 밤 연속 같은 사람을 보호할 수 있음",
@@ -1145,9 +1177,12 @@ const UI = {
     rule_followUps: "각 라운드 후 더 말할 사람을 묻기(아무도 없을 때까지 반복)",
     rule_sayTokens: "한 번의 토론에서 1인당 추가 발언 횟수(0이면 제한 없음)",
     rule_maxFollowUpRounds: "한 번의 토론에서 추가 발언 라운드 최대 횟수",
+    rule_interruptCost: "끼어들기(순서를 건너뛰고 발언)에 드는 발언 횟수(0이면 끼어들기 없음, 횟수 제한 필요)",
     raiseHand: "발언",
     passTurn: "넘기기",
     raiseHandHelp: "더 하고 싶은 말이 있나요?",
+    interrupt: "끼어들기",
+    interruptHelp: "끼어들면 발언 횟수 {n}회를 쓰고, 요청한 다른 사람보다 먼저 발언합니다.",
     tokensLeft: "이번 토론에서 {n}번 더 발언할 수 있습니다.",
     kind_raise_hand: "추가 발언 요청",
     prompt_raise_hand_day: "토론 라운드가 끝났습니다. 투표 전에 덧붙일 말이 있나요? 새로운 내용이 있을 때만 요청하세요.",
@@ -1312,6 +1347,11 @@ const BASE_CSS = `
   .error { color:var(--wolf); font-weight:600; }
   .ok { color:var(--ok); }
   a { color:var(--accent); text-underline-offset:2px; }
+  .streams .ev.streaming { border-bottom:none; border-left:3px solid var(--accent); padding-left:8px; margin-top:6px; }
+  .caret { color:var(--accent); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  .conn { font-size:.85rem; color:var(--muted); }
+  .conn.on::before { content:"● "; color:var(--ok); }
 `;
 
 // ---------- accessibility helpers shared by every page ----------
@@ -1361,4 +1401,55 @@ function setHTML(el, html) {
   el._html = html;
   keepFocus(() => { el.innerHTML = html; });
   return true;
+}
+
+// ---------- live updates (server-sent events, with polling as a fallback) ----------
+
+/**
+ * Connect to a server-sent event stream. handlers.state(data) gets each snapshot, handlers.speech(data)
+ * each speech being written. If the stream can't be opened, handlers.poll() is called every few seconds
+ * until it can. handlers.status(live) reports the connection.
+ */
+function liveConnect(url, handlers) {
+  let es = null, pollTimer = null, retryTimer = null;
+  const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+  const startPoll = () => {
+    if (pollTimer || !handlers.poll) return;
+    handlers.poll();
+    pollTimer = setInterval(handlers.poll, 2500);
+  };
+  const open = () => {
+    clearTimeout(retryTimer);
+    if (es) es.close();
+    if (!url || typeof EventSource === "undefined") { startPoll(); return; }
+    es = new EventSource(url);
+    es.addEventListener("state", (e) => { stopPoll(); handlers.status && handlers.status(true); handlers.state(JSON.parse(e.data)); });
+    es.addEventListener("speech", (e) => handlers.speech && handlers.speech(JSON.parse(e.data)));
+    es.onopen = () => { stopPoll(); handlers.status && handlers.status(true); };
+    es.onerror = () => {
+      handlers.status && handlers.status(false);
+      startPoll();
+      // A refused stream (no game yet, unknown player) is closed for good: try again later.
+      if (es.readyState === EventSource.CLOSED) retryTimer = setTimeout(open, 5000);
+    };
+  };
+  open();
+  return { reconnect(newUrl) { url = newUrl; open(); } };
+}
+
+/** Speeches being written, keyed by speaker. Lines marked done are dropped at the next snapshot. */
+function speechTracker() {
+  const lines = new Map();
+  return {
+    update(s) {
+      if (s.done) { const cur = lines.get(s.actor); if (cur) cur.done = true; }
+      else if (s.text) lines.set(s.actor, s);
+      else lines.delete(s.actor);
+    },
+    dropDone() { for (const [k, v] of lines) if (v.done) lines.delete(k); },
+    clear() { lines.clear(); },
+    html(show = () => true) {
+      return [...lines.values()].filter(show).map((s) => `<div class="ev streaming"${s.done ? "" : ' aria-busy="true"'}>${s.channel === "wolves" ? `<span class="tag wolf">${esc(t("wolvesOnly"))}</span>` : ""}<span class="muted">${esc(t(s.channel === "wolves" ? "wolvesSpeaking" : "speakingNow", { name: s.speaker }))}</span> ${esc(s.text)}${s.done ? "" : '<span class="caret" aria-hidden="true">▍</span>'}</div>`).join("");
+    },
+  };
 }
