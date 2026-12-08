@@ -7,7 +7,7 @@ import { ScriptedAgent } from "../src/agents/scripted.ts";
 import { AppServer } from "../src/app.ts";
 import type { GameResult } from "../src/engine/game.ts";
 import { Rng } from "../src/engine/rng.ts";
-import { MemoryStore, assignMemories, collectReflections, pickReflectors, reflectionPrompt, scrubLesson, type Memory } from "../src/memory.ts";
+import { ALL_WRITERS, MemoryStore, assignMemories, collectReflections, parseWriters, pickReflectors, reflectOnReplay, reflectionPrompt, replaySeats, scrubLesson, viewFromResult, type Memory } from "../src/memory.ts";
 import type { CompletionRequest, CompletionResult, LLMProvider } from "../src/providers/types.ts";
 import { buildGame } from "../src/setup.ts";
 
@@ -96,7 +96,88 @@ describe("who reflects", () => {
     expect(picks.map((p) => p.id)).not.toContain("P4");
     const draw = pickReflectors(result("draw", [true, true, true, true, true, true]), () => true, new Rng(5));
     expect(draw.every((p) => p.pickedAs === "random")).toBe(true);
-    expect(draw).toHaveLength(2);
+    expect(draw).toHaveLength(3);
+  });
+
+  test("the count goes from nobody to everyone, MVP first", () => {
+    const r = result("wolves", [true, false, true, true, true, true]);
+    expect(pickReflectors(r, () => true, new Rng(1), 0)).toEqual([]);
+    expect(pickReflectors(r, () => true, new Rng(1), 1)).toEqual([{ id: "P1", pickedAs: "winner" }]);
+    const all = pickReflectors(r, () => true, new Rng(1), ALL_WRITERS);
+    expect(all).toHaveLength(6);
+    expect(all[0]).toEqual({ id: "P1", pickedAs: "winner" });
+    expect(new Set(all.map((p) => p.id)).size).toBe(6);
+    expect(parseWriters("all")).toBe(ALL_WRITERS);
+    expect(parseWriters(undefined)).toBe(3);
+    expect(parseWriters("0")).toBe(0);
+    expect(() => parseWriters("-1")).toThrow();
+  });
+});
+
+describe("lessons from a finished game", () => {
+  async function savedGame(seed: number) {
+    const live = new FakeProvider();
+    const { game } = buildGame({ preset: "6", defaultModel: "openai/x" }, { seed });
+    for (const p of game.result().players) {
+      const a = game.agentOf(p.id);
+      if (a instanceof LLMAgent) (a as any).opts.provider = live;
+    }
+    // A JSON round trip, as if read back from games/.
+    return JSON.parse(JSON.stringify(await game.run())) as GameResult;
+  }
+  const fakeAgents = (provider: FakeProvider) => (label: string) => (label.startsWith("openai/") ? new LLMAgent({ provider, model: "x" }) : null);
+
+  test("a player's rebuilt view has only what they could see, plus their notebook", async () => {
+    const r = await savedGame(11);
+    const villager = r.players.find((p) => p.team === "village")!;
+    const v = viewFromResult(r, villager.id);
+    expect(v.events.some((e) => e.visibility.kind === "team")).toBe(false);
+    expect(v.events.every((e) => e.visibility.kind === "public" || (e.visibility.kind === "players" && e.visibility.ids.includes(villager.id)))).toBe(true);
+    expect(v.notebook).toBe(r.brains[villager.id]!.notebook);
+    expect(v.teammates).toEqual([]);
+    const wolf = r.players.find((p) => p.team === "wolves")!;
+    expect(viewFromResult(r, wolf.id).events.some((e) => e.visibility.kind === "team")).toBe(true);
+  });
+
+  test("asks the original model, records the lessons and never asks a seat twice", async () => {
+    const r = await savedGame(12);
+    const provider = new FakeProvider();
+    const store = new MemoryStore(null);
+    const first = await reflectOnReplay(r, store, fakeAgents(provider), { source: "g.json", writers: 2 });
+    expect(first).toHaveLength(2);
+    expect(provider.calls).toHaveLength(2);
+    expect(r.reflections).toHaveLength(2);
+    for (const m of store.list()) {
+      expect(m.source).toBe("g.json");
+      expect(m.lesson).not.toMatch(/\bP\d\b/);
+    }
+    // Village players' prompts never show the wolves' channel.
+    const wolfOnly = r.events.filter((e) => e.visibility.kind === "team" && e.type === "wolf_chat").map((e) => e.text);
+    for (const [i, c] of provider.calls.entries()) {
+      const seat = r.players.find((p) => p.id === first[i]!.player)!;
+      if (seat.team === "village") for (const w of wolfOnly) expect(c.user).not.toContain(w);
+      expect(c.system.toLowerCase()).not.toContain("reasoning");
+    }
+    const rest = await reflectOnReplay(r, store, fakeAgents(provider), { source: "g.json", writers: ALL_WRITERS });
+    expect(rest.map((x) => x.player).some((id) => first.some((f) => f.player === id))).toBe(false);
+    expect(first.length + rest.length).toBe(r.players.length);
+    expect(await reflectOnReplay(r, store, fakeAgents(provider), { source: "g.json", writers: ALL_WRITERS })).toEqual([]);
+    // The store alone also stops repeats, e.g. if the log wasn't rewritten.
+    const fresh = JSON.parse(JSON.stringify({ ...r, reflections: undefined }));
+    expect(await reflectOnReplay(fresh, store, fakeAgents(provider), { source: "g.json", writers: ALL_WRITERS })).toEqual([]);
+    const seats = replaySeats(fresh, store, "g.json", fakeAgents(provider));
+    expect(seats.every((s) => s.done && !s.canAsk && s.reason === "done")).toBe(true);
+  });
+
+  test("specific seats can be chosen; bots and unfinished games are refused", async () => {
+    const r = await savedGame(13);
+    const provider = new FakeProvider();
+    const store = new MemoryStore(null);
+    const out = await reflectOnReplay(r, store, fakeAgents(provider), { source: "h.json", players: ["P2"] });
+    expect(out.map((x) => x.player)).toEqual(["P2"]);
+    await expect(reflectOnReplay(r, store, () => null, { source: "h.json", players: ["P3"] })).rejects.toThrow(/Not AI players/);
+    const unfinished = { ...r, events: r.events.filter((e) => e.type !== "game_over") };
+    await expect(reflectOnReplay(unfinished, store, fakeAgents(provider), { source: "u.json" })).rejects.toThrow(/did not finish/);
   });
 });
 
@@ -174,6 +255,22 @@ describe("web app memories", () => {
     expect((await call(app, "/api/admin/memories/delete", { id: m!.id })).status).toBe(404);
     expect((await call(app, "/api/admin/memories/clear", {})).data.deleted).toBe(2);
     expect((await call(app, "/api/admin/memories")).data.memories).toHaveLength(0);
+  });
+
+  test("seats of a saved game, and bad requests to write lessons from it", async () => {
+    const out = await tempDir();
+    const { game } = buildGame({ preset: "6" }, { seed: 3, bots: true });
+    await Bun.write(join(out, "game-x.json"), JSON.stringify(await game.run()));
+    const app = new AppServer({ adminKey: "k", outDir: out });
+    const seats = (await call(app, "/api/admin/memories/seats?file=game-x.json")).data;
+    expect(seats.seats).toHaveLength(6);
+    expect(seats.seats.every((s: any) => s.reason === "not-ai" && !s.canAsk)).toBe(true);
+    expect((await call(app, "/api/admin/memories/seats?file=../x.json")).status).toBe(400);
+    expect((await call(app, "/api/admin/memories/extract", { file: "nope.json" })).status).toBe(404);
+    expect((await call(app, "/api/admin/memories/extract", { file: "game-x.json", players: ["P1"] })).status).toBe(400);
+    const none = await call(app, "/api/admin/memories/extract", { file: "game-x.json", memoryWriters: "all" });
+    expect(none.data.reflections).toEqual([]);
+    expect((await call(app, "/api/admin/game", { roles: { werewolf: 1, villager: 4, seer: 1 }, humanSeats: 1, memoryWriters: "x" })).status).toBe(400);
   });
 
   test("game settings are checked", async () => {

@@ -618,7 +618,8 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators });
+  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const canStart = state.status === "lobby";
   const invite = inviteUrl(server);
   return (
@@ -684,6 +685,23 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
           <input type="checkbox" id="setSpect" checked={!!s.allowSpectators} onChange={(e) => set("allowSpectators", e.target.checked)} /> {t("allowSpectators")}
         </label>
       </div>
+      {state.memories ? (
+        <div className="field">
+          <label htmlFor="setWriters">{t("memoryWriters")}</label>
+          <select id="setWriters" value={Number(s.memoryWriters) > aiSeats ? "999" : String(s.memoryWriters ?? 0)} onChange={(e) => set("memoryWriters", e.target.value)} aria-describedby="setWritersHint">
+            <option value="0">{t("writersNone")}</option>
+            {Array.from({ length: aiSeats }, (_, i) => (
+              <option key={i + 1} value={String(i + 1)}>
+                {i === 0 ? t("writersMvp") : t("writersN", { n: i + 1, m: i })}
+              </option>
+            ))}
+            <option value="999">{t("writersAll")}</option>
+          </select>
+          <p className="hint" id="setWritersHint">
+            {t("memoryWritersHelp")}
+          </p>
+        </div>
+      ) : null}
       <div className="mt-2.5 flex flex-wrap gap-2.5">
         <button type="submit">{t("saveSettings")}</button>
         <button

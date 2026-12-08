@@ -15,7 +15,8 @@ import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
 import type { DraftStream, FailureChoice, Game, GameResult, HostFailure, SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import type { Team } from "./engine/types.ts";
-import { collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
+import { basename } from "node:path";
+import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
 
 /** How long a failed model request waits for the host's choice before the seat makes its default move. */
@@ -54,6 +55,8 @@ export interface RoomSettings {
   autoStart: boolean;
   /** Let anyone with the room code watch the public side of the game. */
   allowSpectators: boolean;
+  /** How many AI players write lessons when the game ends (0 = none; the winners' MVP comes first, the rest are random). */
+  memoryWriters: number;
 }
 
 export interface RoomOptions {
@@ -74,7 +77,8 @@ export interface RoomOptions {
 export interface RoomMemory {
   store: MemoryStore;
   settings: MemorySettings;
-  reflect: boolean;
+  /** How many AI players write lessons when the game ends (0 = none, ALL_WRITERS = all). Default 3. */
+  writers?: number;
 }
 
 interface Member {
@@ -147,6 +151,7 @@ export class Room {
       turnSeconds: opts.turnSeconds === undefined ? 300 : opts.turnSeconds,
       autoStart: !!opts.autoStart,
       allowSpectators: opts.allowSpectators !== false,
+      memoryWriters: opts.memory ? Math.min(opts.memory.writers ?? DEFAULT_MEMORY_WRITERS, ALL_WRITERS) : 0,
     };
   }
 
@@ -254,6 +259,12 @@ export class Room {
     }
     if (patch.autoStart !== undefined) s.autoStart = !!patch.autoStart;
     if (patch.allowSpectators !== undefined) s.allowSpectators = !!patch.allowSpectators;
+    if (patch.memoryWriters !== undefined) {
+      if (!this.opts.memory) throw new HttpError(400, "Memories are not set up on this server.");
+      const n = Number(patch.memoryWriters);
+      if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "The number of AI players who write lessons must be a whole number from 0.");
+      s.memoryWriters = Math.min(n, ALL_WRITERS);
+    }
     this.settings = s;
     for (const m of this.members) m.agent = this.newAgent(m.name);
     this.touch();
@@ -301,11 +312,14 @@ export class Room {
           await Bun.write(this.savedFile, JSON.stringify(result, null, 2));
         };
         await save();
-        if (this.opts.memory?.reflect) {
+        if (this.opts.memory && this.settings.memoryWriters > 0) {
           this.reflecting = true;
           this.changed();
           try {
-            result.reflections = await collectReflections(game, result, this.opts.memory.store);
+            result.reflections = await collectReflections(game, result, this.opts.memory.store, {
+              writers: this.settings.memoryWriters,
+              ...(this.savedFile ? { source: basename(this.savedFile) } : {}),
+            });
             await save();
           } finally {
             this.reflecting = false;
@@ -336,6 +350,8 @@ export class Room {
       totalSeats: this.totalSeats,
       humanSeats: this.settings.humanSeats,
       settings: this.settings,
+      /** Whether this server keeps memories, so the host can choose who writes lessons. */
+      memories: !!this.opts.memory,
       members: this.members.map((m) => ({
         id: m.id,
         name: m.name,

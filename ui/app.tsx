@@ -379,7 +379,8 @@ interface Form {
   seed: string;
   memoryAgents: string;
   memoriesEach: string;
-  reflect: boolean;
+  /** How many AI players write lessons when the game ends: "0".."n" or "all". */
+  memoryWriters: string;
 }
 
 function initialForm(opts: any, models: ModelGroup[]): Form {
@@ -414,7 +415,7 @@ function initialForm(opts: any, models: ModelGroup[]): Form {
     seed: s.seed || "",
     memoryAgents: String(s.memoryAgents ?? 0),
     memoriesEach: String(s.memoriesEach ?? (opts.memoriesEachDefault || 3)),
-    reflect: s.reflect !== false,
+    memoryWriters: s.memoryWriters !== undefined ? String(s.memoryWriters) : s.reflect === false ? "0" : String(opts.memoryWritersDefault ?? 3),
   };
 }
 
@@ -532,7 +533,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
         seed: form.seed,
         memoryAgents: Number(form.memoryAgents) || 0,
         memoriesEach: Number(form.memoriesEach) || 0,
-        reflect: form.reflect,
+        memoryWriters: form.memoryWriters,
       });
       announce(humans > 0 ? t("gameCreated") : t("gameStarted"));
       window.dispatchEvent(new Event("werewolf:game"));
@@ -723,7 +724,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
           <p className="hint" id="memoriesHint">
             {t("memoriesHelp", { n: opts.memoryCount || 0 })}
           </p>
-          {box("reflect", t("reflect"))}
+          <WritersPicker id="memoryWriters" value={form.memoryWriters} max={aiSeats} onChange={(v) => set("memoryWriters", v)} />
         </fieldset>
 
         <details>
@@ -1041,6 +1042,145 @@ function Replays({ api }: { api: Api }) {
 
 // ---------- memories ----------
 
+/** How many AI players write lessons: none, a number, or all of them. The winners' MVP comes first. */
+function WritersPicker({ id, value, max, onChange, label }: { id: string; value: string; max: number; onChange: (v: string) => void; label?: string }) {
+  const top = Math.max(max, 1);
+  const shown = value === "all" || Number(value) <= top ? value : "all";
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label ?? t("memoryWriters")}</label>
+      <select id={id} value={shown} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}Hint`}>
+        <option value="0">{t("writersNone")}</option>
+        {Array.from({ length: top }, (_, i) => (
+          <option key={i + 1} value={String(i + 1)}>
+            {i === 0 ? t("writersMvp") : t("writersN", { n: i + 1, m: i })}
+          </option>
+        ))}
+        <option value="all">{t("writersAll")}</option>
+      </select>
+      <p className="hint" id={`${id}Hint`}>
+        {t("memoryWritersHelp")}
+      </p>
+    </div>
+  );
+}
+
+
+/** Write lessons from a game that already finished, using its saved log. */
+function FromReplay({ api, onDone }: { api: Api; onDone: () => Promise<void> }) {
+  const [games, setGames] = useState<any[]>([]);
+  const [file, setFile] = useState("");
+  const [seats, setSeats] = useState<any[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [writers, setWriters] = useState("3");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const loadGames = useCallback(async () => {
+    try {
+      setGames((await api("/api/games")).filter((g: any) => g.winner));
+    } catch {}
+  }, [api]);
+  const loadSeats = useCallback(
+    async (f: string) => {
+      setSeats(null);
+      setChosen([]);
+      if (!f) return;
+      try {
+        setSeats((await api(`/api/admin/memories/seats?file=${encodeURIComponent(f)}`)).seats);
+      } catch (e: any) {
+        setStatus(e.message);
+      }
+    },
+    [api],
+  );
+  useEffect(() => {
+    void loadGames();
+    window.addEventListener("werewolf:lessons", loadGames);
+    return () => window.removeEventListener("werewolf:lessons", loadGames);
+  }, [loadGames]);
+  const askable = seats ? seats.filter((x) => x.canAsk) : [];
+  const why = (x: any) => (x.reason === "done" ? t("seatDone") : x.reason === "not-ai" ? t("seatNotAi") : x.reason === "no-key" ? t("seatNoKey") : "");
+  const run = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatus(t("writingLessons"));
+    try {
+      const r = await api("/api/admin/memories/extract", chosen.length ? { file, players: chosen } : { file, memoryWriters: writers });
+      const ok = r.reflections.filter((x: any) => x.lesson).length;
+      const failed = r.reflections.length - ok;
+      const msg = r.reflections.length ? t("lessonsWritten", { n: ok }) + (failed ? " " + t("lessonsFailed", { n: failed }) + ` (${r.reflections.find((x: any) => x.error)?.error ?? ""})` : "") : t("nobodyNew");
+      setStatus(msg);
+      announce(msg);
+      await onDone();
+      await loadSeats(file);
+    } catch (ex: any) {
+      setStatus(ex.message);
+      announce(ex.message, true);
+    }
+    setBusy(false);
+  };
+  return (
+    <details className="mt-3">
+      <summary>{t("fromReplayTitle")}</summary>
+      <p className="hint">{t("fromReplayHelp")}</p>
+      <form onSubmit={run}>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="field grow">
+            <label htmlFor="replayFile">{t("fromReplayGame")}</label>
+            <select
+              id="replayFile"
+              value={file}
+              onChange={(e) => {
+                setFile(e.target.value);
+                setStatus("");
+                void loadSeats(e.target.value);
+              }}
+            >
+              <option value="">{t("fromReplayPick")}</option>
+              {games.map((g) => (
+                <option key={g.file} value={g.file}>
+                  {formatDate(g.modified)} · {t(g.winner)} · {t("players", { n: g.players })}
+                </option>
+              ))}
+            </select>
+          </div>
+          {file ? <WritersPicker id="replayWriters" value={writers} max={askable.length} onChange={setWriters} label={t("fromReplayCount")} /> : null}
+        </div>
+        {seats ? (
+          <fieldset>
+            <legend>{t("fromReplaySeats")}</legend>
+            <ul className="m-0 list-none p-0">
+              {seats.map((x) => (
+                <li key={x.id} className="field-inline">
+                  <input
+                    type="checkbox"
+                    id={`rs-${x.id}`}
+                    disabled={!x.canAsk}
+                    checked={chosen.includes(x.id)}
+                    onChange={(e) => setChosen(e.target.checked ? [...chosen, x.id] : chosen.filter((c) => c !== x.id))}
+                  />
+                  <label htmlFor={`rs-${x.id}`}>
+                    {x.name} ({x.id}), {roleName(x.role)}, {x.model}
+                    {x.canAsk ? "" : ` · ${why(x)}`}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+        ) : null}
+        <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+          <button type="submit" className="btn-primary" disabled={!file || busy || !askable.length} aria-busy={busy || undefined}>
+            {chosen.length ? t("writeLessonsChosen", { n: chosen.length }) : t("writeLessons")}
+          </button>
+          <span role="status" className="text-muted">
+            {status}
+          </span>
+        </div>
+      </form>
+    </details>
+  );
+}
+
 function Memories({ api, opts }: { api: Api; opts: any }) {
   const [list, setList] = useState<any[] | null>(null);
   const [error, setError] = useState("");
@@ -1079,6 +1219,7 @@ function Memories({ api, opts }: { api: Api; opts: any }) {
           {t("clearMemories")}
         </button>
       </div>
+      <FromReplay api={api} onDone={load} />
       {error ? (
         <p className="error">{error}</p>
       ) : list && !list.length ? (

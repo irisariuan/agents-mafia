@@ -6,12 +6,13 @@ import { chmod, readdir, stat } from "node:fs/promises";
 import { DEFAULT_RULES, LANGUAGES, PRESETS, balanceWarnings, totalPlayers, validateSetup } from "./engine/config.ts";
 import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES, isRoleName } from "./engine/roles.ts";
+import type { GameResult } from "./engine/game.ts";
 import type { RoleCounts, Rules } from "./engine/types.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
-import { DEFAULT_MEMORIES_EACH, MemoryStore } from "./memory.ts";
+import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_WRITERS, MemoryStore, parseWriters, reflectOnReplay, replaySeats } from "./memory.ts";
 import { HttpError, Room, RoomServer, json } from "./server.ts";
-import type { GameConfig, PlayerConfig } from "./setup.ts";
+import { agentFromLabel, type GameConfig, type PlayerConfig } from "./setup.ts";
 
 export interface AppOptions {
   /** Base config file (providers, defaults). */
@@ -125,6 +126,7 @@ export class AppServer {
       defaultModel: this.opts.config?.defaultModel ?? null,
       memoryCount: this.memories.size,
       memoriesEachDefault: DEFAULT_MEMORIES_EACH,
+      memoryWritersDefault: DEFAULT_MEMORY_WRITERS,
       game: this.gameSummary(),
     };
   }
@@ -272,11 +274,63 @@ export class AppServer {
       turnSeconds: turn > 0 ? turn : null,
       autoStart: !!body.autoStart && humanSeats > 0,
       allowSpectators: body.allowSpectators !== false,
-      memory: { store: this.memories, settings: memorySettings, reflect: body.reflect !== false },
+      memory: { store: this.memories, settings: memorySettings, writers: this.writers(body) },
     });
     this.current = room.code;
     if (humanSeats === 0) room.start();
     return { ok: true, game: this.summary(room) };
+  }
+
+  /** Memory writers from a request: memoryWriters (number or "all"), or the older reflect flag. */
+  private writers(body: Record<string, unknown>): number {
+    if (body.memoryWriters === undefined && body.reflect === false) return 0;
+    try {
+      return parseWriters(body.memoryWriters);
+    } catch (e) {
+      throw new HttpError(400, e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  private extracting = new Set<string>();
+
+  private async readLog(file: unknown): Promise<{ file: string; result: GameResult }> {
+    if (typeof file !== "string" || !LOG_FILE.test(file)) throw new HttpError(400, "Pick a saved game.");
+    const f = Bun.file(`${this.outDir}/${file}`);
+    if (!(await f.exists())) throw new HttpError(404, "No such game log.");
+    try {
+      return { file, result: (await f.json()) as GameResult };
+    } catch {
+      throw new HttpError(400, "That game log can't be read.");
+    }
+  }
+
+  /** The seats of a saved game and whether each can write lessons now. */
+  async replaySeats(file: unknown) {
+    const { result, file: name } = await this.readLog(file);
+    const reg = this.registry();
+    return { file: name, winner: result.winner, seats: replaySeats(result, this.memories, name, (label) => agentFromLabel(reg, label)) };
+  }
+
+  /** Ask AI players from a saved game for lessons, and record them in the log. */
+  async extractMemories(body: Record<string, unknown>) {
+    const { result, file } = await this.readLog(body.file);
+    if (this.extracting.has(file)) throw new HttpError(409, "Lessons are already being written for that game.");
+    const players = Array.isArray(body.players) ? body.players.filter((x): x is string => typeof x === "string").slice(0, 50) : undefined;
+    const writers = this.writers(body);
+    const reg = this.registry();
+    this.extracting.add(file);
+    try {
+      const reflections = await reflectOnReplay(result, this.memories, (label) => agentFromLabel(reg, label), {
+        source: file,
+        ...(players?.length ? { players } : { writers }),
+      }).catch((e) => {
+        throw new HttpError(400, e instanceof Error ? e.message : String(e));
+      });
+      if (reflections.length) await Bun.write(`${this.outDir}/${file}`, JSON.stringify(result, null, 2));
+      return { ok: true, reflections, count: this.memories.size };
+    } finally {
+      this.extracting.delete(file);
+    }
   }
 
   async listGames() {
@@ -376,6 +430,10 @@ export class AppServer {
             if (typeof body.id !== "string" || !(await this.memories.remove(body.id))) throw new HttpError(404, "No such memory.");
             return json({ ok: true, count: this.memories.size });
           }
+          case "GET /api/admin/memories/seats":
+            return json(await this.replaySeats(url.searchParams.get("file")));
+          case "POST /api/admin/memories/extract":
+            return json(await this.extractMemories(body));
           case "POST /api/admin/memories/clear":
             return json({ ok: true, deleted: await this.memories.clear() });
         }

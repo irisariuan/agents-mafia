@@ -137,17 +137,22 @@ There is no account system: a seat is held by a random token. Rooms live in memo
 
 ## Experience memories
 
-When a game with AI players ends, three of them write a short note of lessons for future games: the winners' MVP (a surviving AI player on the winning side, or any AI player on that side if none survived; skipped on a draw) and two other AI players picked at random. Names and seat ids from that game are removed, and the notes go to `memories.local.json` (change it with `--memory-file`).
+When a game with AI players ends, some of them write a short note of lessons for future games. How many is up to you, from nobody to every AI player (default 3). The first is the winners' MVP (a surviving AI player on the winning side, or any AI player on that side if none survived); the rest are picked at random. On a draw all are random. Names and seat ids from that game are removed, and the notes go to `memories.local.json` (change it with `--memory-file`). The prompt asks for lessons and tips, never for reasoning.
 
 At the start of a game you can hand saved lessons to some AI players. They are chosen at random, each gets a random set of lessons, and the lessons go into that player's private instructions only, marked as advice from other games.
 
+You can also write lessons from a game that already finished. Each chosen AI player's original model is asked, seeing only the events that player could see, their own notebook and the final result. New lessons are added to the game log's `reflections`, and a seat that already wrote a lesson for that game (in the log or in the memory file) is never asked again.
+
 ```sh
 bun run werewolf play --memories 4 --memories-each 3   # 4 random AI players get 3 lessons each
-bun run werewolf play --no-reflect                     # don't write lessons after this game
+bun run werewolf play --memory-writers all             # every AI player writes a lesson (0 for none; --no-reflect = 0)
+bun run werewolf reflect games/game-....json           # list a saved game's seats and who can be asked
+bun run werewolf reflect games/game-....json --memory-writers 2   # the MVP and one random AI player
+bun run werewolf reflect games/game-....json --player P3 --player P5
 bun run werewolf memories                              # list them (--clear, --delete <id>, --json)
 ```
 
-In the web app, the same settings are under "Experience memories" in Game setup, and the Memories section lists every lesson with buttons to delete one or clear them all.
+In the web app, the same settings are under "Experience memories" in Game setup, and a room's host can change who writes lessons in the room settings. The Memories section lists every lesson with buttons to delete one or clear them all, and has "Write lessons from a finished game", where you pick a saved game and either a number of AI players or specific ones.
 
 ## When a model request fails
 
