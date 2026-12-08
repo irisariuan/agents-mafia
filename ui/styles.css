@@ -89,6 +89,18 @@
   .field-inline { @apply flex flex-row items-center gap-2 my-3; }
   .tag { @apply text-xs px-1.5 py-px rounded mr-2 border border-current align-[1px]; }
   .log { @apply max-h-[65vh] overflow-auto; }
+  /* Long tables of players scroll inside their panel instead of stretching the page. */
+  .players-list { @apply max-h-[min(55vh,32rem)] overflow-auto overscroll-contain; }
+  /* Who is speaking now: held at the bottom of the log over the lines behind it, blurred. It is the
+     log's last child, so it takes space only while someone speaks and never hides the newest line. */
+  .log-live { @apply sticky bottom-0 z-10 bg-panel max-h-[40vh] overflow-auto; }
+  .log-live:empty { display: none; }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .log-live { background: color-mix(in srgb, var(--panel) 78%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .log-live { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
   .ev { @apply py-2 border-b border-dashed border-line whitespace-pre-wrap; }
   .ev-phase { @apply text-accent font-semibold border-b-0 pt-4 pb-1; }
   .ev-streaming { @apply border-b-0 border-l-3 border-l-accent pl-3 mt-2; }
@@ -119,21 +131,19 @@
   }
   .chip:hover { @apply border-accent; }
   .chip-sub { @apply text-muted text-[.85em]; }
-  /* The seat id and role, folded away until the chip is hovered, focused, tapped or selected.
-     Animating the grid track from 0fr to 1fr gives a smooth width change without measuring text. */
-  .chip-more {
-    display: inline-grid;
-    grid-template-columns: 0fr;
-    opacity: 0;
-    transition: grid-template-columns 200ms ease-out, opacity 160ms ease-out;
+  /* A title chip's seat id and role, in line. */
+  .chip-more { white-space: nowrap; }
+  /* Other chips show them in a small card floating by the chip (on hover, keyboard focus or a tap),
+     so the chip never changes size inside running text. */
+  .chip-tip {
+    @apply fixed z-50 flex flex-col gap-0.5 rounded-md border border-edge bg-panel px-2.5 py-1.5 text-sm text-text shadow-lg;
+    pointer-events: none; white-space: nowrap;
+    opacity: 0; transform: translateY(-2px);
+    transition: opacity 140ms ease-out, transform 140ms ease-out;
   }
-  .chip-more-in { min-width: 0; overflow: hidden; white-space: nowrap; }
-  .chip:focus-visible .chip-more,
-  .chip[data-open] .chip-more { grid-template-columns: 1fr; opacity: 1; }
-  /* Only real hovering: on touch screens a tap would expand the chip under the finger before the click lands. */
-  @media (hover: hover) {
-    .chip:hover .chip-more { grid-template-columns: 1fr; opacity: 1; }
-  }
+  .chip-tip[data-ready] { opacity: 1; transform: none; }
+  .chip-tip .chip-sub { @apply text-[1em]; }
+  .chip-tip-hint { @apply text-muted text-xs; }
   .chip[data-open] { @apply bg-sel; }
   /* A player who is out: a red cross over their icon (the words "dead" are in the chip's text for screen readers). */
   .chip-mark { position: relative; display: inline-flex; }
@@ -151,7 +161,6 @@
   /* Title variant: the speaker's chip heading a speech. */
   .chip-title { @apply text-[1em] font-semibold px-2.5 py-0.5 leading-normal; }
   /* A title chip always shows the seat id and role (when roles may be shown); no hover needed. */
-  .chip-title .chip-more { grid-template-columns: 1fr; opacity: 1; transition: none; }
   .chip-team:hover { border-color: var(--wolf); }
   .chip.wolf .chip-role { @apply text-wolf; }
   .hl { @apply rounded outline-2 outline-accent outline-offset-2; }

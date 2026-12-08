@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { GameEvent } from "../../src/engine/types.ts";
 import { langTag, roleName, setLang, t, UI_LANGS, useLang } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
@@ -138,19 +139,49 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const ctx = useContext(MentionContext);
   const lang = langTag(useLang());
   const priv = variant === "private";
+  const title = variant === "title";
   const [tapped, setTapped] = useState(false);
+  const [tip, setTip] = useState<DOMRect | null>(null);
+  const ref = useRef<HTMLButtonElement>(null);
   const pointer = useRef("");
   const showRole = ctx.showRoles && p.role;
-  const open = tapped || (!!ctx.activeId && ctx.activeId === p.id);
+  const active = !!ctx.activeId && ctx.activeId === p.id;
   const asOf = useContext(DeadAsOf);
   const known = ctx.players.find((x) => x.id === p.id);
   const dead = asOf ? asOf.has(p.id) : (p.alive ?? known?.alive) === false;
+  const show = () => ref.current && setTip(ref.current.getBoundingClientRect());
+  const hide = () => {
+    setTip(null);
+    setTapped(false);
+  };
+  // The floating details follow nothing: they close when the page or the log scrolls, or on Escape.
+  useEffect(() => {
+    if (!tip) return;
+    const close = () => hide();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && hide();
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [tip]);
+  const details = (
+    <>
+      {you ? <>{p.name} </> : null}
+      <span className="chip-sub">{p.id}</span>
+      {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
+    </>
+  );
   return (
     <button
+      ref={ref}
       type="button"
-      className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${variant === "title" ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
+      className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${title ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
       style={pcStyle(p.id)}
-      data-open={open || undefined}
+      data-open={tapped || active || undefined}
       // The private variant marks a log line only this player sees; its name says so in words.
       aria-label={
         priv
@@ -159,12 +190,22 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
             : t("privateFor", { who: `${p.name}, ${p.id}${showRole ? `, ${roleName(p.role!)}` : ""}${dead ? `, ${t("dead")}` : ""}` })
           : undefined
       }
-      title={t(ctx.chipHint ?? "chipShow", { name: p.name })}
+      title={title ? t(ctx.chipHint ?? "chipShow", { name: p.name }) : undefined}
       lang={lang}
       onPointerDown={(e) => (pointer.current = e.pointerType)}
+      onPointerEnter={(e) => !title && e.pointerType === "mouse" && show()}
+      onPointerLeave={(e) => !title && e.pointerType === "mouse" && !tapped && setTip(null)}
+      onFocus={(e) => !title && e.currentTarget.matches(":focus-visible") && show()}
+      onBlur={() => !title && hide()}
       onClick={() => {
         // Touch screens can't hover, so a tap shows the details (and a second tap hides them).
-        if (pointer.current === "touch") setTapped((x) => !x);
+        if (pointer.current === "touch" && !title) {
+          if (tapped) hide();
+          else {
+            setTapped(true);
+            show();
+          }
+        }
         pointer.current = "";
         ctx.onPick?.(p.id);
       }}
@@ -184,16 +225,35 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       </span>
       {you ? t("you") : p.name}
       {p.sheriff ? <Badge /> : null}
-      <span className="chip-more">
-        <span className="chip-more-in">
-          {"\u00a0"}
-          {you ? <>{p.name} </> : null}
-          <span className="chip-sub">{p.id}</span>
-          {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
-        </span>
-      </span>
+      {/* A title chip shows its details in line. Other chips sit inside running text, where growing
+          could push them onto the next line and away from the pointer, so theirs float above the text. */}
+      {title ? <span className="chip-more">{"\u00a0"}{details}</span> : <span className="sr-only"> {details}</span>}
       {dead ? <span className="sr-only">, {t("dead")}</span> : null}
+      {tip && !title ? <ChipTip at={tip} lang={lang} hint={t(ctx.chipHint ?? "chipShow", { name: p.name })}>{details}</ChipTip> : null}
     </button>
+  );
+}
+
+/** The floating card with a chip's seat id and role. For sighted users only: the chip's own text has the same words. */
+function ChipTip({ at, lang, hint, children }: { at: DOMRect; lang: string; hint: string; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const left = Math.max(8, Math.min(at.left, window.innerWidth - w - 8));
+    // Below the chip, or above it when there is no room below.
+    const top = at.bottom + 6 + h > window.innerHeight - 8 ? Math.max(8, at.top - 6 - h) : at.bottom + 6;
+    setPos({ left, top });
+  }, [at]);
+  return createPortal(
+    <span ref={ref} className="chip-tip" aria-hidden="true" lang={lang} data-ready={pos ? "" : undefined} style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
+      <span>{children}</span>
+      <span className="chip-tip-hint">{hint}</span>
+    </span>,
+    document.body,
   );
 }
 
@@ -391,6 +451,7 @@ export function LogBox({
   count,
   className = "log",
   follow = true,
+  live,
 }: {
   id?: string;
   lang?: string;
@@ -399,28 +460,34 @@ export function LogBox({
   className?: string;
   /** Start at the end and follow new lines (live), or start at the top (replays). */
   follow?: boolean;
+  /** Speeches being written now. Held at the bottom of the log; kept out of the log region so screen readers don't read every word as it arrives. */
+  live?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(follow);
+  // New lines, and speeches growing at the bottom, keep a reader who was at the end there.
   useEffect(() => {
     const el = ref.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [count]);
+  });
   return (
     <div
       ref={ref}
-      id={id}
       className={className}
-      role="log"
+      role="region"
       tabIndex={0}
       aria-labelledby={`${id}Title`}
       lang={lang || undefined}
+      data-count={count}
       onScroll={(e) => {
         const el = e.currentTarget;
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
       }}
     >
-      {children}
+      <div id={id} role="log" aria-labelledby={`${id}Title`}>
+        {children}
+      </div>
+      {live ? <div className="log-live">{live}</div> : null}
     </div>
   );
 }

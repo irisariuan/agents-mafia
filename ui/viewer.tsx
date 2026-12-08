@@ -262,7 +262,7 @@ function Replay(props: {
           <h2 id="rolesTitle" className="panel-title">
             {t("roles")}
           </h2>
-          <ul className="m-0 list-none p-0">
+          <ul className="players-list m-0 list-none p-0" tabIndex={0} aria-labelledby="rolesTitle">
             {players.map((p) => {
               const u = result.brains[p.id] ? sumUsage(result.brains[p.id]!.entries) : { in: 0, out: 0 };
               const st = result.sayTokens;
@@ -301,12 +301,11 @@ function Replay(props: {
         <h2 id="logTitle" className="panel-title">
           {t("log")}
         </h2>
-        <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live}>
+        <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live} live={live && shown.length ? <StreamLines lines={shown} lang={gl} /> : null}>
           {events.map((e) => (
             <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} />
           ))}
         </LogBox>
-        {live ? <StreamLines lines={shown} lang={gl} /> : null}
       </section>
       <BrainPanel brainOf={brainOf}>
         {brain && bp ? (
