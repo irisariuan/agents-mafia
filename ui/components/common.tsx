@@ -185,6 +185,8 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const title = variant === "title";
   const [tapped, setTapped] = useState(false);
   const [tip, setTip] = useState<DOMRect | null>(null);
+  /** Details grown in line (when they fit on the chip's line). */
+  const [grown, setGrown] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const pointer = useRef("");
   const showRole = ctx.showRoles && p.role;
@@ -192,9 +194,20 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const asOf = useContext(DeadAsOf);
   const known = ctx.players.find((x) => x.id === p.id);
   const dead = asOf ? asOf.has(p.id) : (p.alive ?? known?.alive) === false;
-  const show = () => ref.current && setTip(ref.current.getBoundingClientRect());
+  // Grow the chip in line when its details fit on the rest of its line. When they don't, growing
+  // would push the chip onto the next line, away from the pointer, and it would flicker back and
+  // forth; then the details float in a small card instead.
+  const show = () => {
+    const el = ref.current;
+    if (!el) return;
+    const extra = (el.querySelector(".chip-more-in") as HTMLElement | null)?.scrollWidth ?? 0;
+    const rect = el.getBoundingClientRect();
+    if (grown || rect.right + extra <= lineRight(el) - 1) setGrown(true);
+    else setTip(rect);
+  };
   const hide = () => {
     setTip(null);
+    setGrown(false);
     setTapped(false);
   };
   // The floating details follow nothing: they close when the page or the log scrolls, or on Escape.
@@ -225,6 +238,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${title ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
       style={pcStyle(p.id)}
       data-open={tapped || active || undefined}
+      data-grow={grown || active || undefined}
       // The private variant marks a log line only this player sees; its name says so in words.
       aria-label={
         priv
@@ -237,7 +251,11 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       lang={lang}
       onPointerDown={(e) => (pointer.current = e.pointerType)}
       onPointerEnter={(e) => !title && e.pointerType === "mouse" && show()}
-      onPointerLeave={(e) => !title && e.pointerType === "mouse" && !tapped && setTip(null)}
+      onPointerLeave={(e) => {
+        if (title || e.pointerType !== "mouse" || tapped) return;
+        setTip(null);
+        setGrown(false);
+      }}
       onFocus={(e) => !title && e.currentTarget.matches(":focus-visible") && show()}
       onBlur={() => !title && hide()}
       onClick={() => {
@@ -282,11 +300,25 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       ) : null}
       {/* A title chip shows its details in line. Other chips sit inside running text, where growing
           could push them onto the next line and away from the pointer, so theirs float above the text. */}
-      {title ? <span className="chip-more">{"\u00a0"}{details}</span> : <span className="sr-only"> {details}</span>}
+      <span className="chip-more">
+        <span className="chip-more-in">
+          {"\u00a0"}
+          {details}
+        </span>
+      </span>
       {dead ? <span className="sr-only">, {t("dead")}</span> : null}
       {tip && !title ? <ChipTip at={tip} lang={lang} hint={t(ctx.chipHint ?? "chipShow", { name: p.name })}>{details}</ChipTip> : null}
     </button>
   );
+}
+
+/** Where the line a chip sits on ends: the right edge of its nearest block container's content. */
+function lineRight(el: HTMLElement): number {
+  let box = el.parentElement;
+  while (box && /^(inline|contents)/.test(getComputedStyle(box).display)) box = box.parentElement;
+  if (!box) return window.innerWidth;
+  const cs = getComputedStyle(box);
+  return box.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
 }
 
 /** The floating card with a chip's seat id and role. For sighted users only: the chip's own text has the same words. */

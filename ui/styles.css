@@ -133,10 +133,20 @@
   }
   .chip:hover { @apply border-accent; }
   .chip-sub { @apply text-muted text-[.85em]; }
-  /* A title chip's seat id and role, in line. */
-  .chip-more { white-space: nowrap; }
-  /* Other chips show them in a small card floating by the chip (on hover, keyboard focus or a tap),
-     so the chip never changes size inside running text. */
+  /* The seat id and role, folded away until the chip is hovered, focused, tapped or selected; a title
+     chip always shows them. Animating the grid track from 0fr to 1fr gives a smooth width change
+     without measuring text. The chip grows only when its details fit on its line (see Chip). */
+  .chip-more {
+    display: inline-grid;
+    grid-template-columns: 0fr;
+    opacity: 0;
+    transition: grid-template-columns 200ms ease-out, opacity 160ms ease-out;
+  }
+  .chip-more-in { min-width: 0; overflow: hidden; white-space: nowrap; }
+  .chip[data-grow] .chip-more,
+  .chip-title .chip-more { grid-template-columns: 1fr; opacity: 1; }
+  .chip-title .chip-more { transition: none; }
+  /* When the details don't fit on the chip's line, they show in a small card floating by the chip instead. */
   .chip-tip {
     @apply fixed z-50 flex flex-col gap-0.5 rounded-md border border-edge bg-panel px-2.5 py-1.5 text-sm text-text shadow-lg;
     pointer-events: none; white-space: nowrap;
