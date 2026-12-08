@@ -88,4 +88,64 @@ describe("follow-up speaking rounds", () => {
     const reqs = agents[3]!.views.filter((x) => x.req.kind === "raise_hand").map((x) => x.req.tokensLeft);
     expect(reqs).toEqual([2, 1]);
   });
+
+  test("an interrupter pays 2 tokens and speaks before everyone else who asked", async () => {
+    // P5 interrupts; everyone else just raises a hand.
+    const move = (v: PlayerView, r: DecisionRequest): Decision =>
+      r.kind === "raise_hand" ? { raiseHand: true, interrupt: v.me.id === "P5" } : alwaysRaise(v, r);
+    const { agents, run: p } = run({ sayTokens: 3, maxDays: 1 }, move);
+    const r = await p;
+    const first = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
+    expect(first.data?.interrupters).toEqual(["P5"]);
+    expect((first.data?.ids as string[])[0]).toBe("P5");
+    expect(first.text).toContain("Interrupting");
+    // The speech right after the hands note is P5's.
+    expect(r.events.find((e) => e.type === "speech" && e.seq > first.seq)!.actor).toBe("P5");
+    // P5 started with 3, interrupt costs 2: next round they have 1 left and can no longer interrupt.
+    const p5 = agents[4]!.views.filter((x) => x.req.kind === "raise_hand" && x.req.promptKey === "prompt_raise_hand_day").map((x) => x.req);
+    expect(p5.map((q) => q.tokensLeft)).toEqual([3, 1]);
+    expect(p5.map((q) => q.interruptCost)).toEqual([2, undefined]);
+    // Everyone else paid 1 per speech: 3, 2, 1.
+    const p4 = agents[3]!.views.filter((x) => x.req.kind === "raise_hand" && x.req.promptKey === "prompt_raise_hand_day").map((x) => x.req.tokensLeft);
+    expect(p4).toEqual([3, 2, 1]);
+  });
+
+  test("several interrupters go in seat order; an interrupt without enough tokens is a normal turn", async () => {
+    const move = (v: PlayerView, r: DecisionRequest): Decision =>
+      r.kind === "raise_hand" ? { raiseHand: true, interrupt: true } : alwaysRaise(v, r);
+    const { run: p } = run({ sayTokens: 1, maxDays: 1 }, move);
+    const r = await p;
+    const first = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
+    // With 1 token nobody can afford an interrupt, so nobody is offered one.
+    expect(first.data?.interrupters).toEqual([]);
+    const { run: p2 } = run({ sayTokens: 2, maxDays: 1 }, (v, q) => (q.kind === "raise_hand" ? { raiseHand: true, interrupt: ["P6", "P4"].includes(v.me.id) } : alwaysRaise(v, q)));
+    const r2 = await p2;
+    const h = r2.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
+    const seatOrder = (h.data?.ids as string[]).filter((id) => ["P4", "P6"].includes(id));
+    expect(h.data?.interrupters).toEqual(seatOrder);
+    expect((h.data?.ids as string[]).slice(0, 2)).toEqual(seatOrder);
+  });
+
+  test("no interrupts without a token limit or with interruptCost 0", async () => {
+    for (const rules of [{ sayTokens: 0, maxFollowUpRounds: 2 }, { sayTokens: 3, interruptCost: 0 }]) {
+      const move = (v: PlayerView, r: DecisionRequest): Decision => (r.kind === "raise_hand" ? { raiseHand: true, interrupt: true } : alwaysRaise(v, r));
+      const { agents, run: p } = run({ ...rules, maxDays: 1 }, move);
+      const r = await p;
+      expect(agents.every((a) => a.views.every((x) => x.req.interruptCost === undefined))).toBe(true);
+      expect(r.events.filter((e) => e.type === "hands_raised").every((e) => (e.data?.interrupters as string[]).length === 0)).toBe(true);
+    }
+  });
+});
+
+describe("interrupt in the agent reply", () => {
+  test("the schema asks for interrupt only when the player can afford one, and the reply is parsed", async () => {
+    const { decisionSchema } = await import("../src/agents/prompts.ts");
+    const { toDecision } = await import("../src/agents/llm.ts");
+    const base: DecisionRequest = { kind: "raise_hand", day: 1, prompt: "" };
+    expect((decisionSchema(base) as any).properties.interrupt).toBeUndefined();
+    const req = { ...base, interruptCost: 2 };
+    expect((decisionSchema(req) as any).required).toContain("interrupt");
+    expect(toDecision({ raise_hand: true, interrupt: true }, req).interrupt).toBe(true);
+    expect(toDecision({ raise_hand: true, interrupt: true }, base).interrupt).toBeUndefined();
+  });
 });

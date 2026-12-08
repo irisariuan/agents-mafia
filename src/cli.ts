@@ -224,7 +224,7 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
     turnSeconds,
     autoStart: args.has("auto-start"),
   });
-  Bun.serve({ hostname, port, fetch: (req) => server.handle(req) });
+  Bun.serve({ hostname, port, idleTimeout: 0, fetch: (req) => server.handle(req) });
   const base = (publicUrl ?? lan[0] ?? `http://localhost:${port}`).replace(/\/+$/, "");
   console.log(`${COLORS.bold}Werewolf rooms on ${base}/${COLORS.reset}`);
   console.log(`Room ${room.code}: ${room.totalSeats} seats, ${room.settings.humanSeats} open to people, language ${room.settings.language}.`);
@@ -242,7 +242,7 @@ async function cmdUi(args: ReturnType<typeof parseArgs>) {
   const { port, hostname, lan, publicUrl } = listenOptions(args);
   const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", publicUrl, lanUrls: lan });
   await app.load();
-  Bun.serve({ hostname, port, fetch: (req) => app.handle(req) });
+  Bun.serve({ hostname, port, idleTimeout: 0, fetch: (req) => app.handle(req) });
   console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
   console.log(`Open that link to set up and run games. Keep it private: it can start games with your API keys.`);
   console.log(`Each game gets its own room with an invite link; players on other machines open it to join.`);

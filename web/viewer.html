@@ -112,7 +112,7 @@ function render(force) {
       <section class="panel"><h2><label for="seeAs">${t("seeAs")}</label></h2><select id="seeAs">${opts}</select></section>
       <section class="panel" aria-labelledby="rolesTitle"><h2 id="rolesTitle">${t("roles")}</h2><ul class="players">${players}</ul></section>
     </div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div></section>
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div><div id="streams" class="streams"${gl}></div></section>
     <section class="panel brain" aria-labelledby="brainTitle">${brainHtml}</section>`);
   if (changed && live && atEnd) { const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight; }
   else if (changed && oldLog) { const log = document.getElementById("log"); if (log && !atEnd) log.scrollTop = oldLog.scrollTop; }
@@ -121,6 +121,7 @@ function render(force) {
     if (fresh.length) announce(fresh.slice(-3).map((e) => e.text).join(" "));
   }
   seenEvents = result.events.length;
+  if (live) updateStreams();
   document.getElementById("seeAs").onchange = (e) => { seeAs = e.target.value; if (seeAs !== "all" && seeAs !== "public") brainOf = seeAs; render(); };
   document.querySelectorAll(".seat-btn").forEach((b) => (b.onclick = () => { brainOf = b.dataset.id; render(); }));
 }
@@ -132,18 +133,33 @@ async function fetchJson(url) {
   return data;
 }
 
+// Live: the server pushes a snapshot when something changes, and speeches as they are written.
+const speeches = speechTracker();
+function onLive(d) {
+  if (d.error && !d.status) return showError(d.error);
+  status = d.status;
+  speeches.dropDone();
+  if (d.result) load(d.result); else render();
+}
+// The admin can watch any of their rooms; without ?room= it is the one they last looked at.
+function roomQuery(sep) { const r = params.get("room"); return r ? sep + "room=" + encodeURIComponent(r) : ""; }
 async function pollLive() {
-  try {
-    const room = params.get("room");
-    const d = await fetchJson("/api/admin/live" + (room ? "?room=" + encodeURIComponent(room) : ""));
-    status = d.status;
-    if (d.result) load(d.result); else render();
-    if (d.status !== "over") setTimeout(pollLive, 2000);
-  } catch (e) { showError(e.message); }
+  try { onLive(await fetchJson("/api/admin/live" + roomQuery("?"))); } catch (e) { showError(e.message); }
+}
+function updateStreams() {
+  const el = document.getElementById("streams");
+  if (!el) return;
+  // Show a speech in progress only to the view that would see the finished speech.
+  const p = result && result.players.find((x) => x.id === seeAs);
+  el.innerHTML = speeches.html((s) => seeAs === "all" || s.channel === "public" || (p && p.team === "wolves"));
 }
 
 const fromSession = localStorage.getItem("werewolf.lastResult");
-if (live) pollLive();
+if (live) liveConnect(adminKey ? "/api/admin/live/stream?admin=" + encodeURIComponent(adminKey) + roomQuery("&") : null, {
+  state: onLive,
+  speech: (s) => { speeches.update(s); updateStreams(); },
+  poll: pollLive,
+});
 else if (params.get("file")) fetchJson("/api/games/" + encodeURIComponent(params.get("file"))).then(load).catch((e) => showError(e.message));
 else if (params.get("log")) fetch(params.get("log")).then((r) => r.json()).then(load).catch((e) => showError(e.message));
 else if (fromSession) load(JSON.parse(fromSession));

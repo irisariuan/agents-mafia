@@ -32,7 +32,7 @@
 </head>
 <body>
 <a class="skip" href="#app" id="skipLink">Skip to main content</a>
-<header><h1 id="title">Werewolf</h1><label id="langLabel"></label></header>
+<header><h1 id="title">Werewolf</h1><span id="conn" class="conn" role="status"></span><label id="langLabel"></label></header>
 <main id="app" tabindex="-1"></main>
 <script>
 document.getElementById("base").textContent = BASE_CSS;
@@ -87,6 +87,19 @@ async function api(path, body) {
 }
 const roomApi = (sub = "") => `/api/rooms/${encodeURIComponent(code)}${sub ? "/" + sub : ""}`;
 
+// Live updates: the server pushes a new snapshot whenever something changes, and speeches as they are written.
+// Polling is only a fallback for when the stream can't be opened.
+const speeches = speechTracker();
+// The stream is read with fetch so the player token and host key stay in headers, out of URLs.
+function streamTarget() {
+  if (!code) return null;
+  const headers = {};
+  if (auth.token) headers["x-player-token"] = auth.token;
+  if (auth.hostKey) headers["x-host-key"] = auth.hostKey;
+  if (spectate) headers["x-spectator-id"] = spectatorId;
+  return { url: roomApi("stream") + (spectate ? "?spectate" : ""), headers };
+}
+
 async function poll() {
   try {
     if (!server) server = await api("/api/server");
@@ -100,9 +113,37 @@ async function poll() {
       // Removed from the room, or the server restarted: forget the old seat.
       delete auth.token; saveAuth(code, auth);
       errorMsg = t("removedFromRoom");
+      if (live) live.reconnect(streamTarget());
     } else if (e.status === 404 && code) { state = { status: "missing" }; errorMsg = e.message; }
     else errorMsg = e.message;
   }
+  apply();
+}
+
+function onSnapshot(data) {
+  // A snapshot always has a status; one without is the server refusing the stream.
+  if (data.error && !data.status) { errorMsg = data.error; return apply(); }
+  state = data;
+  if (errorMsg) errorMsg = "";
+  speeches.dropDone();
+  updateStreams();
+  apply();
+}
+
+function updateStreams() {
+  const el = document.getElementById("streams");
+  if (el) el.innerHTML = speeches.html();
+}
+
+function setConn(on) {
+  const el = document.getElementById("conn");
+  const text = on ? t("connLive") : t("connRetry");
+  if (el.textContent === text) return;
+  el.className = "conn" + (on ? " on" : "");
+  el.textContent = text;
+}
+
+function apply() {
   const turnId = state && state.turn ? state.turn.id : null;
   announceChanges();
   if (typing() && turnId === lastTurnId && state && state.status !== "over") return;
@@ -146,6 +187,11 @@ function playerName(view, id) {
 }
 
 function render() {
+  renderPage();
+  updateStreams();
+}
+
+function renderPage() {
   document.title = code ? `${t("title")} · ${code}` : t("title");
   document.getElementById("title").textContent = t("title");
   document.getElementById("skipLink").textContent = t("skip");
@@ -290,7 +336,7 @@ function bindJoin() {
     try {
       const seat = document.getElementById("seatPick").value;
       const r = await api(roomApi("join"), { name: document.getElementById("name").value, seat: seat ? Number(seat) : null });
-      auth.token = r.token; saveAuth(code, auth); errorMsg = ""; poll();
+      auth.token = r.token; saveAuth(code, auth); errorMsg = ""; live.reconnect(streamTarget());
     } catch (ex) { errorMsg = ex.message; render(); }
   };
 }
@@ -327,7 +373,7 @@ function bindLobby() {
     catch (ex) { errorMsg = ex.message; render(); }
   };
   document.getElementById("leaveRoom").onclick = async () => {
-    try { await api(roomApi("leave"), {}); delete auth.token; saveAuth(code, auth); announce(t("leftRoom")); poll(); }
+    try { await api(roomApi("leave"), {}); delete auth.token; saveAuth(code, auth); announce(t("leftRoom")); live.reconnect(streamTarget()); }
     catch (ex) { errorMsg = ex.message; render(); }
   };
 }
@@ -406,7 +452,7 @@ function renderGame() {
     </div>
     <div class="side">
       ${renderTurn()}
-      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v)}</div></section>
+      <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(v.events, v)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section>
     </div>
   </div>`;
 }
@@ -421,8 +467,9 @@ function renderTurn() {
   if (["speak", "last_words", "wolf_chat"].includes(r.kind)) {
     body = `<textarea id="speech" aria-labelledby="turnPrompt" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech" data-key="send">${t("send")}</button></div>`;
   } else if (r.kind === "raise_hand") {
-    body = `<p>${t("raiseHandHelp")}${r.tokensLeft != null ? " " + esc(t("tokensLeft", { n: r.tokensLeft })) : ""}</p><div class="choices">
+    body = `<p>${t("raiseHandHelp")}${r.tokensLeft != null ? " " + esc(t("tokensLeft", { n: r.tokensLeft })) : ""}${r.interruptCost ? " " + esc(t("interruptHelp", { n: r.interruptCost })) : ""}</p><div class="choices">
       <button class="primary" data-act="hand" data-raise="true" data-key="hand-yes">${t("raiseHand")}</button>
+      ${r.interruptCost ? `<button data-act="hand" data-raise="true" data-interrupt="true" data-key="hand-interrupt">${t("interrupt")}</button>` : ""}
       <button data-act="hand" data-raise="false" data-key="hand-no">${t("passTurn")}</button></div>`;
   } else if (r.kind === "witch_act") {
     const w = r.witch;
@@ -448,7 +495,7 @@ function bindGame(changed) {
       let decision = { notes };
       if (act === "speech") decision.speech = document.getElementById("speech").value;
       if (act === "target") decision.target = b.dataset.target;
-      if (act === "hand") decision.raise_hand = b.dataset.raise === "true";
+      if (act === "hand") { decision.raise_hand = b.dataset.raise === "true"; if (b.dataset.interrupt === "true") decision.interrupt = true; }
       if (act === "save") decision.action = "save";
       if (act === "poison") { decision.action = "poison"; decision.target = b.dataset.target; }
       if (act === "nothing") decision.action = "none";
@@ -474,15 +521,24 @@ function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
   const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [])}</div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [])}</div><div id="streams" class="streams"${gameLangAttr()}></div></section></div>`;
 }
 
 function typing() {
   const a = document.activeElement;
   return a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT" || a.tagName === "SELECT");
 }
-// Poll on a timer. While the person is typing, keep the page still unless a new turn arrives.
-setInterval(poll, 1500);
+// Live updates in a room; the start page just loads once. While the person is typing, the page stays still unless a new turn arrives.
+let live = null;
+if (code) {
+  poll();
+  live = liveConnect(streamTarget(), {
+    state: onSnapshot,
+    speech: (s) => { speeches.update(s); updateStreams(); },
+    poll,
+    status: setConn,
+  });
+} else poll();
 function tickTimer() {
   const timer = document.getElementById("timer");
   if (timer && state && state.turn && state.turn.deadline) {
@@ -493,7 +549,6 @@ function tickTimer() {
   }
 }
 setInterval(tickTimer, 1000);
-poll();
 </script>
 </body>
 </html>

@@ -290,7 +290,9 @@ export class AppServer {
     const path = url.pathname;
     try {
       if (path.startsWith("/api/admin/") || path.startsWith("/api/games")) {
-        if (req.headers.get("x-admin-key") !== this.adminKey) throw new HttpError(403, "This needs the admin link printed when the app started.");
+        // EventSource can't send headers, so the live stream takes the key as ?admin= instead.
+        const key = req.headers.get("x-admin-key") ?? (path === "/api/admin/live/stream" ? url.searchParams.get("admin") : null);
+        if (key !== this.adminKey) throw new HttpError(403, "This needs the admin link printed when the app started.");
         const body = req.method === "POST" ? ((await req.json().catch(() => ({}))) as Record<string, unknown>) : {};
         if (req.method === "GET" && path.startsWith("/api/games/")) {
           const file = decodeURIComponent(path.slice("/api/games/".length));
@@ -333,6 +335,11 @@ export class AppServer {
             if (!room) throw new HttpError(409, "No game to stop.");
             room.stop();
             return json({ ok: true, game: this.summary(room) });
+          }
+          case "GET /api/admin/live/stream": {
+            const room = this.room(url.searchParams.get("room"));
+            if (!room) throw new HttpError(409, "No game has been set up yet.");
+            return room.stream({ kind: "moderator" }, req.signal);
           }
           case "GET /api/admin/live": {
             const room = this.room(url.searchParams.get("room"));

@@ -77,6 +77,22 @@ export class AnthropicProvider implements LLMProvider {
     return this.models.get(model);
   }
 
+  private plain(params: Anthropic.MessageCreateParamsNonStreaming, onText?: (chunk: string) => void) {
+    return onText ? this.streamed(this.client.messages.stream(params), onText) : this.client.messages.create(params);
+  }
+
+  /** Forward text deltas as they arrive, then return the whole message like create() would. */
+  private async streamed<M>(stream: { on(event: "text", cb: (delta: string) => void): unknown; finalMessage(): Promise<M> }, onText: (chunk: string) => void): Promise<M> {
+    stream.on("text", (delta) => {
+      try {
+        onText(delta);
+      } catch {
+        // A listener error must not break the call.
+      }
+    });
+    return stream.finalMessage();
+  }
+
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     const info = await this.info(req.model);
     const caps = info?.capabilities;
@@ -103,19 +119,18 @@ export class AnthropicProvider implements LLMProvider {
       if (this.useServerFallback(req.model)) {
         // On a policy decline the API re-runs the request on a fallback model inside the same call.
         try {
-          response = (await this.client.beta.messages.create({
-            ...params,
-            betas: ["server-side-fallback-2026-07-01"],
-            fallbacks: "default",
-          })) as unknown as typeof response;
+          const betaParams = { ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
+          response = (req.onText
+            ? await this.streamed(this.client.beta.messages.stream(betaParams as any), req.onText)
+            : await this.client.beta.messages.create(betaParams as any)) as unknown as typeof response;
         } catch (e) {
           if (!(e instanceof Anthropic.BadRequestError)) throw e;
           // This model or account doesn't take server-side fallbacks: remember and send a plain request.
           this.noServerFallback.add(req.model);
-          response = (await this.client.messages.create(params)) as unknown as typeof response;
+          response = (await this.plain(params, req.onText)) as unknown as typeof response;
         }
       } else {
-        response = (await this.client.messages.create(params)) as unknown as typeof response;
+        response = (await this.plain(params, req.onText)) as unknown as typeof response;
       }
       if (response.stop_reason === "refusal") throw new RefusalError(response.stop_details?.category ?? null);
       let text = "";

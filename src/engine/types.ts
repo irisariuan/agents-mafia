@@ -47,6 +47,8 @@ export interface Rules {
   sayTokens: number;
   /** Safety cap on follow-up rounds per conversation. */
   maxFollowUpRounds: number;
+  /** Say tokens an interrupt costs (speak before everyone else who asked). 0 = no interrupts. Needs sayTokens > 0. */
+  interruptCost: number;
   /** Max characters per speech; longer speeches are cut. */
   maxSpeechChars: number;
   /** Game is a draw after this many days. */
@@ -147,6 +149,8 @@ export interface DecisionRequest {
   allowNone?: boolean;
   /** Follow-up speeches this player has left in this conversation; null = no limit. */
   tokensLeft?: number | null;
+  /** Say tokens an interrupt would cost, when this player can afford one; otherwise absent. */
+  interruptCost?: number;
   /** Extra fields for the witch. */
   witch?: {
     victim: PlayerId | null;
@@ -168,6 +172,8 @@ export interface Decision {
   action?: "save" | "poison" | "none";
   /** raise_hand only: true to ask for another turn to speak. */
   raiseHand?: boolean;
+  /** raise_hand only: spend extra say tokens to speak before everyone else who asked. */
+  interrupt?: boolean;
 }
 
 /**

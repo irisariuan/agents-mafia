@@ -6,14 +6,37 @@
 // - a player (holds their own player token): claim a seat, play, and see only their seat's view
 // - a spectator (knows the room code): sees public events only, until the game is over
 // Tokens travel in headers (x-player-token, x-host-key), never in URLs the server logs.
+// Pages get live updates over server-sent events (GET /api/rooms/:code/stream), read with fetch so the
+// same headers apply; each viewer only receives what they may see.
 import { randomBytes, randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
 import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
-import type { Game, GameResult } from "./engine/game.ts";
+import type { Game, GameResult, SpeechStream } from "./engine/game.ts";
+import { canSee } from "./engine/log.ts";
+import type { Team } from "./engine/types.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
 
 export type RoomStatus = "lobby" | "running" | "over";
+
+/** Who a live stream is for. Each gets only what that viewer may see. */
+export type WatchMode = { kind: "lobby" } | { kind: "spectator"; id?: string } | { kind: "player"; token: string } | { kind: "moderator" };
+
+interface Watcher {
+  mode: WatchMode;
+  /** Snapshots also say whether this viewer holds the host key. */
+  isHost: boolean;
+  send(event: string, data: string): void;
+  close(): void;
+  last?: string;
+}
+
+/** How often each kind of viewer gets a fresh snapshot at most (ms). The moderator's includes every brain, so it is slower. */
+const SNAPSHOT_MS = { normal: 40, moderator: 300 };
+const SPEECH_MS = 50;
+const HEARTBEAT_MS = 8000;
+/** Most live streams one room serves at once. */
+const MAX_WATCHERS = 300;
 
 export interface RoomSettings {
   language: string;
@@ -88,6 +111,10 @@ export class Room {
   private game?: Game;
   private result?: GameResult;
   private error?: string;
+  private watchers = new Set<Watcher>();
+  private teams = new Map<string, Team>();
+  private timers: { normal?: ReturnType<typeof setTimeout>; moderator?: ReturnType<typeof setTimeout>; speech?: ReturnType<typeof setTimeout> } = {};
+  private pendingSpeech = new Map<string, SpeechStream>();
 
   constructor(private opts: RoomOptions) {
     this.code = opts.code ?? newRoomCode();
@@ -112,6 +139,13 @@ export class Room {
 
   private touch() {
     this.lastActivity = Date.now();
+    this.changed();
+  }
+
+  private newAgent(name: string): HumanAgent {
+    const agent = new HumanAgent(name, this.settings.turnSeconds);
+    agent.onChange = () => this.changed();
+    return agent;
   }
 
   private requireLobby() {
@@ -140,7 +174,7 @@ export class Room {
     this.ensureSeatFree(seat);
     const token = randomBytes(16).toString("hex");
     const id = `m${++this.memberCounter}`;
-    this.members.push({ id, token, name, seat, agent: new HumanAgent(name, this.settings.turnSeconds), lastSeen: Date.now() });
+    this.members.push({ id, token, name, seat, agent: this.newAgent(name), lastSeen: Date.now() });
     this.touch();
     if (this.settings.autoStart && this.members.length === this.settings.humanSeats) this.start();
     return { token, id, name };
@@ -203,7 +237,7 @@ export class Room {
     if (patch.autoStart !== undefined) s.autoStart = !!patch.autoStart;
     if (patch.allowSpectators !== undefined) s.allowSpectators = !!patch.allowSpectators;
     this.settings = s;
-    for (const m of this.members) m.agent = new HumanAgent(m.name, s.turnSeconds);
+    for (const m of this.members) m.agent = this.newAgent(m.name);
     this.touch();
     if (s.autoStart && this.members.length === s.humanSeats && s.humanSeats > 0) this.start();
     return { ok: true, settings: this.settings };
@@ -220,6 +254,9 @@ export class Room {
     this.game = game;
     const view = game.result();
     for (const m of this.members) m.seatId = view.players.find((p) => p.agent === m.agent.label)?.id;
+    for (const p of view.players) this.teams.set(p.id, p.team);
+    game.log.onEvent(() => this.changed());
+    game.onStream((st) => this.onSpeech(st));
     this.status = "running";
     this.touch();
     game
@@ -232,6 +269,7 @@ export class Room {
           const file = `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-${this.code}-seed${result.seed}.json`;
           await Bun.write(file, JSON.stringify(result, null, 2));
           this.savedFile = file;
+          this.changed();
         }
       })
       .catch((e) => {
@@ -249,7 +287,7 @@ export class Room {
   /** What anyone with the room code may see. */
   lobby() {
     const now = Date.now();
-    for (const [id, at] of this.spectators) if (now - at > CONNECTED_MS) this.spectators.delete(id);
+    for (const [id, at] of this.spectators) if (now - at > CONNECTED_MS && !this.streamingSpectator(id)) this.spectators.delete(id);
     return {
       code: this.code,
       languages: LANGUAGES,
@@ -261,7 +299,7 @@ export class Room {
         id: m.id,
         name: m.name,
         seat: m.seat === null ? null : m.seat + 1,
-        connected: now - m.lastSeen < CONNECTED_MS,
+        connected: now - m.lastSeen < CONNECTED_MS || this.streaming(m.token),
       })),
       joined: this.members.map((m) => m.name),
       spectators: this.spectators.size,
@@ -328,6 +366,168 @@ export class Room {
 
   shutdown() {
     for (const m of this.members) m.agent.cancel();
+  }
+
+  // ---------- live streams (server-sent events) ----------
+
+  private streaming(token: string): boolean {
+    for (const w of this.watchers) if (w.mode.kind === "player" && w.mode.token === token) return true;
+    return false;
+  }
+
+  private streamingSpectator(id: string): boolean {
+    for (const w of this.watchers) if (w.mode.kind === "spectator" && w.mode.id === id) return true;
+    return false;
+  }
+
+  private snapshot(w: Watcher): unknown {
+    switch (w.mode.kind) {
+      case "lobby":
+        return { ...this.lobby(), isHost: w.isHost };
+      case "spectator":
+        return { ...this.spectate(w.mode.id), isHost: w.isHost };
+      case "player":
+        return { ...this.state(w.mode.token), isHost: w.isHost };
+      case "moderator":
+        return this.moderate();
+    }
+  }
+
+  /** Something changed: push fresh snapshots soon. Changes close together are sent as one. */
+  changed() {
+    if (!this.watchers.size) return;
+    for (const kind of ["normal", "moderator"] as const) {
+      if (this.timers[kind]) continue;
+      this.timers[kind] = setTimeout(() => {
+        this.timers[kind] = undefined;
+        for (const w of this.watchers) if ((w.mode.kind === "moderator") === (kind === "moderator")) this.sendSnapshot(w);
+      }, SNAPSHOT_MS[kind]);
+    }
+  }
+
+  private sendSnapshot(w: Watcher) {
+    let data: string;
+    try {
+      data = JSON.stringify(this.snapshot(w));
+    } catch (e) {
+      // A player removed from the room: tell them once and end their stream.
+      data = JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
+      if (e instanceof HttpError && e.status === 401) {
+        w.send("state", data);
+        w.close();
+        return;
+      }
+    }
+    if (data === w.last) return;
+    w.last = data;
+    w.send("state", data);
+  }
+
+  /** May this viewer see this speech while it is being written? Same rule as for the finished speech. */
+  private canView(mode: WatchMode, st: SpeechStream): boolean {
+    if (mode.kind === "moderator") return true;
+    if (mode.kind === "spectator") return this.settings.allowSpectators && st.visibility.kind === "public";
+    if (mode.kind !== "player") return false;
+    const m = this.members.find((x) => x.token === mode.token);
+    if (!m?.seatId) return false;
+    return canSee(st.visibility, m.seatId, this.teams.get(m.seatId) ?? "village");
+  }
+
+  private onSpeech(st: SpeechStream) {
+    if (!this.watchers.size) return;
+    const key = `${st.actor}:${st.kind}`;
+    if (st.done) {
+      // Send what is pending for this speaker first, then the end marker, right away.
+      const last = this.pendingSpeech.get(key);
+      this.pendingSpeech.delete(key);
+      if (last) this.sendSpeech(last);
+      this.sendSpeech(st);
+      return;
+    }
+    this.pendingSpeech.set(key, st);
+    if (this.timers.speech) return;
+    this.timers.speech = setTimeout(() => {
+      this.timers.speech = undefined;
+      const all = [...this.pendingSpeech.values()];
+      this.pendingSpeech.clear();
+      for (const p of all) this.sendSpeech(p);
+    }, SPEECH_MS);
+  }
+
+  private sendSpeech(st: SpeechStream) {
+    const data = JSON.stringify({
+      actor: st.actor,
+      speaker: st.speaker,
+      kind: st.kind,
+      day: st.day,
+      channel: st.visibility.kind === "team" ? "wolves" : "public",
+      text: st.text,
+      done: st.done,
+    });
+    for (const w of this.watchers) if (this.canView(w.mode, st)) w.send("speech", data);
+  }
+
+  /** A server-sent event stream of snapshots ("state") and speeches as they are written ("speech"). */
+  stream(mode: WatchMode, signal?: AbortSignal, isHost = false): Response {
+    if (mode.kind === "player") this.member(mode.token);
+    if (mode.kind === "spectator" && !this.settings.allowSpectators) throw new HttpError(403, "The host has turned off watching for this room.");
+    if (this.watchers.size >= MAX_WATCHERS) throw new HttpError(503, "Too many people are watching this room.");
+    const enc = new TextEncoder();
+    let watcher: Watcher | undefined;
+    let beat: ReturnType<typeof setInterval> | undefined;
+    const cleanup = () => {
+      if (beat) clearInterval(beat);
+      if (watcher && this.watchers.delete(watcher)) {
+        // Leaving counts as activity: last seen now, so presence fades out after CONNECTED_MS.
+        if (watcher.mode.kind === "player") {
+          const token = watcher.mode.token;
+          const m = this.members.find((x) => x.token === token);
+          if (m) m.lastSeen = Date.now();
+        }
+        this.changed();
+        setTimeout(() => this.changed(), CONNECTED_MS + 100);
+      }
+    };
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const write = (s: string) => {
+          try {
+            controller.enqueue(enc.encode(s));
+          } catch {
+            cleanup();
+          }
+        };
+        watcher = {
+          mode,
+          isHost,
+          send: (event, data) => write(`event: ${event}\ndata: ${data}\n\n`),
+          close: () => {
+            cleanup();
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          },
+        };
+        if (mode.kind === "spectator" && mode.id) this.spectators.set(mode.id, Date.now());
+        this.watchers.add(watcher);
+        write("retry: 2000\n\n");
+        this.sendSnapshot(watcher);
+        this.changed();
+        beat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS);
+        signal?.addEventListener("abort", () => watcher?.close());
+      },
+      cancel: cleanup,
+    });
+    return new Response(body, {
+      headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" },
+    });
+  }
+
+  /** End every live stream. Browsers reconnect by themselves. */
+  closeStreams() {
+    for (const w of [...this.watchers]) w.close();
   }
 }
 
@@ -421,6 +621,7 @@ export class RoomServer {
       const stale = r.status === "over" ? now - (r.endedAt ?? r.lastActivity) > ROOM_TTL_MS : r.status === "lobby" && now - r.lastActivity > ROOM_TTL_MS;
       if (stale) {
         r.shutdown();
+        r.closeStreams();
         this.rooms.delete(code);
       }
     }
@@ -429,6 +630,7 @@ export class RoomServer {
   remove(code: string) {
     const r = this.rooms.get(code);
     r?.stop();
+    r?.closeStreams();
     this.rooms.delete(code);
   }
 
@@ -499,6 +701,15 @@ export class RoomServer {
           return json(room.act(token, body.turnId, body.decision));
         case "GET spectate":
           return json({ ...room.spectate(req.headers.get("x-spectator-id")), isHost });
+        case "GET stream": {
+          const spectatorId = req.headers.get("x-spectator-id");
+          const mode: WatchMode = token
+            ? { kind: "player", token }
+            : url.searchParams.has("spectate")
+              ? { kind: "spectator", id: spectatorId && /^[\w-]{8,64}$/.test(spectatorId) ? spectatorId : undefined }
+              : { kind: "lobby" };
+          return room.stream(mode, req.signal, isHost);
+        }
         case "POST settings":
           host();
           return json(room.configure(body));
