@@ -261,10 +261,10 @@ function Replay(props: {
               const u = result.brains[p.id] ? sumUsage(result.brains[p.id]!.entries) : { in: 0, out: 0 };
               const st = result.sayTokens;
               return (
-                <li key={p.id} className="my-0.5">
+                <li key={p.id} className="my-1">
                   <button
                     type="button"
-                    className={`w-full border-transparent bg-transparent px-2 py-1 text-left aria-pressed:border-accent aria-pressed:bg-sel ${p.alive ? "" : "dead"}`}
+                    className={`w-full border-transparent bg-transparent px-2.5 py-2 text-left aria-pressed:border-accent aria-pressed:bg-sel ${p.alive ? "" : "dead"}`}
                     aria-pressed={p.id === brainOf}
                     onClick={() => setBrainOf(p.id)}
                   >
@@ -356,7 +356,7 @@ function Pre({ text, gl, mentions = true }: { text: string; gl: string; mentions
     <pre
       lang={gl || undefined}
       tabIndex={long ? 0 : undefined}
-      className={`mt-1 mb-0 whitespace-pre-wrap font-mono text-sm leading-normal wrap-anywhere text-text ${long ? "max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
+      className={`mt-1 mb-0 whitespace-pre-wrap font-mono text-sm leading-relaxed wrap-anywhere text-text ${long ? "max-h-64 overflow-auto rounded-md border border-line px-2 py-1.5" : ""}`}
     >
       {mentions ? <Mentioned text={text} /> : text}
     </pre>
@@ -368,7 +368,7 @@ function BrainBody({ brain, gl }: { brain: { notebook: string; entries: BrainEnt
   return (
     <>
       <p className="text-muted">{t("decisionsSummary", { n: brain.entries.length, in: u.in, out: u.out, f: brain.entries.filter((e) => e.fallback).length })}</p>
-      <details className="mt-1.5">
+      <details className="mt-3">
         <summary className="text-muted">{t("notebook")}</summary>
         <Pre text={brain.notebook || "—"} gl={gl} />
       </details>
@@ -405,8 +405,8 @@ function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
   }
   if (b.usage && (b.usage.inputTokens || b.usage.outputTokens)) rows.push([t("tokensHeader"), t("tokensUsed", { in: b.usage.inputTokens ?? 0, out: b.usage.outputTokens ?? 0 })]);
   return (
-    <div className="border-b border-line py-2">
-      <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-base">
+    <div className="border-b border-line py-4">
+      <h3 className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-base">
         <span>
           {t("day", { n: b.day })} · {t("kind_" + b.kind)}
         </span>
@@ -415,7 +415,7 @@ function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
       </h3>
       {b.error ? <p className="error">{t("errorLabel", { error: b.error })}</p> : null}
       {rows.length ? (
-        <dl className="mt-1.5 mb-0 grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-0.5">
+        <dl className="mt-2.5 mb-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
           {rows.map(([k, v], i) => (
             <div key={i} className="contents">
               <dt className="text-muted">{k}</dt>
@@ -425,19 +425,19 @@ function Entry({ b, gl }: { b: BrainEntry; gl: string }) {
         </dl>
       ) : null}
       {b.thinking ? (
-        <details open className="mt-1.5">
+        <details open className="mt-3">
           <summary className="text-muted">{t("assessment")}</summary>
           <Pre text={b.thinking} gl={gl} />
         </details>
       ) : null}
       {b.nativeThinking ? (
-        <details className="mt-1.5">
+        <details className="mt-3">
           <summary className="text-muted">{t("modelThinking")}</summary>
           <Pre text={b.nativeThinking} gl={gl} mentions={false} />
         </details>
       ) : null}
       {b.notes ? (
-        <details className="mt-1.5">
+        <details className="mt-3">
           <summary className="text-muted">{t("notesAfter")}</summary>
           <Pre text={b.notes} gl={gl} />
         </details>
@@ -461,7 +461,7 @@ function Draft({ d, gl }: { d: DraftChunk | undefined; gl: string }) {
   if (!d) return null;
   const pre = "mt-1 mb-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-line px-2 py-1.5 font-mono text-sm wrap-anywhere";
   return (
-    <div ref={refs} className="my-2 rounded-lg border border-accent px-2.5 py-2" aria-busy={d.done ? undefined : true}>
+    <div ref={refs} className="my-3 rounded-lg border border-accent px-3.5 py-3" aria-busy={d.done ? undefined : true}>
       <h3 className="text-base">{t("decidingNow", { kind: t("kind_" + d.kind) })}</h3>
       {d.thinking ? (
         <>

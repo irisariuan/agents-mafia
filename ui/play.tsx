@@ -448,7 +448,7 @@ function MemberList({ state, withKick, setError, poll }: Ctx & { withKick: boole
   return (
     <ul className="m-0 p-0">
       {(state.members || []).map((m: any) => (
-        <li key={m.id} className="list-none py-0.5">
+        <li key={m.id} className="list-none py-1.5">
           {m.name}
           {m.id === meId ? ` · ${t("you")}` : ""} · {m.seat != null ? t("seatNumber", { n: m.seat }) : t("anySeat")} ·{" "}
           <span className={m.connected ? "text-ok" : "text-muted"}>{t(m.connected ? "online" : "offline")}</span>
@@ -746,7 +746,7 @@ function TokensBadge({ st, id }: { st: any; id: string }) {
 function SeatItem({ id, highlighted, className = "", children }: { id: string; highlighted: string | null; className?: string; children: React.ReactNode }) {
   const on = highlighted === id;
   return (
-    <li data-seat={id} className={`list-none py-0.5 ${className} ${on ? "hl" : ""}`} aria-current={on ? "true" : undefined}>
+    <li data-seat={id} className={`list-none py-1.5 ${className} ${on ? "hl" : ""}`} aria-current={on ? "true" : undefined}>
       {children}
     </li>
   );
