@@ -127,6 +127,10 @@
   .dead { @apply line-through text-muted; }
   /* The sheriff's badge beside a name: same size and baseline everywhere. */
   .badge-icon { display: inline-block; margin-left: .25em; font-size: .9em; line-height: 1; vertical-align: -.05em; text-decoration: none; }
+  /* What a check found, on a chip: good is green, a wolf is the wolf colour. */
+  .chip-check { @apply ml-1 text-[.8em] font-bold whitespace-nowrap; }
+  .chip-check.good { @apply text-ok; }
+  .chip-check.bad { @apply text-wolf; }
   /* A former sheriff: the same badge, greyed out. */
   .badge-ex { filter: grayscale(1); opacity: .6; }
   /* A seat's place in today's speaking order, before its name. */

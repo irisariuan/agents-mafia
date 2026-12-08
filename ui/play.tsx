@@ -26,11 +26,13 @@ import {
   OrderTag,
   speakOrderOf,
   sheriffOf,
+  KnownMarks,
   exSheriffsOf,
   SheriffMark,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
+import { knowledgeOf, type Known } from "../src/engine/knowledge.ts";
 import { getLang, langTag, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type SpeechChunk } from "./lib/live.ts";
 
@@ -201,7 +203,9 @@ function App() {
   // Seats a person took over from an AI: from the log's "From now on, NAME plays ..." lines.
   const handovers = useMemo(() => handoversOf(allEvents), [state]);
   const exSheriffs = useMemo(() => exSheriffsOf(allEvents), [state]);
-  const ctx = { setError, poll, reconnect, server, highlighted, lines, standIns, handovers };
+  // What this reader has learned from their own log (their view, or the public log for spectators).
+  const knows = useMemo(() => knowledgeOf(allEvents), [state]);
+  const ctx = { setError, poll, reconnect, server, highlighted, lines, standIns, handovers, knows };
 
   let body: React.ReactNode;
   if (!state) body = <p className="text-muted">…</p>;
@@ -251,7 +255,7 @@ function App() {
         }}
       />
       <main id="app" tabIndex={-1} className="mx-auto max-w-[1200px] p-4">
-        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted, standIns, handovers, exSheriffs }}>
+        <MentionProvider value={{ players, showRoles: state?.status === "over" && !!state?.result, onPick: pick, activeId: highlighted, standIns, handovers, exSheriffs, knows }}>
           {fail}
           {body}
         </MentionProvider>
@@ -272,6 +276,8 @@ interface Ctx {
   standIns: Set<string>;
   /** Seats a person took over from an AI, and who plays them. */
   handovers: Map<string, string>;
+  /** What this reader has learned about each player. */
+  knows: Map<string, Known>;
 }
 
 /** Tells screen-reader users what changed since the last snapshot, without moving focus. */
@@ -995,6 +1001,20 @@ function TokensBadge({ st, id }: { st: any; id: string }) {
   );
 }
 
+/** The icon a known role (or a known wolf) shows in the table. */
+const knownRole = (k: Known | undefined) => k?.role ?? (k?.team === "wolves" ? "werewolf" : null);
+
+/** In the table: a known role or side in words, and what a check found. */
+function KnownTag({ k }: { k: Known | undefined }) {
+  if (!k) return null;
+  return (
+    <>
+      {k.role ? <span className="text-muted"> · {roleName(k.role)}</span> : k.team ? <span className="text-muted"> · {t("knownSide", { team: teamName(k.team) })}</span> : null}
+      <KnownMarks k={k} />
+    </>
+  );
+}
+
 function SeatItem({ id, highlighted, className = "", children }: { id: string; highlighted: string | null; className?: string; children: React.ReactNode }) {
   const on = highlighted === id;
   return (
@@ -1010,7 +1030,7 @@ const playerName = (view: any, id: string) => {
 };
 
 function Game(props: Ctx) {
-  const { state, highlighted, lines, standIns, handovers } = props;
+  const { state, highlighted, lines, standIns, handovers, knows } = props;
   const v = state.view;
   const me = v.me;
   const order = speakOrderOf(v.events);
@@ -1055,8 +1075,9 @@ function Game(props: Ctx) {
               {v.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === me.id ? "text-accent" : ""}`}>
                   <OrderTag so={order} id={p.id} speaking={lines.find((l: SpeechChunk) => !l.done && l.channel === "public")?.actor ?? null} />
-                  <MarkWithCross id={p.id} dead={!p.alive} />
+                  <MarkWithCross id={p.id} role={knownRole(knows.get(p.id))} dead={!p.alive} />
                   {p.name} ({p.id}){p.id === me.id ? ` · ${t("you")}` : ""}
+                  <KnownTag k={knows.get(p.id)} />
                   <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={exSheriffs} />
                   {standIns.has(p.id) ? <StandInTag name={p.name} /> : handovers.has(p.id) && p.id !== me.id ? <HandoverTag by={handovers.get(p.id)!} /> : null}
                   {p.id !== me.id && offline.has(p.id) ? (
@@ -1377,7 +1398,7 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
 }
 
 function Spectate(props: Ctx) {
-  const { state, highlighted, lines, standIns, handovers } = props;
+  const { state, highlighted, lines, standIns, handovers, knows } = props;
   if (state.result) return <Over {...props} result={state.result} mySeat={null} />;
   const gl = gameLang(state);
   const events: GameEvent[] = state.events || [];
@@ -1399,8 +1420,9 @@ function Spectate(props: Ctx) {
             {(state.players || []).map((p: any) => (
               <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={p.alive ? "" : "dead"}>
                 <OrderTag so={order} id={p.id} speaking={lines.find((l: SpeechChunk) => !l.done && l.channel === "public")?.actor ?? null} />
-                <MarkWithCross id={p.id} dead={!p.alive} />
+                <MarkWithCross id={p.id} role={knownRole(knows.get(p.id))} dead={!p.alive} />
                 {p.name} ({p.id})
+                <KnownTag k={knows.get(p.id)} />
                 <SheriffMark id={p.id} sheriff={sheriff} ex={exSheriffs} />
                 {p.alive ? "" : ` · ${t("dead")}`}
                 {standIns.has(p.id) ? <StandInTag name={p.name} /> : handovers.has(p.id) ? <HandoverTag by={handovers.get(p.id)!} /> : null}
