@@ -21,6 +21,8 @@ export class HumanAgent implements Agent {
   private turnCounter = 0;
   /** The person's private notepad, kept with their brain log like an agent's notebook. */
   notes = "";
+  /** Called whenever a turn opens or closes, so a server can push the change to the browser. */
+  onChange?: () => void;
 
   constructor(readonly name: string, private turnSeconds: number | null = 300) {
     this.label = `human/${name}`;
@@ -35,9 +37,11 @@ export class HumanAgent implements Agent {
             if (this.pending?.id !== id) return;
             this.pending = null;
             resolve({ decision: {}, meta: { error: "turn timed out", fallback: true } });
+            this.onChange?.();
           }, this.turnSeconds * 1000)
         : undefined;
       this.pending = { id, request, deadline, resolve, timer };
+      this.onChange?.();
     });
   }
 
@@ -57,6 +61,7 @@ export class HumanAgent implements Agent {
     if (p.timer) clearTimeout(p.timer);
     this.pending = null;
     p.resolve({ decision, meta: { model: this.label } });
+    this.onChange?.();
   }
 
   /** Stop waiting (e.g. server shutting down). */

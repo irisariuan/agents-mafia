@@ -43,6 +43,8 @@ export interface CompletionRequest {
   schema: Record<string, unknown>;
   maxTokens: number;
   effort?: Effort;
+  /** If given, the reply is streamed and this is called with each new piece of text as it arrives. */
+  onText?: (chunk: string) => void;
 }
 
 export interface CompletionResult {
