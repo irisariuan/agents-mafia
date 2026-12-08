@@ -51,6 +51,26 @@ describe("Wolf King", () => {
     expect(agents[0]!.views.some((x) => x.req.kind === "wolf_king_shoot")).toBe(true);
   });
 
+  test("voted out, may shoot no one", async () => {
+    const fns = everyone(8, moves(base));
+    fns[1] = moves({ ...base, wolf_king_shoot: { target: null } });
+    const { game, agents } = setup(deal, fns);
+    const r = await game.run();
+    const ask = agents[0]!.views.find((x) => x.req.kind === "wolf_king_shoot")!;
+    expect(ask.req.allowNone).toBe(true);
+    const shot = ofType(r, "hunter_shot")[0]!;
+    expect(shot.data).toEqual({ target: null, role: "wolf_king" });
+    expect(r.players.filter((p) => !p.alive).map((p) => p.id).sort()).toEqual(["P1", "P5"]);
+  });
+
+  test("a failed reply shoots no one", async () => {
+    const fns = everyone(8, moves(base));
+    fns[1] = moves({ ...base, wolf_king_shoot: { target: "P99" } });
+    const { game } = setup(deal, fns);
+    const r = await game.run();
+    expect(ofType(r, "hunter_shot")[0]!.data).toEqual({ target: null, role: "wolf_king" });
+  });
+
   test("poisoned, cannot shoot", async () => {
     const fns = everyone(8, moves({ wolf_kill: { target: "P5" } }));
     fns[3] = moves({ witch_act: { action: "poison", target: "P1" } });
@@ -79,6 +99,33 @@ describe("White Wolf King", () => {
     expect(r.events.some((e) => e.day === 1 && e.type === "vote_cast")).toBe(false);
     // Night 2 follows.
     expect(r.events.some((e) => e.type === "phase" && e.day === 2)).toBe(true);
+  });
+
+  test("may self-destruct alone, taking no one", async () => {
+    const fns = everyone(8, moves({ wolf_kill: { target: "P4" } }));
+    fns[1] = moves({ wolf_kill: { target: "P4" }, white_wolf_explode: { destruct: true, target: null } });
+    const { game } = setup(deal, fns, { maxDays: 2 });
+    const r = await game.run();
+    expect(ofType(r, "white_wolf_explode")).toEqual([]);
+    const sd = ofType(r, "self_destruct")[0]!;
+    expect(sd.day).toBe(1);
+    expect(sd.data).toEqual({ dead: "P1", role: "white_wolf_king" });
+    expect(r.events.filter((e) => e.day === 1 && e.type === "death").length).toBeLessThanOrEqual(1);
+    expect(alive(r, "P3")).toBe(true);
+    expect(r.events.some((e) => e.day === 1 && e.type === "vote_cast")).toBe(false);
+  });
+
+  test("agent replies: destruct with or without a target, or wait", () => {
+    const req = { kind: "white_wolf_explode", day: 1, prompt: "", options: ["P2", "P3"], allowNone: true } as DecisionRequest;
+    expect(toDecision({ destruct: true, target: "none" }, req)).toMatchObject({ destruct: true, target: null });
+    expect(toDecision({ destruct: true, target: "p3" }, req)).toMatchObject({ destruct: true, target: "P3" });
+    expect(toDecision({ destruct: false, target: "P3" }, req)).toMatchObject({ destruct: false, target: null });
+    expect(toDecision({ target: "P2" }, req)).toMatchObject({ destruct: true, target: "P2" });
+    expect(toDecision({ target: "none" }, req)).toMatchObject({ destruct: false, target: null });
+    expect(() => toDecision({ destruct: true, target: "P9" }, req)).toThrow();
+    const schema = decisionSchema(req) as any;
+    expect(schema.required).toEqual(expect.arrayContaining(["destruct", "target"]));
+    expect(schema.properties.target.enum).toContain("none");
   });
 
   test("is asked once a day and may wait", async () => {
