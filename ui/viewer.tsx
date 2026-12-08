@@ -34,7 +34,7 @@ interface Result {
   events: GameEvent[];
   brains: Record<string, { notebook: string; entries: BrainEntry[] }>;
   lovers?: [string, string];
-  sayTokens?: { channel: string; max: number; left: Record<string, number> } | null;
+  sayTokens?: { channel: string; max: number; left: Record<string, number>; next?: Record<string, number> } | null;
 }
 
 function App() {

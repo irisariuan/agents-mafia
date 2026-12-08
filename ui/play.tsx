@@ -1021,7 +1021,10 @@ function TokensBadge({ st, id }: { st: any; id: string }) {
   return (
     <>
       {" · "}
-      <span className="text-muted">{t("sayTokensLeft", { n: st.left[id], max: st.max })}</span>
+      <span className="text-muted">
+        {t("sayTokensLeft", { n: st.left[id], max: st.max })}
+        {st.next?.[id] !== undefined ? ` · ${t("sayTokensNext", { n: st.next[id] })}` : ""}
+      </span>
     </>
   );
 }
@@ -1208,6 +1211,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
     body = (
       <>
         {r.maxChars ? <p className="text-muted">{t("speechLimit", { n: r.maxChars })}</p> : null}
+        {r.speechCost != null && r.tokensLeft != null ? <p>{t("speechCostLine", { c: r.speechCost, n: r.tokensLeft })}</p> : null}
         <MentionTextarea
           id="speech"
           className="min-h-20 w-full"
@@ -1228,7 +1232,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         {r.longSpeechCost ? (
           <div className="field-inline">
             <input type="checkbox" id="longSpeech" checked={long} onChange={(e) => setLong(e.target.checked)} />
-            <label htmlFor="longSpeech">{t("longSpeech", { n: r.longSpeechCost, left: r.tokensLeft, chars: r.maxChars * 2 })}</label>
+            <label htmlFor="longSpeech">{t("longSpeech", { n: r.longSpeechCost, chars: r.maxChars * 2 })}</label>
           </div>
         ) : null}
         <div className={choices}>
@@ -1243,7 +1247,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         </div>
         {r.canPass ? (
           <p id="passHelp" className="text-muted">
-            {r.passSaves ? t("passHelpSaves", { n: r.passSaves }) : t("passHelp")}
+            {t("passHelp")}
           </p>
         ) : null}
       </>
@@ -1253,7 +1257,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
       <>
         <p>
           {t("raiseHandHelp")}
-          {r.tokensLeft != null ? " " + t("tokensLeft", { n: r.tokensLeft }) : ""}
+          {r.tokensLeft != null ? " " + t("tokensLeft", { n: r.tokensLeft, c: r.speechCost ?? 1 }) : ""}
           {r.interruptCost ? " " + t("interruptHelp", { n: r.interruptCost }) : ""}
         </p>
         <div className={choices}>

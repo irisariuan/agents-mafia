@@ -22,7 +22,8 @@ const followUpSpeeches = (events: Awaited<ReturnType<Game["run"]>>["events"], da
 
 describe("follow-up speaking rounds", () => {
   test("players who raise a hand speak again, in seat order, until tokens run out", async () => {
-    const { run: p } = run({ sayTokens: 1 }, alwaysRaise);
+    // 3 tokens: the regular speech costs 1 and the follow-up 2, so there is no third.
+    const { run: p } = run({ sayTokens: 3 }, alwaysRaise);
     const r = await p;
     const extra = followUpSpeeches(r.events, 1);
     const speakers = extra.map((e) => e.actor);
@@ -35,7 +36,7 @@ describe("follow-up speaking rounds", () => {
   });
 
   test("tokens reset every conversation", async () => {
-    const { run: p } = run({ sayTokens: 1 }, alwaysRaise);
+    const { run: p } = run({ sayTokens: 3 }, alwaysRaise);
     const r = await p;
     for (const day of [1, 2]) {
       const counts = new Map<string, number>();
@@ -72,7 +73,7 @@ describe("follow-up speaking rounds", () => {
   });
 
   test("wolf chat follow-ups stay in the wolves' channel and only wolves are asked", async () => {
-    const { agents, run: p } = run({ sayTokens: 1, maxDays: 1 }, alwaysRaise);
+    const { agents, run: p } = run({ sayTokens: 3, maxDays: 1 }, alwaysRaise);
     const r = await p;
     const wolfHands = r.events.filter((e) => e.type === "hands_raised" && e.data?.channel === "wolves");
     expect(wolfHands.length).toBe(1);
@@ -82,18 +83,19 @@ describe("follow-up speaking rounds", () => {
     expect(nightAsks.length).toBe(7);
   });
 
-  test("the request tells the player how many extra speeches are left", async () => {
-    const { agents, run: p } = run({ sayTokens: 2, maxDays: 1 }, alwaysRaise);
+  test("the request tells the player their tokens and the next speech's escalating cost", async () => {
+    const { agents, run: p } = run({ sayTokens: 6, maxDays: 1 }, alwaysRaise);
     await p;
-    const reqs = agents[3]!.views.filter((x) => x.req.kind === "raise_hand").map((x) => x.req.tokensLeft);
-    expect(reqs).toEqual([2, 1]);
+    // 6 - 1 (regular) = 5; a follow-up at 2 leaves 3; the next at 3 leaves 0.
+    const reqs = agents[3]!.views.filter((x) => x.req.kind === "raise_hand" && x.req.promptKey === "prompt_raise_hand_day").map((x) => [x.req.tokensLeft, x.req.speechCost]);
+    expect(reqs).toEqual([[5, 2], [3, 3]]);
   });
 
-  test("an interrupter pays 2 tokens and speaks before everyone else who asked", async () => {
+  test("an interrupter pays the next speech plus interruptCost and speaks before everyone else who asked", async () => {
     // P5 interrupts; everyone else just raises a hand.
     const move = (v: PlayerView, r: DecisionRequest): Decision =>
       r.kind === "raise_hand" ? { raiseHand: true, interrupt: v.me.id === "P5" } : alwaysRaise(v, r);
-    const { agents, run: p } = run({ sayTokens: 3, maxDays: 1 }, move);
+    const { agents, run: p } = run({ sayTokens: 6, maxDays: 1 }, move);
     const r = await p;
     const first = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
     expect(first.data?.interrupters).toEqual(["P5"]);
@@ -101,24 +103,24 @@ describe("follow-up speaking rounds", () => {
     expect(first.text).toContain("Interrupting");
     // The speech right after the hands note is P5's.
     expect(r.events.find((e) => e.type === "speech" && e.seq > first.seq)!.actor).toBe("P5");
-    // P5 started with 3, interrupt costs 2: next round they have 1 left and can no longer interrupt.
+    // P5 had 5 after the regular turn; the interrupt costs 2 + 1 = 3, leaving 2, short of the next speech (3).
     const p5 = agents[4]!.views.filter((x) => x.req.kind === "raise_hand" && x.req.promptKey === "prompt_raise_hand_day").map((x) => x.req);
-    expect(p5.map((q) => q.tokensLeft)).toEqual([3, 1]);
-    expect(p5.map((q) => q.interruptCost)).toEqual([2, undefined]);
-    // Everyone else paid 1 per speech: 3, 2, 1.
+    expect(p5.map((q) => q.tokensLeft)).toEqual([5]);
+    expect(p5.map((q) => q.interruptCost)).toEqual([3]);
+    // Everyone else paid the escalating price: 5, then 3, then out.
     const p4 = agents[3]!.views.filter((x) => x.req.kind === "raise_hand" && x.req.promptKey === "prompt_raise_hand_day").map((x) => x.req.tokensLeft);
-    expect(p4).toEqual([3, 2, 1]);
+    expect(p4).toEqual([5, 3]);
   });
 
   test("several interrupters go in seat order; an interrupt without enough tokens is a normal turn", async () => {
     const move = (v: PlayerView, r: DecisionRequest): Decision =>
       r.kind === "raise_hand" ? { raiseHand: true, interrupt: true } : alwaysRaise(v, r);
-    const { run: p } = run({ sayTokens: 1, maxDays: 1 }, move);
+    const { run: p } = run({ sayTokens: 3, maxDays: 1 }, move);
     const r = await p;
     const first = r.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
-    // With 1 token nobody can afford an interrupt, so nobody is offered one.
+    // With 2 tokens left a follow-up (2) is affordable but an interrupt (3) is not, so nobody is offered one.
     expect(first.data?.interrupters).toEqual([]);
-    const { run: p2 } = run({ sayTokens: 2, maxDays: 1 }, (v, q) => (q.kind === "raise_hand" ? { raiseHand: true, interrupt: ["P6", "P4"].includes(v.me.id) } : alwaysRaise(v, q)));
+    const { run: p2 } = run({ sayTokens: 4, maxDays: 1 }, (v, q) => (q.kind === "raise_hand" ? { raiseHand: true, interrupt: ["P6", "P4"].includes(v.me.id) } : alwaysRaise(v, q)));
     const r2 = await p2;
     const h = r2.events.find((e) => e.type === "hands_raised" && e.data?.channel === "day")!;
     const seatOrder = (h.data?.ids as string[]).filter((id) => ["P4", "P6"].includes(id));
@@ -247,7 +249,7 @@ describe("long speeches", () => {
   });
 
   test("costs add up with an interrupt, and tokens run out", async () => {
-    // P5 interrupts (2) once with a long speech (+1) out of 3 tokens: nothing left for anything else.
+    // P5 interrupts before its own turn (1 + 1) with a long speech (+1) out of 3 tokens: nothing left for anything else.
     let cut = false;
     const move = (v: PlayerView, r: DecisionRequest): Decision => {
       if (r.kind === "interrupt") return v.me.id === "P5" && !cut ? ((cut = true), { interrupt: true }) : { interrupt: false };
@@ -261,7 +263,7 @@ describe("long speeches", () => {
     expect(spoken.actor).toBe("P5");
     expect(spoken.data).toMatchObject({ interrupt: true, long: true });
     const interruptSpeech = agents[4]!.views.find((x) => x.req.promptKey === "prompt_interrupt_speak_day")!.req;
-    expect(interruptSpeech.tokensLeft).toBe(1);
+    expect(interruptSpeech).toMatchObject({ tokensLeft: 3, speechCost: 2, longSpeechCost: 1 });
     // After that P5 has 0 tokens: never asked to raise a hand or interrupt again that day.
     const laterAsks = agents[4]!.views.filter((x) => ["raise_hand", "interrupt"].includes(x.req.kind) && x.view.events.some((e) => e.seq === spoken.seq));
     expect(laterAsks.length).toBe(0);
@@ -289,7 +291,7 @@ describe("showing say tokens", () => {
     const { agents, run: p } = run({ sayTokens: 2, maxDays: 1 }, quiet);
     await p;
     const v = dayViews(agents, 3)[0]!.view;
-    expect(v.sayTokens).toEqual({ channel: "day", max: 2, left: { P4: 2 } });
+    expect(v.sayTokens).toEqual({ channel: "day", max: 2, left: { P4: 2 }, next: { P4: 1 } });
     expect(wolfViews(agents, 0)[0]!.view.sayTokens!.left).toEqual({ P1: 2 });
   });
 
@@ -302,7 +304,8 @@ describe("showing say tokens", () => {
     const { userPrompt } = await import("../src/agents/prompts.ts");
     const text = userPrompt(dayViews(agents, 3)[0]!.view, dayViews(agents, 3)[0]!.req);
     expect(text).toContain("You have 2 of 2 left.");
-    expect(text).toMatch(/Others: .*\(P1\) 2/);
+    expect(text).toMatch(/Others \(left, next speech cost\): .*\(P1\) 2 \(next 1\)/);
+    expect(text).toContain("Tokens reset every day");
   });
 
   test("wolf-chat counts never reach non-wolves, spectators or anyone without a token limit", async () => {

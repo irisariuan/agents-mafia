@@ -15,7 +15,7 @@ export const DEFAULT_RULES: Rules = {
   followUps: true,
   sayTokens: 0,
   maxFollowUpRounds: 5,
-  interruptCost: 2,
+  interruptCost: 1,
   longSpeechCost: 1,
   showSayTokens: false,
   anonymousVotes: false,
