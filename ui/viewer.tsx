@@ -4,9 +4,10 @@ import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
 import { Badge, deadOf, EventLine, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
-import { langTag, roleName, t, useLang } from "./lib/i18n.ts";
+import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
 import { replyFields } from "./lib/partial-json.ts";
+import { useSmoothText } from "./lib/smooth.ts";
 
 const params = new URLSearchParams(location.search);
 const adminKey = localStorage.getItem("werewolf.admin." + location.host);
@@ -278,7 +279,7 @@ function Replay(props: {
                   >
                     <PlayerMark id={p.id} role={p.role} />
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
-                      {p.name} ({p.id}) · {roleName(p.role)}
+                      {p.name} ({p.id}) · <span title={roleDesc(p.role)}>{roleName(p.role)}</span>
                     </span>
                     {p.sheriff ? <Badge /> : null}
                     {standIns.has(p.id) ? <StandInTag name={p.name} /> : null}
@@ -539,17 +540,21 @@ function Draft({ d, gl }: { d: DraftChunk | undefined; gl: string }) {
   useLayoutEffect(() => {
     for (const pre of refs.current?.querySelectorAll("pre") ?? []) pre.scrollTop = pre.scrollHeight;
   });
+  // The reply and the thinking are revealed at a steady pace, then read field by field.
+  const text = useSmoothText(d?.text ?? "", !!d?.done);
+  const thinking = useSmoothText(d?.thinking ?? "", !!d?.done);
   if (!d) return null;
-  const reply = d.text ? replyFields(d.text) : null;
+  const done = d.done && !text.revealing && !thinking.revealing;
+  const reply = text.shown ? replyFields(text.shown) : null;
   const fields: Record<string, unknown> = { ...(reply?.fields ?? {}) };
-  if (d.thinking) fields.nativeThinking = d.thinking;
-  const open = new Set(d.done ? [] : [...(reply?.open ?? []), ...(d.thinking && !d.text ? ["nativeThinking"] : [])]);
+  if (thinking.shown) fields.nativeThinking = thinking.shown;
+  const open = new Set(done ? [] : [...(reply?.open ?? []), ...(thinking.revealing || (d.thinking && !d.text) ? ["nativeThinking"] : [])]);
   const any = Object.keys(fields).length > 0;
   return (
     <div ref={refs} className="my-3 rounded-lg border border-accent px-3.5 py-3" aria-busy={d.done ? undefined : true}>
       <h3 className="text-base">{t("decidingNow", { kind: t("kind_" + d.kind) })}</h3>
       {any ? <DecisionFields o={fields} open={open} gl={gl} /> : null}
-      {d.text && !reply?.found ? <Pre text={d.text} gl={gl} caret={!d.done} /> : null}
+      {d.text && !reply?.found ? <Pre text={text.shown} gl={gl} caret={!done} /> : null}
       {d.text ? <Raw text={d.text} live /> : null}
       {!d.text && !d.thinking && !d.done ? <p className="text-muted">{t("waitingForPerson")}</p> : null}
     </div>
