@@ -8,6 +8,8 @@
   --focus: #ffd76a; --sel: #2a2f38; --pmfg: #111;
   /* The wolf scratch on a dead seat: vivid red over the light seat discs, white over a role icon on the dark panel. */
   --scratch-seat: #ff1f2d; --scratch-role: #fff;
+  /* A red scratch gets a thin white edge so it stays clear on any seat color; a white one has none. */
+  --scratch-seat-edge: #fff; --scratch-role-edge: none;
   /* One color per seat (P1 = pc0 ...). Names and seat ids are always written too, so color is never the only cue. */
   --pc0: #f2a65a; --pc1: #6cb6ec; --pc2: #7fd18b; --pc3: #e58ad8; --pc4: #f07c6c; --pc5: #e8d35a;
   --pc6: #5fd3c6; --pc7: #b59cf5; --pc8: #f5a3b8; --pc9: #9ccf5f; --pc10: #7ab0ff; --pc11: #d8b48a;
@@ -19,6 +21,7 @@
     --muted: #4b5160; --accent: #8a5a00; --on-accent: #ffffff; --wolf: #b3261e; --priv: #0b5ea8; --ok: #1d6b2c;
     --focus: #1a56db; --sel: #eef0f4; --pmfg: #fff;
     --scratch-seat: #fff; --scratch-role: #e5141f;
+    --scratch-seat-edge: none; --scratch-role-edge: #fff;
     --pc0: #a6510c; --pc1: #0b5ea8; --pc2: #1d6b2c; --pc3: #9a2f8c; --pc4: #b3261e; --pc5: #7a6400;
     --pc6: #00716a; --pc7: #5b3fb5; --pc8: #a8325a; --pc9: #4d6b12; --pc10: #2b54b8; --pc11: #7a5326;
     color-scheme: light;
@@ -257,10 +260,10 @@
   .chip-mark { display: inline-grid; place-items: center; vertical-align: -.16em; margin-right: .375rem; }
   .chip-mark > * { grid-area: 1 / 1; }
   .chip-mark > .pmark { margin: 0; vertical-align: 0; }
-  .chip-x { width: 100%; height: 100%; contain: size; color: var(--scratch-seat); pointer-events: none; overflow: visible; }
+  .chip-x { width: 100%; height: 100%; contain: size; color: var(--scratch-seat); --edge-c: var(--scratch-seat-edge); pointer-events: none; overflow: visible; }
   /* The wolf scratch: three claw marks over the seat icon, white on a dark disc and red on a light one (no outline). */
-  .chip-mark.role .chip-x { color: var(--scratch-role); }
-  .chip-x path { fill: currentColor; }
+  .chip-mark.role .chip-x { color: var(--scratch-role); --edge-c: var(--scratch-role-edge); }
+  .chip-x path { fill: currentColor; stroke: var(--edge-c); stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
      looks like a mention; the lock and the words say it, not the color alone. */
   .chip-private { border-style: dashed; }
