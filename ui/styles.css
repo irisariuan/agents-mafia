@@ -278,7 +278,32 @@
   .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
   /* Title variant: the speaker's chip heading a speech. */
   .chip-title { @apply text-[1em] font-semibold; --g: round(.3em, 1px); padding-right: .625rem; }
-  /* A title chip always shows the seat id and role (when roles may be shown); no hover needed. */
+  /* The speaker's chip is a name tag: a light wash of the seat color behind ordinary text, the seat
+     color as its border, and the icon in a solid seat-color disc (the role icon, where it is known).
+     It stays calm on every speech; the role and side are spelled out beside it (.speaker-meta). */
+  .chip.chip-title, .chip.chip-title.chip-known, .chip.chip-title.chip-known[data-open] {
+    background: color-mix(in srgb, var(--pc) 20%, var(--panel)); border-color: var(--pc); color: var(--text); outline: none;
+  }
+  .chip.chip-title:hover, .chip.chip-title.chip-known:hover { border-color: var(--pc); outline: 1px solid var(--pc); outline-offset: 1px; }
+  .chip.chip-title .pmark.role { background: var(--pc); color: var(--pmfg); }
+  .chip.chip-title .pmark.role > .icon { transform: scale(.77); }
+  .chip.chip-title.chip-known .chip-mark.role .chip-x { --xbg: var(--pc); }
+  .chip.chip-title .badge-icon, .chip.chip-title .chip-ai { color: inherit; }
+  .chip.chip-title .badge-icon { color: var(--accent); }
+  /* What the heading says about the speaker, in words: seat, role or side, checks, order, model. Its items
+     sit in the heading's own row, so the model can go to the far end of the line. */
+  .speaker-meta { display: contents; }
+  .speaker-meta > * { @apply inline-flex items-center gap-1 text-[.85rem] text-muted whitespace-nowrap; }
+  .speaker-meta .icon { flex: none; }
+  .sm-seat { @apply font-semibold; color: var(--text) !important; }
+  .sm-role { @apply rounded-full border px-2 font-semibold; line-height: 1.5; }
+  .sm-role.wolf { @apply text-wolf; border-color: var(--wolf); background: color-mix(in srgb, var(--wolf) 12%, transparent); }
+  .sm-role.good { @apply text-ok; border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .sm-role.other { @apply text-accent; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .sm-check.good { @apply text-ok; }
+  .sm-check.bad { @apply text-wolf; }
+  .sm-note { @apply italic; }
+  .sm-model { margin-left: auto; }
   .chip-team:hover { border-color: var(--wolf); }
   .chip.wolf .chip-role { @apply text-wolf; }
   .hl { @apply rounded outline-2 outline-accent outline-offset-2; }
