@@ -21,6 +21,8 @@
     --muted: #4b5160; --accent: #8a5a00; --on-accent: #ffffff; --wolf: #b3261e; --priv: #0b5ea8; --ok: #1d6b2c;
     --focus: #1a56db; --sel: #eef0f4; --pmfg: #fff;
     --scratch: #e5141f; --scratch-edge: #fff;
+    /* A light red that keeps 3:1 contrast on every seat color of the light theme (filled chips). */
+    --scratch-on-fill: #ffb3b8;
     --pc0: #a6510c; --pc1: #0b5ea8; --pc2: #1d6b2c; --pc3: #9a2f8c; --pc4: #b3261e; --pc5: #7a6400;
     --pc6: #00716a; --pc7: #5b3fb5; --pc8: #a8325a; --pc9: #4d6b12; --pc10: #2b54b8; --pc11: #7a5326;
     color-scheme: light;
@@ -264,23 +266,20 @@
   /* A dead seat: a small claw mark over the icon's lower right corner, so the role or seat icon stays whole
      and recognizable. In dark mode it is white, edged in the panel color, on a villager's seat-color
      disc, and red on the bare panel (a role icon in the players list).
-     In light mode it is red with a white edge everywhere. */
+     In light mode it is red with a white edge on a villager's disc and on the bare panel. */
   .chip-x {
     position: relative; z-index: 1; width: 100%; height: 100%; contain: size; pointer-events: none; overflow: visible;
     transform: translate(28%, 22%) scale(.62); color: #fff; --x-edge: var(--panel);
   }
   .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge, var(--panel)); }
   .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { color: #fff; --x-edge: var(--pmfg); }
-  /* Light mode keeps the red mark everywhere, with a white edge like the icons. */
   @media (prefers-color-scheme: light) {
-    .chip-x, .chip-mark.role .chip-x, .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge); }
+    .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge); }
+    .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge); }
   }
   /* On a filled chip (a role chip, the speaker's disc) the mark is edged in the chip's own seat color:
-     red in dark mode, white in light mode. */
+     deep red in dark mode, light red in light mode (both keep 3:1 on every seat color). */
   .chip.chip-known .chip-mark.role .chip-x, .chip.chip-title .chip-mark.role .chip-x { color: var(--scratch-on-fill); --x-edge: var(--pc); }
-  @media (prefers-color-scheme: light) {
-    .chip.chip-known .chip-mark.role .chip-x, .chip.chip-title .chip-mark.role .chip-x { color: #fff; }
-  }
   .chip-x path { fill: currentColor; stroke: var(--x-edge); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
      looks like a mention; the lock and the words say it, not the color alone. */
