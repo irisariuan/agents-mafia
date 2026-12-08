@@ -143,6 +143,13 @@ export interface GameOptions {
   deal?: RoleName[];
   /** Memories from past games given to some seats (seat index -> memories), recorded in the result. */
   memories?: Map<number, { id: string; lesson: string }[]>;
+  /**
+   * Speaking style per seat, in seat order: a string to use it, null for none (people's seats),
+   * undefined for a random pick from stylePool. Styles only shape how a player talks.
+   */
+  styles?: (string | null | undefined)[];
+  /** Styles to pick from at random. Defaults to SPEAKING_STYLES. */
+  stylePool?: readonly string[];
 }
 
 export interface GameResult {
@@ -185,7 +192,16 @@ export const SPEAKING_STYLES = [
   "easygoing, uses lots of casual filler and slang",
   "gruff and stubborn, sticks to a read once made",
   "upbeat and encouraging, cheers good plays",
+  "habitual liar: bluffs and tells small lies even when on the good side, says them with a straight face, and changes the story when caught",
 ] as const;
+
+/** Most characters a speaking style may have. */
+export const MAX_STYLE_CHARS = 200;
+
+/** One line of plain text, so a custom style can't add structure to the prompt. */
+export function cleanStyle(s: string): string {
+  return String(s ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_STYLE_CHARS);
+}
 
 export const DEFAULT_NAMES = [
   "Alex", "Blair", "Casey", "Drew", "Emery", "Finley", "Gray", "Harper",
@@ -267,8 +283,20 @@ export class Game {
       };
     });
     // Speaking styles come from their own random stream, so seeded games still deal and play the same.
-    const styles = new Rng(this.seed ^ 0x51ed5).shuffle(SPEAKING_STYLES);
-    this.players.forEach((p, i) => (p.style = styles[i % styles.length]));
+    // Random picks skip styles already chosen for other seats where the pool allows it.
+    const chosen = opts.styles ?? [];
+    const pool = (opts.stylePool ?? SPEAKING_STYLES).map(cleanStyle).filter(Boolean);
+    const taken = new Set(chosen.filter((x): x is string => typeof x === "string").map(cleanStyle));
+    const fresh = new Rng(this.seed ^ 0x51ed5).shuffle(pool);
+    const order = [...fresh.filter((x) => !taken.has(x)), ...fresh.filter((x) => taken.has(x))];
+    let k = 0;
+    this.players.forEach((p, i) => {
+      const c = chosen[i];
+      if (c === null) return;
+      const own = typeof c === "string" ? cleanStyle(c) : "";
+      if (own) p.style = own;
+      else if (order.length) p.style = order[k++ % order.length];
+    });
     if (opts.memories?.size) {
       this.memoriesGiven = {};
       for (const [i, list] of opts.memories) {

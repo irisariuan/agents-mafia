@@ -18,6 +18,8 @@ export interface PlayerConfig {
   maxTokens?: number;
   /** Show the API's own thinking summary in this seat's brain log. Off by default. */
   showThinking?: boolean;
+  /** Speaking style (personality) for this AI player. Empty or missing: a random pick from the preset list. */
+  personality?: string;
 }
 
 export interface GameConfig {
@@ -59,6 +61,10 @@ export interface Overrides {
   humans?: { agent: Agent; name: string; seat?: number | null }[];
   /** Saved memories to draw from, and how many AI players get how many. */
   memories?: { pool: Memory[]; settings: MemorySettings };
+  /** Personality per AI player, in the order of the AI seat configs ("" or missing: keep the seat's own, else random). */
+  personalities?: (string | null | undefined)[];
+  /** Personality presets that random picks come from. Defaults to the built-in list. */
+  personalityPool?: string[];
 }
 
 export function resolveRoles(config: GameConfig, o: Overrides): { roles: RoleCounts; rules: Partial<Rules> } {
@@ -113,7 +119,12 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
   if (cliModels.length) seatConfigs = Array.from({ length: agentCount }, (_, i) => ({ model: cliModels[i % cliModels.length] }));
   const fallbackModel = config.defaultModel;
   while (seatConfigs.length < agentCount) seatConfigs.push(fallbackModel && !o.bots ? { model: fallbackModel } : { bot: true });
-  if (o.bots) seatConfigs = seatConfigs.map(() => ({ bot: true }));
+  if (o.bots) seatConfigs = seatConfigs.map((p) => ({ bot: true, ...(p.personality ? { personality: p.personality } : {}) }));
+  // Personalities chosen for this game go with the AI player (and its model) wherever it ends up sitting.
+  seatConfigs = seatConfigs.map((p, i) => {
+    const pick = o.personalities?.[i];
+    return typeof pick === "string" && pick.trim() ? { ...p, personality: pick } : p;
+  });
 
   if (config.shuffleSeats !== false) {
     // Deterministic shuffle from the seed so replays match.
@@ -170,7 +181,9 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
     const a = agents[i];
     if (a instanceof LLMAgent) a.memories = list.map(memoryLine);
   }
-  const game = new Game({ roles, rules, agents, names, seed, memories });
+  // People bring their own way of talking; AI seats get theirs, or a random preset.
+  const styles = allSeats.map((p) => ("agent" in p ? null : p.personality?.trim() || undefined));
+  const game = new Game({ roles, rules, agents, names, seed, memories, styles, ...(o.personalityPool?.length ? { stylePool: o.personalityPool } : {}) });
   return { game, registry, seats: agents.map((a) => a.label) };
 }
 

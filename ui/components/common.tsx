@@ -731,3 +731,56 @@ export function FailurePrompts({ list, onChoose }: { list: Failure[]; onChoose: 
     </div>
   );
 }
+
+/** Most characters a personality may have (matches the server). */
+export const MAX_PERSONALITY_CHARS = 200;
+
+/**
+ * Personality for one AI player: random, a preset, or the host's own text. value "" means random.
+ * The custom text box stays open while it is chosen, even when empty.
+ */
+export function PersonalityPicker({ id, n, value, presets, onChange }: { id: string; n: number; value: string; presets: string[]; onChange: (v: string) => void }) {
+  const [picked, setCustom] = useState(false);
+  // Text that is no longer a preset (edited or deleted since) shows as the host's own.
+  const custom = picked || (!!value && !presets.includes(value));
+  const sel = custom ? "__custom" : value && presets.includes(value) ? value : "";
+  return (
+    <div>
+      <label htmlFor={id}>{t("personalityN", { n })}</label>
+      <select
+        id={id}
+        className="w-full"
+        value={sel}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === "__custom") {
+            setCustom(true);
+            onChange("");
+          } else {
+            setCustom(false);
+            onChange(v);
+          }
+        }}
+      >
+        <option value="">{t("personalityRandom")}</option>
+        {presets.map((p, i) => (
+          <option key={i} value={p}>
+            {p}
+          </option>
+        ))}
+        <option value="__custom">{t("personalityCustom")}</option>
+      </select>
+      {custom ? (
+        <input
+          id={`${id}Text`}
+          className="mt-1 w-full"
+          aria-label={t("personalityText", { n })}
+          maxLength={MAX_PERSONALITY_CHARS}
+          placeholder={t("personalityPlaceholder")}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : null}
+    </div>
+  );
+}

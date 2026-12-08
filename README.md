@@ -193,7 +193,24 @@ When retries run out, or the error can't be fixed by retrying, the host is asked
 
 ## How agents talk
 
-Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every player also gets a light speaking style for the game (dry, chatty, blunt, cautious, and so on), picked from `SPEAKING_STYLES` with its own seeded random stream, so a seed still deals and plays the same. The style is saved with each player in the game result. This only shapes speech; prompts still never ask for reasoning.
+Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every AI player also gets a personality for the game, which shapes how they talk. There are 17 built-in presets: dry, chatty, blunt, cautious, and so on, plus a habitual liar who bluffs even on the good side. People's seats get none.
+
+### Personalities
+
+- **Random (default):** each AI player gets a different preset, picked with its own seeded random stream, so a seed still deals and plays the same.
+- **Per AI player:** pick a preset or write your own text (one line, up to 200 characters).
+  - Web app: the **Personalities** section of game setup.
+  - Room host: the **Personalities** part of room settings, before the game starts.
+  - CLI: `--personality <n>=<text or #k>`, counted in model order, e.g. `--personality 2=#17 --personality 3="grumpy retired detective"`.
+  - Config file: a `personality` on an entry of `players`.
+
+  A personality goes with its AI player (and model) when seats are shuffled.
+- **Editing the presets:** random picks come from the preset list in `personalities.local.json` (change it with `--personality-file`).
+  - Web app: **Edit the preset list** under Personalities, to add, edit, delete or reset to the built-in list.
+  - CLI: `werewolf personalities` with `--add <text>`, `--set <n>=<text>`, `--delete <n>` or `--reset`.
+- **Where it shows:** the moderator view and replays show each player's personality, and it is saved with the player in the game result.
+
+Personalities shape style only. They never give hidden information, and prompts still never ask for reasoning.
 
 ## Model thinking summaries (optional)
 

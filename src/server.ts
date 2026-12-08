@@ -12,7 +12,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
 import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
-import type { DraftStream, FailureChoice, Game, GameResult, HostFailure, SpeechStream } from "./engine/game.ts";
+import { MAX_STYLE_CHARS, SPEAKING_STYLES, cleanStyle, type DraftStream, type FailureChoice, type Game, type GameResult, type HostFailure, type SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import { channelTeam } from "./engine/roles.ts";
 import type { Team } from "./engine/types.ts";
@@ -62,6 +62,8 @@ export interface RoomSettings {
   sheriff: boolean;
   /** How many AI players write lessons when the game ends (0 = none; the winners' MVP comes first, the rest are random). */
   memoryWriters: number;
+  /** Personality per AI player, in AI-player order ("" = a random preset). Only the first (seats - humanSeats) are used. */
+  personalities: string[];
 }
 
 export interface RoomOptions {
@@ -161,6 +163,7 @@ export class Room {
       anonymousVotes: opts.anonymousVotes ?? rules.anonymousVotes ?? false,
       sheriff: opts.sheriff ?? rules.sheriff ?? false,
       memoryWriters: opts.memory ? Math.min(opts.memory.writers ?? DEFAULT_MEMORY_WRITERS, ALL_WRITERS) : 0,
+      personalities: Array.from({ length: this.totalSeats }, (_, i) => cleanStyle(opts.overrides.personalities?.[i] ?? opts.config.players?.[i]?.personality ?? "")),
     };
   }
 
@@ -276,6 +279,16 @@ export class Room {
       if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "The number of AI players who write lessons must be a whole number from 0.");
       s.memoryWriters = Math.min(n, ALL_WRITERS);
     }
+    if (patch.personalities !== undefined) {
+      if (!Array.isArray(patch.personalities)) throw new HttpError(400, "personalities must be a list, one per AI player.");
+      const list = patch.personalities.slice(0, this.totalSeats).map((v, i) => {
+        if (v === null || v === undefined || v === "") return "";
+        if (typeof v !== "string") throw new HttpError(400, `AI player ${i + 1}: a personality must be text.`);
+        if (v.trim().length > MAX_STYLE_CHARS) throw new HttpError(400, `AI player ${i + 1}: a personality can be at most ${MAX_STYLE_CHARS} characters.`);
+        return cleanStyle(v);
+      });
+      s.personalities = Array.from({ length: this.totalSeats }, (_, i) => list[i] ?? "");
+    }
     this.settings = s;
     for (const m of this.members) m.agent = this.newAgent(m.name);
     this.touch();
@@ -290,6 +303,7 @@ export class Room {
       ...this.opts.overrides,
       rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff },
       language: this.settings.language,
+      personalities: this.settings.personalities,
       humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),
       ...(this.opts.memory && this.opts.memory.settings.agents > 0 ? { memories: { pool: this.opts.memory.store.list(), settings: this.opts.memory.settings } } : {}),
     });
@@ -366,6 +380,8 @@ export class Room {
       settings: this.settings,
       /** Whether this server keeps memories, so the host can choose who writes lessons. */
       memories: !!this.opts.memory,
+      /** Presets the host can pick from for each AI player's personality. */
+      personalityPresets: this.opts.overrides.personalityPool?.length ? this.opts.overrides.personalityPool : [...SPEAKING_STYLES],
       members: this.members.map((m) => ({
         id: m.id,
         name: m.name,

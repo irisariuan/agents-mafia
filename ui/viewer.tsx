@@ -27,7 +27,7 @@ interface Result {
   days: number;
   seed: number;
   rules: { language: string };
-  players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string; sheriff?: boolean }[];
+  players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string; sheriff?: boolean; style?: string }[];
   events: GameEvent[];
   brains: Record<string, { notebook: string; entries: BrainEntry[] }>;
   lovers?: [string, string];
@@ -291,6 +291,7 @@ function Replay(props: {
                         : ""}
                     </span>{" "}
                     <span className="text-[.85rem] text-accent">{decidingText(p.id)}</span>
+                    {p.style ? <span className="block text-[.85rem] text-muted">{t("personalityShown", { text: p.style })}</span> : null}
                   </button>
                 </li>
               );
