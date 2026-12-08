@@ -278,4 +278,15 @@ describe("web app memories", () => {
     const r = await call(app, "/api/admin/game", { roles: { werewolf: 1, villager: 4, seer: 1 }, humanSeats: 1, memoryAgents: -1 });
     expect(r.status).toBe(400);
   });
+
+  test("memory counts are bounded by seats with a model and by saved memories", async () => {
+    const app = new AppServer({ adminKey: "k", outDir: await tempDir(), memoryPath: join(await tempDir(), "m.json") });
+    await app.load();
+    await app.memories.add([memory("a"), memory("b")]);
+    const r = await call(app, "/api/admin/game", { roles: { werewolf: 1, villager: 4, seer: 1 }, humanSeats: 1, memoryAgents: 99, memoriesEach: 99 });
+    expect(r.status).toBe(200);
+    const room = (app as any).rooms.list()[0];
+    // Every AI seat is a bot, so nobody can hold memories; each is capped at the 2 saved.
+    expect(room.opts.memory.settings).toEqual({ agents: 0, each: 2 });
+  });
 });
