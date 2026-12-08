@@ -744,7 +744,7 @@ export function EventLine({ e, players, meId, dead }: { e: GameEvent; players?: 
   const sp = speechParts(e, players);
   if (sp)
     return (
-      <div className="ev ev-speech">
+      <div className="ev ev-speech" data-actor={e.actor}>
         <div className="speech-head">
           <EventTag e={e} players={players} meId={meId} />
           <Chip p={sp.p} variant="title" />
@@ -823,7 +823,7 @@ export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: stri
           .replace(/[….。]+$/u, "")
           .split("\u0000");
         return (
-          <div key={`${s.actor}:${s.channel}`} className="ev ev-speech ev-streaming" aria-busy={s.done ? undefined : true}>
+          <div key={`${s.actor}:${s.channel}`} className="ev ev-speech ev-streaming" data-actor={s.actor} data-done={s.done ? "" : undefined} aria-busy={s.done ? undefined : true}>
             <div className="speech-head">
               {s.channel === "wolves" ? (
                 <span className="chip chip-private chip-team">
@@ -884,10 +884,58 @@ export function LogBox({
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(follow);
   const frame = useRef(0);
-  // The speaking block slides up when it appears and down when it goes (none of it with reduced motion).
+  // The speaking block slides up when it appears (none of it with reduced motion). When a speech ends,
+  // its finished line in the log flies from where the speech was being written to where it lands.
   const liveRef = useRef<HTMLDivElement>(null);
   const lastLive = useRef<{ node: ReactNode; h: number } | null>(null);
   const [leaving, setLeaving] = useState<{ node: ReactNode; h: number } | null>(null);
+  /** Where each finished speech's words sat in the speaking block, relative to the scroll box. */
+  const spots = useRef(new Map<string, { x: number; y: number }>());
+  const seen = useRef(-1);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const lines = el?.querySelector("[role=log]")?.children;
+    if (!el || !lines) return;
+    const box = () => el.getBoundingClientRect();
+    const before = spots.current;
+    const now = new Map<string, { x: number; y: number }>();
+    const b = box();
+    for (const n of liveRef.current?.querySelectorAll<HTMLElement>("[data-actor][data-done]") ?? []) {
+      const r = n.querySelector(".speech-body")?.getBoundingClientRect();
+      if (r) now.set(n.dataset.actor!, { x: r.left - b.left, y: r.top - b.top });
+    }
+    spots.current = now;
+    const from = seen.current;
+    seen.current = lines.length;
+    if (from < 0 || lines.length <= from || !before.size) return;
+    // Lines new since the last render that a finished speech turned into.
+    const flights: [HTMLElement, { x: number; y: number }][] = [];
+    for (let i = from; i < lines.length; i++) {
+      const n = lines[i] as HTMLElement;
+      const spot = n.dataset.actor ? before.get(n.dataset.actor) : undefined;
+      if (spot && !now.has(n.dataset.actor!)) flights.push([n, spot]);
+    }
+    if (!flights.length) return;
+    // Nothing is left to slide away: the speech went into the log.
+    if (!live) lastLive.current = null;
+    if (prefersReducedMotion() || !Element.prototype.animate) return;
+    // Land where the reader will see it: a log held at its end scrolls there first.
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
+    const nb = box();
+    for (const [n, spot] of flights) {
+      const r = n.querySelector(".speech-body")?.getBoundingClientRect();
+      if (!r) continue;
+      const dx = spot.x - (r.left - nb.left);
+      const dy = spot.y - (r.top - nb.top);
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      n.classList.add("ev-landing");
+      const a = n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], {
+        duration: Math.min(560, 340 + Math.abs(dy) / 6),
+        easing: "cubic-bezier(.22,.8,.24,1)",
+      });
+      a.onfinish = a.oncancel = () => n.classList.remove("ev-landing");
+    }
+  });
   useLayoutEffect(() => {
     if (live) {
       lastLive.current = { node: live, h: liveRef.current?.offsetHeight ?? 0 };
@@ -897,6 +945,7 @@ export function LogBox({
     const last = lastLive.current;
     lastLive.current = null;
     if (!last || prefersReducedMotion()) return;
+    // A speech that ended without a line in the log (it was withdrawn) slides down out of view.
     setLeaving(last);
     const timer = setTimeout(() => setLeaving(null), 320);
     return () => clearTimeout(timer);

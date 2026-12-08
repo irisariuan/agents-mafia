@@ -119,6 +119,8 @@
   .ev { @apply py-2 border-b border-dashed border-line whitespace-pre-wrap; }
   .ev-phase { @apply text-accent font-semibold border-b-0 pt-4 pb-1; }
   .ev-streaming { @apply border-b-0 border-l-3 border-l-accent pl-3 mt-2; }
+  /* A finished speech flying from the speaking block to its place in the log, over the lines it passes. */
+  .ev-landing { @apply relative z-20 bg-panel; }
   /* A speech: the speaker's chip as a title line, the words below it. */
   .ev-speech { @apply py-3; }
   .speech-head { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
