@@ -4,6 +4,14 @@ import { ProviderError, RefusalError, toProviderError } from "./types.ts";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 const SERVER_FALLBACK_MODELS = /^claude-(fable-5(-[12])?|opus-5(-5)?|sonnet-5-5)$/;
+/** Models that take `speed: "fast"` on a plain Messages request (no beta, no waitlist). The Models API
+ *  doesn't report this, so it is a list. Claude Opus 5's fast mode is a research preview behind a waitlist. */
+const FAST_MODELS = /^claude-(opus-5-5|fable-5-2|mythos-5-2)$/;
+
+/** Does this model take fast mode? */
+export function anthropicFastMode(model: string): boolean {
+  return FAST_MODELS.test(model);
+}
 
 /** Anthropic Messages API, with model discovery through GET /v1/models. */
 export class AnthropicProvider implements LLMProvider {
@@ -11,6 +19,8 @@ export class AnthropicProvider implements LLMProvider {
   private client: Anthropic;
   private models = new Map<string, ModelInfo>();
   private noServerFallback = new Set<string>();
+  /** Models (or accounts) that rejected `speed: "fast"`: later requests go at standard speed. */
+  private noFast = new Set<string>();
 
   /** Models that take the server-side refusal fallback (beta). Others would reject the parameter. */
   private useServerFallback(model: string): boolean {
@@ -46,8 +56,9 @@ export class AnthropicProvider implements LLMProvider {
               structuredOutputs: !!caps.structured_outputs?.supported,
               thinking: !!caps.thinking?.types?.adaptive?.supported,
               effortLevels: caps.effort?.supported ? EFFORTS.filter((e) => caps.effort?.[e]?.supported) : [],
+              fastMode: anthropicFastMode(m.id),
             }
-          : undefined,
+          : { fastMode: anthropicFastMode(m.id) },
       };
       this.models.set(m.id, info);
       out.push(info);
@@ -69,8 +80,9 @@ export class AnthropicProvider implements LLMProvider {
                 structuredOutputs: !!caps.structured_outputs?.supported,
                 thinking: !!caps.thinking?.types?.adaptive?.supported,
                 effortLevels: caps.effort?.supported ? EFFORTS.filter((e) => caps.effort?.[e]?.supported) : [],
+                fastMode: anthropicFastMode(m.id),
               }
-            : undefined,
+            : { fastMode: anthropicFastMode(m.id) },
         });
       } catch {
         return undefined;
@@ -112,6 +124,7 @@ export class AnthropicProvider implements LLMProvider {
     if (structured) outputConfig.format = { type: "json_schema", schema: req.schema };
     if (effort) outputConfig.effort = effort;
 
+    const fast = !!req.fast && anthropicFastMode(req.model) && !this.noFast.has(req.model);
     const params = {
       model: req.model,
       max_tokens: maxTokens,
@@ -121,46 +134,63 @@ export class AnthropicProvider implements LLMProvider {
       // a readable summary of it (for the brain panel) instead of leaving the text out.
       ...(caps?.thinking ? { thinking: { type: "adaptive" as const, display: req.showThinking ? ("summarized" as const) : ("omitted" as const) } } : {}),
       ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
+      ...(fast ? { speed: "fast" as const } : {}),
     };
 
     try {
-      let response: { stop_reason: string | null; stop_details?: { category?: string | null } | null; content: { type: string; text?: string; thinking?: string }[]; usage: { input_tokens: number; output_tokens: number }; model: string };
-      if (this.useServerFallback(req.model)) {
-        // On a policy decline the API re-runs the request on a fallback model inside the same call.
-        try {
-          const betaParams = { ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
-          response = (req.onText
-            ? await this.streamed(this.client.beta.messages.stream(betaParams as any) as any, req.onText, req.onThinking)
-            : await this.client.beta.messages.create(betaParams as any)) as unknown as typeof response;
-        } catch (e) {
-          if (!(e instanceof Anthropic.BadRequestError)) throw e;
-          // This model or account doesn't take server-side fallbacks: remember and send a plain request.
-          this.noServerFallback.add(req.model);
-          response = (await this.plain(params, req.onText, req.onThinking)) as unknown as typeof response;
-        }
-      } else {
-        response = (await this.plain(params, req.onText, req.onThinking)) as unknown as typeof response;
-      }
-      if (response.stop_reason === "refusal") throw new RefusalError(response.stop_details?.category ?? null);
-      let text = "";
-      let reasoning = "";
-      let redacted = 0;
-      for (const block of response.content) {
-        if (block.type === "text") text += block.text ?? "";
-        else if (block.type === "thinking") reasoning += block.thinking ?? "";
-        // Encrypted by the API; there is nothing readable to show. Each decision is a fresh
-        // one-turn request, so thinking blocks never need to be passed back.
-        else if (block.type === "redacted_thinking") redacted++;
-      }
-      if (redacted) reasoning += `${reasoning ? "\n\n" : ""}[${redacted} thinking block${redacted === 1 ? "" : "s"} redacted by the API]`;
-      return {
-        text,
-        reasoning: req.showThinking && reasoning ? reasoning : undefined,
-        usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
-        model: response.model,
-      };
+      return await this.send(req, params);
     } catch (e) {
+      if (fast && e instanceof Anthropic.APIError && (e.status === 400 || e.status === 429)) {
+        // 400: this model or account doesn't take fast mode, so stop asking. 429: fast mode has its own
+        // rate limit, so this one request goes at standard speed (the docs' suggested fallback).
+        if (e.status === 400) this.noFast.add(req.model);
+        const { speed: _speed, ...standard } = params;
+        try {
+          return await this.send(req, standard);
+        } catch (e2) {
+          throw toProviderError(e2, "Anthropic");
+        }
+      }
       throw toProviderError(e, "Anthropic");
     }
+  }
+
+  private async send(req: CompletionRequest, params: Anthropic.MessageCreateParamsNonStreaming): Promise<CompletionResult> {
+    let response: { stop_reason: string | null; stop_details?: { category?: string | null } | null; content: { type: string; text?: string; thinking?: string }[]; usage: { input_tokens: number; output_tokens: number }; model: string };
+    if (this.useServerFallback(req.model)) {
+      // On a policy decline the API re-runs the request on a fallback model inside the same call.
+      try {
+        const betaParams = { ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
+        response = (req.onText
+          ? await this.streamed(this.client.beta.messages.stream(betaParams as any) as any, req.onText, req.onThinking)
+          : await this.client.beta.messages.create(betaParams as any)) as unknown as typeof response;
+      } catch (e) {
+        // With fast mode on, a 400 may be about speed: complete() drops speed first and comes back here.
+        if (!(e instanceof Anthropic.BadRequestError) || params.speed) throw e;
+        // This model or account doesn't take server-side fallbacks: remember and send a plain request.
+        this.noServerFallback.add(req.model);
+        response = (await this.plain(params, req.onText, req.onThinking)) as unknown as typeof response;
+      }
+    } else {
+      response = (await this.plain(params, req.onText, req.onThinking)) as unknown as typeof response;
+    }
+    if (response.stop_reason === "refusal") throw new RefusalError(response.stop_details?.category ?? null);
+    let text = "";
+    let reasoning = "";
+    let redacted = 0;
+    for (const block of response.content) {
+      if (block.type === "text") text += block.text ?? "";
+      else if (block.type === "thinking") reasoning += block.thinking ?? "";
+      // Encrypted by the API; there is nothing readable to show. Each decision is a fresh
+      // one-turn request, so thinking blocks never need to be passed back.
+      else if (block.type === "redacted_thinking") redacted++;
+    }
+    if (redacted) reasoning += `${reasoning ? "\n\n" : ""}[${redacted} thinking block${redacted === 1 ? "" : "s"} redacted by the API]`;
+    return {
+      text,
+      reasoning: req.showThinking && reasoning ? reasoning : undefined,
+      usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+      model: response.model,
+    };
   }
 }

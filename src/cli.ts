@@ -61,6 +61,8 @@ Options for play and batch:
   --retry-max-delay <ms> Longest retry delay (default 30000); a longer Retry-After still wins
   --native-thinking      Show each model's own thinking summary in the brain log (Anthropic,
                          OpenAI reasoning models). Never shared with other players.
+  --fast                 Fast output mode where the model takes it (Claude Opus 5.5, Fable 5.2;
+                         OpenAI models with the fast tier). Faster replies, about 2x the price.
   --out <dir>            Where to save the game log (default games/)
   --show-private         Also print wolf chat, night actions and private results
   --show-brains          Also print each player's private assessment (and thinking summary)
@@ -123,7 +125,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-wolf-skip-kill", "no-wolf-self-knife", "no-reflect", "clear", "reset", "native-thinking", "open", "dev", "prebuilt", "in-process", "no-ai-takeover", "no-seat-takeover"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-wolf-skip-kill", "no-wolf-self-knife", "no-reflect", "clear", "reset", "native-thinking", "fast", "open", "dev", "prebuilt", "in-process", "no-ai-takeover", "no-seat-takeover"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -158,6 +160,7 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
     models: args.flags.model,
     bots: args.has("bots"),
     showThinking: args.has("native-thinking") || undefined,
+    fast: args.has("fast") || undefined,
     retry: retryFrom(args),
     seed: args.one("seed") ? Number(args.one("seed")) : undefined,
     rules: {

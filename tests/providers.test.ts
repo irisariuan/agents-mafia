@@ -7,6 +7,8 @@ import { parseModelRef } from "../src/providers/registry.ts";
 let server: ReturnType<typeof Bun.serve>;
 const seen: { path: string; body: any; headers: Headers }[] = [];
 let rejectJsonSchema = false;
+/** Status to answer a request that sets speed: "fast" with (0 = accept). */
+let fastStatus = 0;
 
 beforeAll(() => {
   server = Bun.serve({
@@ -29,6 +31,10 @@ beforeAll(() => {
       if (url.pathname.startsWith("/v1/models/")) {
         return Response.json({ type: "model", id: "claude-test", display_name: "Claude Test", created_at: "2026-01-01T00:00:00Z", max_tokens: 128000,
           capabilities: { structured_outputs: { supported: true }, thinking: { supported: true, types: { adaptive: { supported: true } } }, effort: { supported: true, low: { supported: true } } } });
+      }
+      if (url.pathname === "/v1/messages" && body.speed === "fast" && fastStatus) {
+        const type = fastStatus === 429 ? "rate_limit_error" : "invalid_request_error";
+        return Response.json({ type: "error", error: { type, message: "fast mode unavailable" } }, { status: fastStatus });
       }
       if (url.pathname === "/v1/messages" && body.model === "claude-refuses") {
         return Response.json({
@@ -136,7 +142,56 @@ describe("Anthropic refusals", () => {
   });
 });
 
+describe("Anthropic fast mode", () => {
+  const p = () => new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
+  const last = () => seen.filter((s) => s.path === "/v1/messages").at(-1)!.body;
+  test("sent only when asked and only to models that take it", async () => {
+    fastStatus = 0;
+    const a = p();
+    await a.complete({ ...req, model: "claude-opus-5-5", fast: true });
+    expect(last().speed).toBe("fast");
+    await a.complete({ ...req, model: "claude-opus-5-5" });
+    expect(last().speed).toBeUndefined();
+    await a.complete({ ...req, model: "claude-test", fast: true });
+    expect(last().speed).toBeUndefined();
+  });
+  test("a fast-mode rate limit falls back to standard for that request only", async () => {
+    fastStatus = 429;
+    const a = p();
+    const res = await a.complete({ ...req, model: "claude-opus-5-5", fast: true });
+    expect(res.text).toContain("P3");
+    expect(last().speed).toBeUndefined();
+    const before = seen.length;
+    await a.complete({ ...req, model: "claude-opus-5-5", fast: true });
+    expect(seen.slice(before).some((s) => s.body?.speed === "fast")).toBe(true);
+    fastStatus = 0;
+  });
+  test("a model that rejects fast mode goes standard and is remembered", async () => {
+    fastStatus = 400;
+    const a = p();
+    await a.complete({ ...req, model: "claude-fable-5-2", fast: true });
+    expect(last().speed).toBeUndefined();
+    // The server-side fallback is still asked for: the 400 was about speed, not fallbacks.
+    expect(last().fallbacks).toBe("default");
+    const before = seen.length;
+    await a.complete({ ...req, model: "claude-fable-5-2", fast: true });
+    expect(seen.slice(before).some((s) => s.body?.speed === "fast")).toBe(false);
+    fastStatus = 0;
+  });
+  test("discovery marks which models take fast mode", async () => {
+    const a = p();
+    const models = await a.listModels();
+    expect(models.find((m) => m.id === "claude-test")!.capabilities!.fastMode).toBe(false);
+  });
+});
+
 describe("OpenAI-compatible adapter", () => {
+  test("compatible servers never get a service tier and are marked without fast mode", async () => {
+    const p = new OpenAICompatibleProvider("local", { type: "openai", baseURL: `${base()}/oai` });
+    await p.complete({ ...req, model: "gpt-test", fast: true });
+    expect(seen.filter((s) => s.path === "/oai/chat/completions").at(-1)!.body.service_tier).toBeUndefined();
+    expect((await p.listModels()).every((m) => m.capabilities?.fastMode === false)).toBe(true);
+  });
   test("discovers chat models, skips embeddings, keeps extra metadata", async () => {
     const p = new OpenAICompatibleProvider("local", { type: "openai", baseURL: `${base()}/oai`, apiKeyEnv: "TEST_KEY" });
     const models = await p.listModels();

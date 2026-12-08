@@ -30,6 +30,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
   /** Models that rejected a Responses API call with a reasoning summary (e.g. non-reasoning models). */
   private noReasoningSummary = new Set<string>();
   private responsesApi: boolean;
+  /** Models that rejected `service_tier: "fast"`: later requests go at standard speed. */
+  private noFast = new Set<string>();
 
   constructor(readonly name: string, config: ProviderConfig) {
     this.baseURL = config.baseURL ?? "https://api.openai.com/v1";
@@ -58,12 +60,17 @@ export class OpenAICompatibleProvider implements LLMProvider {
         // OpenRouter and some servers add richer fields.
         contextWindow: extra.context_length ?? extra.top_provider?.context_length ?? extra.max_model_len ?? undefined,
         maxOutputTokens: extra.top_provider?.max_completion_tokens ?? undefined,
+        // Fast mode is OpenAI's own service tier; /v1/models doesn't say which models take it, so
+        // there it stays unknown (offered, and dropped if the model rejects it). Other servers: no.
         capabilities: Array.isArray(extra.supported_parameters)
           ? {
               structuredOutputs: extra.supported_parameters.includes("structured_outputs") || extra.supported_parameters.includes("response_format"),
               thinking: extra.supported_parameters.includes("reasoning"),
+              ...(this.isOpenAI ? {} : { fastMode: false }),
             }
-          : undefined,
+          : this.isOpenAI
+            ? undefined
+            : { fastMode: false },
       });
     }
     return out.sort((a, b) => a.id.localeCompare(b.id));
@@ -132,9 +139,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
    * reasoning summary. Returns null if this model doesn't take one, so the caller falls back
    * to Chat Completions.
    */
-  private async withReasoningSummary(req: CompletionRequest): Promise<CompletionResult | null> {
+  private async withReasoningSummary(req: CompletionRequest, fast: boolean): Promise<CompletionResult | null> {
     const body = {
       model: req.model,
+      ...(fast ? { service_tier: "fast" as const } : {}),
       instructions: req.system,
       input: req.user,
       max_output_tokens: req.maxTokens,
@@ -192,7 +200,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
         }
       }
     } catch (e) {
-      if (e instanceof OpenAI.APIError && (e.status === 400 || e.status === 404 || e.status === 422)) {
+      // With fast mode on, a 400 may be about service_tier: complete() retries at standard speed first.
+      if (e instanceof OpenAI.APIError && (e.status === 400 || e.status === 404 || e.status === 422) && !fast) {
         this.noReasoningSummary.add(req.model);
         return null;
       }
@@ -204,9 +213,25 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
+    // Fast mode (service_tier "fast", formerly "priority") is OpenAI's own; compatible servers don't get it.
+    const fast = !!req.fast && this.isOpenAI && !this.noFast.has(req.model);
+    try {
+      return await this.completeAt(req, fast);
+    } catch (e) {
+      if (fast && e instanceof ProviderError && (e.status === 400 || e.status === 422 || e.status === 429)) {
+        // 400/422: this model doesn't take fast mode, so stop asking. 429: fast mode's own rate limit,
+        // so this one request goes at standard speed.
+        if (e.status !== 429) this.noFast.add(req.model);
+        return this.completeAt(req, false);
+      }
+      throw e;
+    }
+  }
+
+  private async completeAt(req: CompletionRequest, fast: boolean): Promise<CompletionResult> {
     if (req.showThinking && this.responsesApi && !this.noReasoningSummary.has(req.model)) {
       try {
-        const res = await this.withReasoningSummary(req);
+        const res = await this.withReasoningSummary(req, fast);
         if (res) return res;
       } catch (e) {
         throw toProviderError(e, this.name);
@@ -222,6 +247,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
             { role: "user" as const, content: req.user },
           ],
           ...(this.isOpenAI ? { max_completion_tokens: req.maxTokens } : { max_tokens: req.maxTokens }),
+          ...(fast ? { service_tier: "fast" as const } : {}),
           ...(req.effort && this.isOpenAI ? { reasoning_effort: req.effort === "xhigh" || req.effort === "max" ? "high" : req.effort } : {}),
           ...(mode === "json_schema"
             ? { response_format: { type: "json_schema" as const, json_schema: { name: "decision", schema: req.schema } } }
@@ -238,7 +264,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
       } catch (e) {
         lastError = e;
         // A 400/422 with a response_format usually means the server doesn't support that mode: try the next one.
-        if (e instanceof OpenAI.APIError && (e.status === 400 || e.status === 422) && mode !== "none" && this.jsonMode === "auto") continue;
+        // With fast mode on, the 400 may be about service_tier instead: complete() retries at standard speed.
+        if (e instanceof OpenAI.APIError && (e.status === 400 || e.status === 422) && mode !== "none" && this.jsonMode === "auto" && !fast) continue;
         break;
       }
     }
