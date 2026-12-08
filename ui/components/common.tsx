@@ -358,19 +358,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
     setTapped(false);
   };
   // The floating details follow nothing: they close when the page or the log scrolls, or on Escape.
-  useEffect(() => {
-    if (!tip) return;
-    const close = () => hide();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && hide();
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", key);
-    };
-  }, [tip]);
+  useCloseOnMove(!!tip, hide);
   const details = (
     <>
       {you ? <>{p.name} </> : null}
@@ -461,25 +449,58 @@ function lineRight(el: HTMLElement): number {
 
 /** The floating card with a chip's seat id and role. For sighted users only: the chip's own text has the same words. */
 function ChipTip({ at, lang, hint, children }: { at: DOMRect; lang: string; hint: string; children: ReactNode }) {
+  return (
+    <Floating at={at} className="chip-tip" lang={lang}>
+      <span>{children}</span>
+      <span className="chip-tip-hint">{hint}</span>
+    </Floating>
+  );
+}
+
+/** Keep a box of this size next to `at` and inside the window: below it, or above when there's no room, shifted sideways to fit. */
+export function placeNear(at: { left: number; top: number; bottom: number }, w: number, h: number, vw: number, vh: number, gap = 6, margin = 8) {
+  const left = Math.max(margin, Math.min(at.left, vw - w - margin));
+  const below = at.bottom + gap;
+  const above = at.top - gap - h;
+  const top = below + h <= vh - margin || above < margin ? Math.max(margin, Math.min(below, vh - h - margin)) : above;
+  return { left, top };
+}
+
+/**
+ * A card floating by an element, drawn on top of the page (outside any scroll box that would clip it)
+ * and kept inside the window: it wraps at the window's width, drops below the element or rises above
+ * it, and slides sideways near the edges. Decorative: give the same words to screen readers elsewhere.
+ */
+function Floating({ at, className, lang, children }: { at: DOMRect; className: string; lang?: string; children: ReactNode }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const left = Math.max(8, Math.min(at.left, window.innerWidth - w - 8));
-    // Below the chip, or above it when there is no room below.
-    const top = at.bottom + 6 + h > window.innerHeight - 8 ? Math.max(8, at.top - 6 - h) : at.bottom + 6;
-    setPos({ left, top });
+    setPos(placeNear(at, el.offsetWidth, el.offsetHeight, document.documentElement.clientWidth, window.innerHeight));
   }, [at]);
   return createPortal(
-    <span ref={ref} className="chip-tip" aria-hidden="true" lang={lang} data-ready={pos ? "" : undefined} style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
-      <span>{children}</span>
-      <span className="chip-tip-hint">{hint}</span>
+    <span ref={ref} className={`floating ${className}`} aria-hidden="true" lang={lang} data-ready={pos ? "" : undefined} style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}>
+      {children}
     </span>,
     document.body,
   );
+}
+
+/** Close a floating card when the page or a scroll box scrolls, the window resizes, or on Escape. */
+function useCloseOnMove(open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [open]);
 }
 
 const reEsc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -492,34 +513,44 @@ const reEsc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function Term({ id }: { id: string }) {
   useLang();
   const tipId = useId();
-  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<DOMRect | null>(null);
+  const close = () => setAt(null);
+  // Anchor on the term's first line box, so a term that wraps gets its card by its start.
+  const open = () => ref.current && setAt(ref.current.getClientRects()[0] ?? ref.current.getBoundingClientRect());
+  useCloseOnMove(!!at, close);
   const g = GLOSSARY_BY_ID.get(id);
   if (!g) return <>{id}</>;
   const name = t("term_" + id);
   return (
     <span
+      ref={ref}
       className="term"
       tabIndex={0}
       aria-describedby={tipId}
       data-term={id}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
-      onClick={() => setOpen((x) => !x)}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") setOpen(false);
-      }}
+      data-open={at ? "" : undefined}
+      onMouseEnter={open}
+      onMouseLeave={close}
+      onFocus={open}
+      onBlur={close}
+      onClick={() => (at ? close() : open())}
     >
       <Icon name={termIcon(id)} className="term-icon" />
       {name}
-      <span role="tooltip" id={tipId} className="term-tip" hidden={!open}>
-        <b aria-hidden="true">
-          <Icon name={termIcon(id)} className="mr-1" />
-          {name}
-        </b>
+      {/* The description, for screen readers; the card on screen is a copy drawn on top of the page. */}
+      <span role="tooltip" id={tipId} className="sr-only">
         {t("termdesc_" + id)}
       </span>
+      {at ? (
+        <Floating at={at} className="term-tip">
+          <b>
+            <Icon name={termIcon(id)} className="mr-1" />
+            {name}
+          </b>
+          {t("termdesc_" + id)}
+        </Floating>
+      ) : null}
     </span>
   );
 }

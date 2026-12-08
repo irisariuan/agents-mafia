@@ -172,11 +172,13 @@
   }
   .term:focus-visible { @apply outline-2 outline-accent; }
   .term-icon { @apply no-underline inline-block mr-0.5 text-[.9em]; }
-  .term-tip {
-    @apply absolute left-0 top-full z-30 mt-1 w-max max-w-[min(22rem,80vw)] rounded-md border border-edge bg-panel px-2.5 py-1.5 text-[.85rem] leading-snug text-text shadow-lg whitespace-normal;
-    text-decoration: none;
+  /* Floating cards (see Floating): on top of the page, never wider than the window. */
+  .floating {
+    @apply fixed z-50 w-max rounded-md border border-edge bg-panel px-2.5 py-1.5 text-text shadow-lg;
+    max-width: min(22rem, calc(100vw - 16px)); white-space: normal; overflow-wrap: anywhere; pointer-events: none;
+    font-style: normal; font-weight: normal; text-decoration: none; text-align: start;
   }
-  .term-tip[hidden] { display: none; }
+  .term-tip { @apply block text-[.85rem] leading-snug; }
   .term-tip b { @apply block mb-0.5; }
   .chip-sub { @apply text-muted text-[.85em]; }
   /* The seat id and role, folded away until the chip is hovered, focused, tapped or selected; a title
@@ -194,8 +196,7 @@
   .chip-title .chip-more { transition: none; }
   /* When the details don't fit on the chip's line, they show in a small card floating by the chip instead. */
   .chip-tip {
-    @apply fixed z-50 flex flex-col gap-0.5 rounded-md border border-edge bg-panel px-2.5 py-1.5 text-sm text-text shadow-lg;
-    pointer-events: none; white-space: nowrap;
+    @apply flex flex-col gap-0.5 text-sm;
     opacity: 0; transform: translateY(-2px);
     transition: opacity 140ms ease-out, transform 140ms ease-out;
   }
