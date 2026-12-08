@@ -170,17 +170,29 @@
      centred on the chip's own box, and the chip as a whole sits on the middle of the surrounding text.
      The disc is the tallest thing in it, so the chip is exactly disc + 2 x --g high. The disc and --g are
      whole pixels, so the gap renders the same above, below and to the left of the disc (measured from
-     screenshots; fractional sizes rounded one side a pixel bigger). */
+     screenshots; fractional sizes rounded one side a pixel bigger). The height is also set outright
+     (disc + 2 x --g + the border), so no browser default for buttons or line height can stretch it. */
   .chip {
     @apply inline-flex items-center min-h-0 mx-0.5 rounded-full text-[.95em] bg-transparent border text-text cursor-pointer whitespace-nowrap;
     --g: round(.15em, 1px);
     line-height: 1; padding: var(--g) .375rem;
+    box-sizing: border-box; height: calc(round(1.04em, 1px) + 2 * var(--g) + 2px); min-height: 0; max-height: none;
     vertical-align: middle; position: relative; top: -.1em;
     border-color: var(--pc, var(--edge));
   }
   .chip > .chip-mark, .chip > .pmark { vertical-align: 0; }
   .chip .pmark { width: round(1.3em, 1px); height: round(1.3em, 1px); }
   .chip:has(> .chip-mark:first-child) { padding-left: var(--g); }
+  /* The disc fills the chip's inner height and stays round, so its gap to the border is the same on
+     every side even if a browser makes the chip taller than designed. */
+  .chip > .chip-mark { align-self: stretch; aspect-ratio: 1; }
+  .chip > .chip-mark > .pmark { width: 100%; height: 100%; }
+  /* Browsers without round(): the same sizes, unrounded. */
+  @supports not (width: round(1em, 1px)) {
+    .chip { --g: 2px; height: calc(1.04em + 6px); }
+    .chip .pmark { width: 1.3em; height: 1.3em; }
+    .chip-title { --g: 5px; height: calc(1.04em + 12px); }
+  }
   .chip:hover { @apply border-accent; }
   /* A chip that shows a role (not a villager's seat icon) is filled with its seat color, with the text and
      icons in the disc's foreground color, so special roles stand out from villagers at a glance. */
@@ -248,7 +260,6 @@
   .chip-x { width: 100%; height: 100%; contain: size; color: var(--scratch-seat); pointer-events: none; overflow: visible; }
   /* The wolf scratch: three claw marks over the seat icon, white on a dark disc and red on a light one (no outline). */
   .chip-mark.role .chip-x { color: var(--scratch-role); }
-  .chip-known .chip-mark.role .chip-x { color: var(--scratch-seat); }
   .chip-x path { fill: currentColor; }
   /* Private variant: a log line only this player (or team) sees. Dashed outline and a lock, so it never
      looks like a mention; the lock and the words say it, not the color alone. */
