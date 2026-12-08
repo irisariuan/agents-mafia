@@ -79,7 +79,8 @@ export function systemPrompt(view: PlayerView, memories: string[] = []): string 
     "- `notes`: your notebook. It replaces your previous notebook each time, so keep what you still need: claims, suspicions, vote patterns, your plan. Under 200 words.",
     "- Base everything on what you have seen in the game log below. Do not invent events.",
     "- Bluffing is part of the game, especially for wolves.",
-    "- Stay in character as a player. Refer to players by name and id, e.g. \"Alex (P3)\".",
+    "- Stay in character as a player.",
+    "- When you mention a player in `speech`, `assessment` or `notes`, write @ and their seat id, e.g. @P3. Everyone sees it as that player's name. Don't write names in other forms.",
     `- Speak and write your notes in ${lang}. Keep speeches natural and under ${view.rules.maxSpeechChars} characters; longer speeches are cut off.`,
     ...(languageNote(view.rules.language) ? [`- ${languageNote(view.rules.language)}`] : []),
     "- Reply with a single JSON object that matches the requested format, and nothing else.",
@@ -107,6 +108,7 @@ export function minimalSystemPrompt(view: PlayerView): string {
     "# Your role",
     role.summary,
     `Speak in ${languageName(view.rules.language)}. ${languageNote(view.rules.language)}`.trim(),
+    "Mention players as @ and their seat id, e.g. @P3.",
     "Reply with a single JSON object in the requested format, and nothing else.",
   ].join("\n");
 }

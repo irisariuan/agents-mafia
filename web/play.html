@@ -133,7 +133,8 @@ function onSnapshot(data) {
 
 function updateStreams() {
   const el = document.getElementById("streams");
-  if (el) el.innerHTML = speeches.html();
+  const players = (state && ((state.view && state.view.players) || state.players)) || [];
+  if (el) el.innerHTML = speeches.html(undefined, (txt) => mentionHtml(txt, mentionCtx(players)));
 }
 
 function setConn(on) {
@@ -190,6 +191,7 @@ function playerName(view, id) {
 function render() {
   renderPage();
   updateStreams();
+  applyHighlight();
 }
 
 function renderPage() {
@@ -435,9 +437,33 @@ function bindHost() {
   });
 }
 
-function renderLog(events, players, meId) {
-  return events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e, players, meId)}${esc(e.text)}</div>`).join("");
+// Mentions in the log are chips; clicking one highlights that player in the table. Roles show only after the game.
+function mentionCtx(players, showRoles) { return { players: players || [], showRoles: !!showRoles }; }
+
+function renderLog(events, players, meId, showRoles) {
+  const ctx = mentionCtx(players, showRoles);
+  return events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e, players, meId)}${mentionHtml(e.text, ctx)}</div>`).join("");
 }
+
+let highlighted = null;
+function applyHighlight() {
+  document.querySelectorAll("[data-seat]").forEach((li) => {
+    const on = li.dataset.seat === highlighted;
+    li.classList.toggle("hl", on);
+    if (on) li.setAttribute("aria-current", "true"); else li.removeAttribute("aria-current");
+  });
+}
+document.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-player]");
+  if (!chip) return;
+  highlighted = chip.dataset.player;
+  applyHighlight();
+  const li = document.querySelector(`[data-seat="${highlighted}"]`);
+  if (li) li.scrollIntoView({ block: "nearest" });
+  const players = (state && ((state.view && state.view.players) || (state.result && state.result.players) || state.players)) || [];
+  const p = players.find((x) => x.id === highlighted);
+  if (p) announce(t("playerHighlighted", { name: `${p.name} (${p.id})` }));
+});
 
 function renderGame() {
   const v = state.view;
@@ -445,7 +471,7 @@ function renderGame() {
   const roleLine = `${esc(roleName(me.role))} · ${t("team")}: ${esc(teamName(me.team))}`;
   const mates = v.teammates.length ? `<p>${t("teammates")}: ${v.teammates.map((id) => esc(playerName(v, id))).join(", ")}</p>` : "";
   const offline = new Set((state.members || []).filter((m) => !m.connected).map((m) => m.name));
-  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.id !== me.id && offline.has(p.name) ? ` · <span class="muted">${t("offline")}</span>` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
+  const players = v.players.map((p) => `<li data-seat="${p.id}" class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${playerMark(p.id)}${esc(p.name)} (${p.id})${p.id === me.id ? ` · ${t("you")}` : ""}${p.id !== me.id && offline.has(p.name) ? ` · <span class="muted">${t("offline")}</span>` : ""}${p.alive ? "" : ` · ${t("dead")}`}${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
   return `<div class="grid">
     <div class="side">
       <div class="panel"><h2>${t("role")}</h2><p><b>${esc(me.name)} (${me.id})</b></p><p>${roleLine}</p>${mates}</div>
@@ -497,6 +523,9 @@ function renderTurn() {
 function me_alive() { return state.view && state.view.me.alive; }
 
 function bindGame(changed) {
+  const others = () => state.view.players.filter((p) => p.id !== state.view.me.id);
+  attachMentions(document.getElementById("speech"), others);
+  attachMentions(document.getElementById("notes"), others);
   const log = document.getElementById("log"); if (log && changed) log.scrollTop = log.scrollHeight;
   document.querySelectorAll("[data-act]").forEach((b) => {
     b.onclick = async () => {
@@ -523,18 +552,18 @@ function bindGame(changed) {
 function winnerText(w) { return t("winner", { w: t(w) }); }
 
 function renderOver(result, mySeat) {
-  const roles = result.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === mySeat ? "me" : ""}">${esc(p.name)} (${p.id}): <b>${esc(roleName(p.role))}</b> <span class="muted">${esc(p.agent)}</span></li>`).join("");
+  const roles = result.players.map((p) => `<li data-seat="${p.id}" class="${p.alive ? "" : "dead"} ${p.id === mySeat ? "me" : ""}">${playerMark(p.id, p.role)}${esc(p.name)} (${p.id}): <b>${esc(roleName(p.role))}</b> <span class="muted">${esc(p.agent)}</span></li>`).join("");
   const mine = mySeat ? result.events.filter((e) => e.visibility.kind === "public" || (e.visibility.kind === "players" && e.visibility.ids.includes(mySeat)) || (e.visibility.kind === "team" && result.players.find((p) => p.id === mySeat)?.team === e.visibility.team)) : result.events.filter((e) => e.visibility.kind === "public");
   try { localStorage.setItem("werewolf.lastResult", JSON.stringify(result)); } catch {}
   return `<div class="grid">
     <div class="side"><div class="panel"><h2>${t("gameOver")}</h2><p><b>${winnerText(result.winner)}</b></p><p><a href="/viewer" target="_blank">${t("replay")}</a></p></div>
     <div class="panel"><h2>${t("roles")}</h2><ul class="players">${roles}</ul></div></div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(mine, result.players, mySeat)}</div></section></div>`;
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(mine, result.players, mySeat, true)}</div></section></div>`;
 }
 
 function renderSpectate() {
   if (state.result) return renderOver(state.result, null);
-  const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
+  const players = (state.players || []).map((p) => `<li data-seat="${p.id}" class="${p.alive ? "" : "dead"}">${playerMark(p.id)}${esc(p.name)} (${p.id})${p.alive ? "" : ` · ${t("dead")}`}</li>`).join("");
   return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
     <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" role="log" tabindex="0" aria-labelledby="logTitle"${gameLangAttr()}>${renderLog(state.events || [], state.players)}</div><div id="streams" class="streams"${gameLangAttr()}></div></section></div>`;
 }

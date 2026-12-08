@@ -162,6 +162,15 @@ const UI = {
     selectPlayer: "Show {name}'s reasoning",
     noGameYet: "No game has been set up yet. Ask the host for the link.",
     liveWaiting: "Waiting for the game to start…",
+    chipShow: "Show {name}",
+    chipBrain: "Open {name}'s brain",
+    mentionHint: "Type @ to mention a player.",
+    mentionList: "Players to mention",
+    mentionMatches: "{n} players match. Use the up and down arrows, then Enter.",
+    mentionNone: "No player matches.",
+    mentionAdded: "Mentioned {name}.",
+    playerHighlighted: "{name} is highlighted in the table.",
+    showingBrain: "Showing {name}'s brain.",
     tokensHeader: "Tokens",
     privateTo: "private · {who}",
     decidingNow: "Deciding now: {kind}",
@@ -487,6 +496,15 @@ const UI = {
     selectPlayer: "查看 {name} 的思考",
     noGameYet: "还没有设置游戏，请向房主索取链接。",
     liveWaiting: "等待游戏开始……",
+    chipShow: "显示 {name}",
+    chipBrain: "打开 {name} 的思考",
+    mentionHint: "输入 @ 可提及玩家。",
+    mentionList: "可提及的玩家",
+    mentionMatches: "有 {n} 名玩家符合。用上下方向键选择，再按回车。",
+    mentionNone: "没有符合的玩家。",
+    mentionAdded: "已提及 {name}。",
+    playerHighlighted: "已在座位表中标出 {name}。",
+    showingBrain: "正在显示 {name} 的思考。",
     tokensHeader: "Token",
     privateTo: "私密 · {who}",
     decidingNow: "正在决定：{kind}",
@@ -812,6 +830,15 @@ const UI = {
     selectPlayer: "查看 {name} 的思考",
     noGameYet: "還沒有設定遊戲，請向房主索取連結。",
     liveWaiting: "等待遊戲開始…",
+    chipShow: "顯示 {name}",
+    chipBrain: "開啟 {name} 的思考",
+    mentionHint: "輸入 @ 可提及玩家。",
+    mentionList: "可提及的玩家",
+    mentionMatches: "有 {n} 名玩家符合。用上下方向鍵選擇，再按 Enter。",
+    mentionNone: "沒有符合的玩家。",
+    mentionAdded: "已提及 {name}。",
+    playerHighlighted: "已在座位表中標出 {name}。",
+    showingBrain: "正在顯示 {name} 的思考。",
     tokensHeader: "Token",
     privateTo: "私密 · {who}",
     decidingNow: "正在決定：{kind}",
@@ -1126,6 +1153,15 @@ const UI = {
     selectPlayer: "{name} の思考を表示",
     noGameYet: "まだゲームが設定されていません。ホストにリンクを聞いてください。",
     liveWaiting: "ゲームの開始を待っています…",
+    chipShow: "{name} を表示",
+    chipBrain: "{name} の思考を開く",
+    mentionHint: "@ を入力するとプレイヤーをメンションできます。",
+    mentionList: "メンションできるプレイヤー",
+    mentionMatches: "{n} 人が該当します。上下の矢印キーで選び、Enter を押してください。",
+    mentionNone: "該当するプレイヤーはいません。",
+    mentionAdded: "{name} をメンションしました。",
+    playerHighlighted: "席表で {name} を強調表示しました。",
+    showingBrain: "{name} の思考を表示しています。",
     tokensHeader: "トークン",
     privateTo: "非公開 · {who}",
     decidingNow: "決定中：{kind}",
@@ -1440,6 +1476,15 @@ const UI = {
     selectPlayer: "{name}의 생각 보기",
     noGameYet: "아직 게임이 설정되지 않았습니다. 방장에게 링크를 요청하세요.",
     liveWaiting: "게임 시작을 기다리는 중…",
+    chipShow: "{name} 보기",
+    chipBrain: "{name} 님의 생각 열기",
+    mentionHint: "@를 입력하면 플레이어를 언급할 수 있습니다.",
+    mentionList: "언급할 플레이어",
+    mentionMatches: "{n}명이 일치합니다. 위아래 화살표로 고른 뒤 Enter를 누르세요.",
+    mentionNone: "일치하는 플레이어가 없습니다.",
+    mentionAdded: "{name} 님을 언급했습니다.",
+    playerHighlighted: "좌석표에서 {name} 님을 강조했습니다.",
+    showingBrain: "{name} 님의 생각을 보여 줍니다.",
     tokensHeader: "토큰",
     privateTo: "비공개 · {who}",
     decidingNow: "결정 중: {kind}",
@@ -1742,6 +1787,20 @@ const BASE_CSS = `
   .caret { color:var(--accent); animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity:0; } }
   .conn { font-size:.85rem; color:var(--muted); }
+  :root { --pc0:#f2a65a;--pc1:#6cb6ec;--pc2:#7fd18b;--pc3:#e58ad8;--pc4:#f07c6c;--pc5:#e8d35a;--pc6:#5fd3c6;--pc7:#b59cf5;--pc8:#f5a3b8;--pc9:#9ccf5f;--pc10:#7ab0ff;--pc11:#d8b48a; }
+  @media (prefers-color-scheme: light) { :root { --pmfg:#fff;  --pc0:#a6510c;--pc1:#0b5ea8;--pc2:#1d6b2c;--pc3:#9a2f8c;--pc4:#b3261e;--pc5:#7a6400;--pc6:#00716a;--pc7:#5b3fb5;--pc8:#a8325a;--pc9:#4d6b12;--pc10:#2b54b8;--pc11:#7a5326; } }
+  .pmark { display:inline-block; width:1.3em; height:1.3em; line-height:1.3em; text-align:center; border-radius:50%; background:var(--pc); color:var(--pmfg, #111); font-size:.8em; margin-right:4px; vertical-align:.05em; font-family:system-ui, sans-serif; }
+  .pmark.role { font-size:.75em; }
+  .chip { border-color:var(--pc, var(--edge)) !important; }
+  .chip { display:inline; min-height:auto; padding:0 6px; margin:0 1px; border-radius:999px; font-size:.95em; line-height:1.4; background:transparent; border:1px solid var(--edge); color:var(--text); cursor:pointer; white-space:nowrap; }
+  .chip:hover { border-color:var(--accent); }
+  .chip .chip-id { color:var(--muted); font-size:.85em; }
+  .chip .chip-role { color:var(--muted); font-size:.85em; }
+  .chip.wolf .chip-role { color:var(--wolf); }
+  .players li.hl { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+  .mention-list { list-style:none; margin:4px 0 0; padding:4px; border:1px solid var(--edge); border-radius:6px; background:var(--panel); max-height:12rem; overflow:auto; }
+  .mention-list li { padding:4px 8px; border-radius:4px; cursor:pointer; }
+  .mention-list li[aria-selected="true"] { background:var(--accent); color:#16130c; }
   .conn.on::before { content:"● "; color:var(--ok); }
 `;
 
@@ -1893,8 +1952,132 @@ function speechTracker() {
     },
     dropDone() { for (const [k, v] of lines) if (v.done) lines.delete(k); },
     clear() { lines.clear(); },
-    html(show = () => true) {
-      return [...lines.values()].filter(show).map((s) => `<div class="ev streaming"${s.done ? "" : ' aria-busy="true"'}>${s.channel === "wolves" ? `<span class="tag wolf">${esc(t("wolvesOnly"))}</span>` : ""}<span class="muted">${esc(t(s.channel === "wolves" ? "wolvesSpeaking" : "speakingNow", { name: s.speaker }))}</span> ${esc(s.text)}${s.done ? "" : '<span class="caret" aria-hidden="true">▍</span>'}</div>`).join("");
+    html(show = () => true, fmt = esc) {
+      return [...lines.values()].filter(show).map((s) => `<div class="ev streaming"${s.done ? "" : ' aria-busy="true"'}>${s.channel === "wolves" ? `<span class="tag wolf">${esc(t("wolvesOnly"))}</span>` : ""}<span class="muted">${fmt(t(s.channel === "wolves" ? "wolvesSpeaking" : "speakingNow", { name: s.speaker }))}</span> ${fmt(s.text)}${s.done ? "" : '<span class="caret" aria-hidden="true">▍</span>'}</div>`).join("");
     },
   };
+}
+
+
+// ---------- player mentions ----------
+
+/**
+ * Text with player mentions turned into chips. Mentions are @P3 (what players write) and "Alex (P3)"
+ * (how the moderator names players). ctx.players is [{id, name, role?, team?}]; roles are shown only
+ * when ctx.showRoles is true, i.e. in the moderator view. Everything else is escaped.
+ */
+function mentionHtml(text, ctx) {
+  text = String(text ?? "");
+  const players = (ctx && ctx.players) || [];
+  if (!players.length || !text) return esc(text);
+  const byId = new Map(players.map((p) => [p.id.toUpperCase(), p]));
+  const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const labels = players.map((p) => `${reEsc(p.name)} \\(${reEsc(p.id)}\\)`).sort((a, b) => b.length - a.length);
+  const re = new RegExp(`(${labels.join("|")})|@(P\\d+)(?!\\d)`, "gi");
+  let out = "", last = 0, m;
+  while ((m = re.exec(text))) {
+    let p = null;
+    if (m[2]) p = byId.get(m[2].toUpperCase());
+    else { const id = /\((P\d+)\)$/i.exec(m[1]); p = id && byId.get(id[1].toUpperCase()); }
+    if (!p) continue;
+    out += esc(text.slice(last, m.index)) + mentionChip(p, ctx);
+    last = m.index + m[0].length;
+  }
+  return out + esc(text.slice(last));
+}
+
+// Each seat gets a stable color and icon (from its seat number), the same in every view and replay.
+// The name and seat are always written out, so color is never the only way to tell players apart.
+const PLAYER_ICONS = ["★", "●", "▲", "◆", "■", "♠", "♣", "♥", "✿", "☾", "☀", "✚"];
+function playerStyle(id) {
+  const n = Math.max(0, (parseInt(String(id).replace(/\D/g, ""), 10) || 1) - 1);
+  return { color: `var(--pc${n % 12})`, icon: PLAYER_ICONS[(n + Math.floor(n / 12) * 5) % 12] };
+}
+// In the moderator view a seat's icon shows its role instead; plain villagers keep their seat icon.
+// Players and spectators only ever get seat icons, so icons never give a role away.
+const ROLE_ICONS = { werewolf: "🐺", seer: "🔮", witch: "🧪", hunter: "🏹", guard: "🛡", idiot: "🃏" };
+/**
+ * The colored icon for a seat. Pass role only where roles may be shown (moderator view).
+ * Decorative: the name and seat id (and the role, where shown) are written beside it.
+ */
+function playerMark(id, role) {
+  const st = playerStyle(id);
+  const icon = (role && ROLE_ICONS[role]) || st.icon;
+  return `<span class="pmark${role && ROLE_ICONS[role] ? " role" : ""}" style="--pc:${st.color}" aria-hidden="true">${icon}</span>`;
+}
+
+function mentionChip(p, ctx) {
+  const role = ctx && ctx.showRoles && p.role ? `<span class="chip-role"> · ${esc(roleName(p.role))}</span>` : "";
+  const wolf = ctx && ctx.showRoles && p.team === "wolves" ? " wolf" : "";
+  return `<button type="button" class="chip${wolf}" style="--pc:${playerStyle(p.id).color}" data-player="${esc(p.id)}" title="${esc(t(ctx && ctx.chipHint ? ctx.chipHint : "chipShow", { name: p.name }))}" lang="${langTag(uiLang)}">${playerMark(p.id, ctx && ctx.showRoles ? p.role : null)}${esc(p.name)} <span class="chip-id">${esc(p.id)}</span>${role}</button>`;
+}
+
+/**
+ * @ autocomplete on a textarea: typing @ and part of a name or seat lists matching players; arrows pick,
+ * Enter or Tab inserts @P3, Escape closes. Uses a listbox with aria-activedescendant (a textarea can't
+ * take the combobox role), and says how many players match.
+ */
+function attachMentions(textarea, getPlayers) {
+  if (!textarea || textarea._mentions) return;
+  textarea._mentions = true;
+  const list = document.createElement("ul");
+  list.id = textarea.id + "-mentions";
+  list.className = "mention-list";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", t("mentionList"));
+  list.hidden = true;
+  textarea.after(list);
+  textarea.setAttribute("aria-controls", list.id);
+  const hint = document.createElement("p");
+  hint.id = textarea.id + "-mention-hint";
+  hint.className = "hint muted";
+  hint.textContent = t("mentionHint");
+  list.after(hint);
+  textarea.setAttribute("aria-describedby", [textarea.getAttribute("aria-describedby"), hint.id].filter(Boolean).join(" "));
+  let matches = [], active = 0, start = -1;
+
+  const close = () => { list.hidden = true; matches = []; textarea.removeAttribute("aria-activedescendant"); };
+  const show = () => {
+    list.innerHTML = matches.map((p, i) => `<li role="option" id="${list.id}-${i}" data-i="${i}" aria-selected="${i === active}">${esc(p.name)} (${esc(p.id)})</li>`).join("");
+    list.hidden = !matches.length;
+    if (matches.length) textarea.setAttribute("aria-activedescendant", `${list.id}-${active}`);
+    else textarea.removeAttribute("aria-activedescendant");
+    const sel = list.querySelector('[aria-selected="true"]');
+    if (sel) sel.scrollIntoView({ block: "nearest" });
+  };
+  const pick = (i) => {
+    const p = matches[i];
+    if (!p) return;
+    const v = textarea.value, caret = textarea.selectionStart;
+    const before = v.slice(0, start) + `@${p.id} `;
+    textarea.value = before + v.slice(caret);
+    textarea.setSelectionRange(before.length, before.length);
+    close();
+    announce(t("mentionAdded", { name: p.name }));
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  textarea.addEventListener("input", () => {
+    const caret = textarea.selectionStart;
+    const m = /(^|[\s(（,，、])@([^\s@]{0,20})$/u.exec(textarea.value.slice(0, caret));
+    if (!m) return close();
+    start = caret - m[2].length - 1;
+    const q = m[2].toLowerCase();
+    const prevCount = matches.length;
+    matches = getPlayers().filter((p) => !q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().startsWith(q)).slice(0, 8);
+    active = 0;
+    show();
+    if (matches.length !== prevCount) announce(matches.length ? t("mentionMatches", { n: matches.length }) : t("mentionNone"));
+  });
+  textarea.addEventListener("keydown", (e) => {
+    if (list.hidden || !matches.length) return;
+    if (e.key === "ArrowDown") { active = (active + 1) % matches.length; show(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { active = (active - 1 + matches.length) % matches.length; show(); e.preventDefault(); }
+    else if (e.key === "Enter" || e.key === "Tab") { pick(active); e.preventDefault(); }
+    else if (e.key === "Escape") { close(); e.preventDefault(); e.stopPropagation(); }
+  });
+  textarea.addEventListener("blur", () => setTimeout(close, 150));
+  list.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("[data-i]");
+    if (li) { e.preventDefault(); pick(Number(li.dataset.i)); }
+  });
 }
