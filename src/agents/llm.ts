@@ -143,6 +143,20 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     d[key] = v;
     return d;
   }
+  if (req.kind === "white_wolf_explode") {
+    // "destruct" says whether to self-destruct; "target" is who to take along, or none.
+    const v = bool(r.destruct);
+    if (v === undefined && r.destruct !== undefined) throw new Error('"destruct" must be true or false');
+    const destruct = v ?? target !== null;
+    d.destruct = destruct;
+    if (!destruct || target === null) {
+      d.target = null;
+      return d;
+    }
+    if (!req.options?.includes(target)) throw new Error(`"${targetRaw}" is not a legal choice. Choose one of: ${req.options?.join(", ")}, or none`);
+    d.target = target;
+    return d;
+  }
   if (req.kind === "sheriff_order") {
     const v = str(r.direction)?.toLowerCase().replace(/[\s_-]/g, "");
     if (v !== "clockwise" && v !== "counterclockwise" && v !== "anticlockwise") throw new Error('"direction" must be "clockwise" or "counterclockwise"');

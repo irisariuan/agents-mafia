@@ -113,7 +113,7 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
   if (roleCounts.idiot) lines.push("Idiot: if voted out, is revealed, survives, and loses the right to vote.");
   if (roleCounts.wolf_king) lines.push("Wolf King: a wolf who, when killed, may shoot one player. Cannot shoot if poisoned.");
   if (roleCounts.white_wolf_king)
-    lines.push("White Wolf King: a wolf who, once, after the day discussion and before the vote, may self-destruct and take one player with them. The day then ends with no vote.");
+    lines.push("White Wolf King: a wolf who, once, after the day discussion and before the vote, may self-destruct and take one player with them (or no one). The day then ends with no vote.");
   if (roleCounts.hidden_wolf)
     lines.push("Hidden Wolf: on the wolves' team and knows the wolves, but they don't know them and they skip the wolves' chat and kill. The Seer sees them as good. Once every other wolf is dead they choose the night kill.");
   if (roleCounts.knight)
@@ -332,6 +332,8 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
       return `{${base}"target": "<first lover's id>", "second_target": "<second lover's id>"}`;
     case "wolf_self_destruct":
       return `{${base}"destruct": true | false}`;
+    case "white_wolf_explode":
+      return `{${base}"destruct": true | false, "target": "<player id to take with you, or none>"}`;
     case "sheriff_run":
       return `{${base}"run": true | false}`;
     case "sheriff_withdraw":
@@ -372,6 +374,10 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   } else if (req.kind === "wolf_self_destruct") {
     props.destruct = { type: "boolean", description: "true to self-destruct now, false to wait." };
     required.push("destruct");
+  } else if (req.kind === "white_wolf_explode") {
+    props.destruct = { type: "boolean", description: "true to self-destruct now, false to wait." };
+    props.target = { type: "string", enum: [...(req.options ?? []), "none"], description: "Who to take with you if you self-destruct, or none." };
+    required.push("destruct", "target");
   } else if (req.kind === "sheriff_run") {
     props.run = { type: "boolean", description: "true to run for sheriff, false to stay out and vote." };
     required.push("run");

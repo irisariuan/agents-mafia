@@ -94,7 +94,8 @@ export class ScriptedAgent implements Agent {
       }
       case "white_wolf_explode": {
         const nonTeam = options.filter((o) => !knownGood.has(o));
-        return { decision: { target: nonTeam.length && this.rng.next() < 0.1 ? this.rng.pick(nonTeam) : null } };
+        if (this.rng.next() >= 0.1) return { decision: { destruct: false, target: null } };
+        return { decision: { destruct: true, target: nonTeam.length && this.rng.next() < 0.9 ? this.rng.pick(nonTeam) : null } };
       }
       case "guard_protect":
         return { decision: { target: pick() } };
