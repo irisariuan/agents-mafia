@@ -193,7 +193,7 @@ When retries run out, or the error can't be fixed by retrying, the host is asked
 
 ## How agents talk
 
-Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every AI player also gets a personality for the game, which shapes how they talk. There are 17 built-in presets: dry, chatty, blunt, cautious, and so on, plus a habitual liar who bluffs even on the good side. People's seats get none.
+Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every AI player also gets a personality for the game, which shapes how they talk. There are 18 built-in presets: dry, chatty, blunt, cautious, and so on, plus a habitual liar who bluffs even on the good side (#17) and a furious arguer who tries to get others riled up (#18). People's seats get none.
 
 ### Game terms
 
