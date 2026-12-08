@@ -194,7 +194,7 @@ export interface Decision {
  * Built fresh from the event log for each request.
  */
 export interface PlayerView {
-  me: PlayerInfo & { role: RoleName; team: Team; alive: boolean };
+  me: PlayerInfo & { role: RoleName; team: Team; alive: boolean; style?: string };
   /** Fellow wolves, for wolves only. */
   teammates: PlayerId[];
   players: PublicPlayer[];
