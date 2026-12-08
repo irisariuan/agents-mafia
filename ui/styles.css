@@ -260,12 +260,12 @@
   .chip-mark > * { grid-area: 1 / 1; }
   .chip-mark > .pmark { margin: 0; vertical-align: 0; }
   /* A dead seat: a small claw mark over the icon's lower right corner, so the role or seat icon stays whole
-     and recognizable. In dark mode it is white, edged in the dark icon color, on a seat-color fill (a villager's
-     disc, a role chip, the speaker's disc), and red on the bare panel (a role icon in the players list).
+     and recognizable. In dark mode it is white, edged in the panel color, on a villager's seat-color
+     disc, and red on the bare panel (a role icon in the players list).
      In light mode it is red with a white edge everywhere. */
   .chip-x {
     position: relative; z-index: 1; width: 100%; height: 100%; contain: size; pointer-events: none; overflow: visible;
-    transform: translate(28%, 22%) scale(.62); color: #fff; --x-edge: var(--pmfg);
+    transform: translate(28%, 22%) scale(.62); color: #fff; --x-edge: var(--panel);
   }
   .chip-mark.role .chip-x { color: var(--scratch); --x-edge: var(--scratch-edge, var(--panel)); }
   .chip-known .chip-mark.role .chip-x, .chip-title .chip-mark.role .chip-x { color: #fff; --x-edge: var(--pmfg); }
