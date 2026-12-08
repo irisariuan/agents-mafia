@@ -1,5 +1,6 @@
 import { languageName } from "../engine/config.ts";
-import { moderatorLanguage } from "../engine/i18n.ts";
+import { moderatorLanguage, translator } from "../engine/i18n.ts";
+import { roleDescription } from "../engine/role-text.ts";
 import { ROLES, ROLE_NAMES } from "../engine/roles.ts";
 import type { DecisionRequest, GameEvent, PlayerView, Rules } from "../engine/types.ts";
 
@@ -8,10 +9,10 @@ import type { DecisionRequest, GameEvent, PlayerView, Rules } from "../engine/ty
  * and the role names players of that language use, so speech matches the moderator.
  */
 const LANGUAGE_NOTES: Record<string, string> = {
-  zh: "Write in Simplified Chinese characters (简体中文). Use the usual 狼人杀 terms: 狼人, 村民, 预言家, 女巫, 猎人, 守卫, 白痴, 狼王, 白狼王, 隐狼, 骑士, 守墓人, 丘比特, 情侣, 小丑, 好人, 神职, 法官, 遗言, 平安夜, 查杀, 金水, 弃票.",
-  "zh-TW": "Write in Traditional Chinese characters (繁體中文) with Taiwan wording, not mainland wording (e.g. 資訊 not 信息, 身分, 平手). Use the 狼人殺 terms players in Taiwan use: 狼人, 平民, 預言家, 女巫, 獵人, 守衛, 白癡, 狼王, 白狼王, 隱狼, 騎士, 守墓人, 邱比特, 情侶, 小丑, 好人, 神職, 法官, 遺言, 平安夜, 查殺, 金水, 棄票.",
-  ja: "Write natural Japanese as players speak at a 人狼 table. Use these role names: 人狼, 村人, 占い師, 魔女, ハンター (the role that shoots on death), 騎士 (the night protector), 愚者 (the Idiot), 狼王 (Wolf King), 白狼王 (White Wolf King), 潜伏狼 (Hidden Wolf), 剣士 (the dueling Knight), 墓守 (Gravekeeper), キューピッド, 恋人, てるてる (the Jester). Other usual terms: 村人陣営, 人狼陣営, 白 / 黒 (占い結果), CO (カミングアウト), 遺言, 追放, 棄権.",
-  ko: "Write natural Korean as players speak at a 마피아 / 늑대인간 game. Use these role names: 늑대인간, 시민, 예언자, 마녀, 사냥꾼 (shoots on death), 수호자 (the night protector), 바보 (the Idiot), 늑대왕 (Wolf King), 백늑대왕 (White Wolf King), 숨은 늑대 (Hidden Wolf), 기사 (the dueling Knight), 묘지기 (Gravekeeper), 큐피드, 연인, 광대 (the Jester). Other usual terms: 시민 진영, 늑대인간 진영, 사회자, 유언, 추방, 기권.",
+  zh: "Write in Simplified Chinese characters (简体中文). Use the usual 狼人杀 terms: 狼人, 村民, 预言家, 女巫, 猎人, 守卫, 白痴, 狼王, 白狼王, 隐狼, 骑士, 守墓人, 丘比特, 情侣, 小丑, 警长, 上警, 退水, 警徽, 自爆, 好人, 神职, 法官, 遗言, 平安夜, 查杀, 金水, 弃票.",
+  "zh-TW": "Write in Traditional Chinese characters (繁體中文) with Taiwan wording, not mainland wording (e.g. 資訊 not 信息, 身分, 平手). Use the 狼人殺 terms players in Taiwan use: 狼人, 平民, 預言家, 女巫, 獵人, 守衛, 白癡, 狼王, 白狼王, 隱狼, 騎士, 守墓人, 邱比特, 情侶, 小丑, 警長, 上警, 退水, 警徽, 自爆, 好人, 神職, 法官, 遺言, 平安夜, 查殺, 金水, 棄票.",
+  ja: "Write natural Japanese as players speak at a 人狼 table. Use these role names: 人狼, 村人, 占い師, 魔女, ハンター (the role that shoots on death), 騎士 (the night protector), 愚者 (the Idiot), 狼王 (Wolf King), 白狼王 (White Wolf King), 潜伏狼 (Hidden Wolf), 剣士 (the dueling Knight), 墓守 (Gravekeeper), キューピッド, 恋人, てるてる (the Jester), 保安官 (sheriff), バッジ, 自爆 (self-destruct). Other usual terms: 村人陣営, 人狼陣営, 白 / 黒 (占い結果), CO (カミングアウト), 遺言, 追放, 棄権.",
+  ko: "Write natural Korean as players speak at a 마피아 / 늑대인간 game. Use these role names: 늑대인간, 시민, 예언자, 마녀, 사냥꾼 (shoots on death), 수호자 (the night protector), 바보 (the Idiot), 늑대왕 (Wolf King), 백늑대왕 (White Wolf King), 숨은 늑대 (Hidden Wolf), 기사 (the dueling Knight), 묘지기 (Gravekeeper), 큐피드, 연인, 광대 (the Jester), 보안관 (sheriff), 배지, 자폭 (self-destruct). Other usual terms: 시민 진영, 늑대인간 진영, 사회자, 유언, 추방, 기권.",
 };
 
 /** How players actually talk at the table, per language: casual spoken register, not written style. */
@@ -41,6 +42,14 @@ export function talkStyleText(view: PlayerView): string[] {
     `- ${speechNote(view.rules.language)}`,
     ...(view.me.style ? [`- Your style this game: ${view.me.style}. It flavors how you talk, not how well you play.`] : []),
   ];
+}
+
+/** For a translated game language: what the role is called at this table, and its description in that language. */
+export function localRoleLine(view: PlayerView): string[] {
+  const code = moderatorLanguage(view.rules.language);
+  if (!code || code === "en") return [];
+  const name = translator(code)(`role_${view.me.role}`);
+  return [`At this table (${languageName(code)}) your role is called ${name}: ${roleDescription(view.me.role, code)}`];
 }
 
 export function languageNote(language: string): string {
@@ -125,6 +134,7 @@ export function systemPrompt(view: PlayerView, memories: string[] = []): string 
     "",
     "# Your role",
     role.summary,
+    ...localRoleLine(view),
     `Your team: ${view.me.team}.`,
     "",
     "# How you play",
@@ -163,6 +173,7 @@ export function minimalSystemPrompt(view: PlayerView): string {
     rulesText(view.rules, view.roleCounts),
     "# Your role",
     role.summary,
+    ...localRoleLine(view),
     `Speak in ${languageName(view.rules.language)}. ${languageNote(view.rules.language)}`.trim(),
     "Mention players as @ and their seat id, e.g. @P3.",
     "When you speak, talk casually like a person at the table, in plain sentences, without lists or formal phrasing.",

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Header } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
-import { formatDate, roleName, t, teamName, useLang } from "./lib/i18n.ts";
+import { formatDate, presetName, presetRoles, roleDesc, roleName, t, teamName, useLang } from "./lib/i18n.ts";
 
 const ADMIN = "werewolf.admin." + location.host;
 const SETUP = "werewolf.setup";
@@ -566,7 +566,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
           <select id="preset" value={form.preset} onChange={(e) => choosePreset(e.target.value)}>
             {opts.presets.map((p: any) => (
               <option key={p.key} value={p.key}>
-                {p.name}: {p.description}
+                {presetName(p.key, p.name)}: {presetRoles(p.roles)}
               </option>
             ))}
             <option value="">{t("custom")}</option>
@@ -595,9 +595,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
                   }}
                 />
                 <p className="hint col-span-full" id={`role-${r.name}-hint`}>
-                  {String(r.summary)
-                    .replace(/^You are (a |an |the )?/i, "")
-                    .replace(/^\w/, (c) => c.toUpperCase())}
+                  {roleDesc(r.name)}
                 </p>
               </div>
             ))}

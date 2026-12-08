@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
 import { Badge, deadOf, EventLine, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
-import { langTag, roleName, t, useLang } from "./lib/i18n.ts";
+import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
 import { replyFields } from "./lib/partial-json.ts";
 import { useSmoothText } from "./lib/smooth.ts";
@@ -277,7 +277,7 @@ function Replay(props: {
                   >
                     <PlayerMark id={p.id} role={p.role} />
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
-                      {p.name} ({p.id}) · {roleName(p.role)}
+                      {p.name} ({p.id}) · <span title={roleDesc(p.role)}>{roleName(p.role)}</span>
                     </span>
                     {p.sheriff ? <Badge /> : null}
                     {result.lovers?.includes(p.id) ? <span title={t("lover")}> 💘<span className="sr-only">{t("lover")}</span></span> : null}
