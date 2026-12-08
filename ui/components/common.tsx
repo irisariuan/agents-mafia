@@ -336,7 +336,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const k = ctx.showRoles ? undefined : ctx.knows?.get(p.id);
   const shownRole = ctx.showRoles ? p.role : k?.role;
   const markRole = shownRole ?? (k?.team === "wolves" ? "werewolf" : null);
-  /** The chip shows a role icon (not a villager's seat icon): it gets the accent background. */
+  /** The chip shows a role icon (not a villager's seat icon): it is filled with its seat color. */
   const roleChip = !!(markRole && ROLE_ICONS[markRole]);
   const wolfTint = ctx.showRoles ? p.team === "wolves" : k?.team === "wolves" || k?.check === "bad" || (!!k?.role && WOLF_ROLES.has(k.role));
   const active = !!ctx.activeId && ctx.activeId === p.id;

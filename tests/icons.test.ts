@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { GLOSSARY } from "../src/engine/glossary.ts";
 import { ICON_PATHS } from "../ui/lib/icons.ts";
-import { Icon, MarkWithCross, playerStyle, ROLE_ICONS, termIcon } from "../ui/components/common.tsx";
+import { Chip, Icon, MarkWithCross, MentionProvider, playerStyle, ROLE_ICONS, termIcon } from "../ui/components/common.tsx";
 
 /** The exact bounding box of a path made of absolute M, L, C and Z commands (as the tracer writes them). */
 function pathBox(d: string): [number, number, number, number] {
@@ -80,5 +80,18 @@ describe("generated icons", () => {
   test("a dead seat gets the wolf scratch over its icon", () => {
     const html = renderToStaticMarkup(createElement(MarkWithCross, { id: "P3", dead: true }));
     expect(html.match(new RegExp(ICON_PATHS.scratch.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length).toBe(1);
+  });
+});
+
+describe("player chips", () => {
+  const render = (players: { id: string; name: string; role?: string; team?: string }[], id: string) =>
+    renderToStaticMarkup(createElement(MentionProvider, { value: { players, showRoles: true } }, createElement(Chip, { p: players.find((p) => p.id === id)! })));
+  const players = [
+    { id: "P1", name: "Sage", role: "seer", team: "village" },
+    { id: "P2", name: "Morgan", role: "villager", team: "village" },
+  ];
+  test("a chip showing a role is filled with its seat color; a villager's is not", () => {
+    expect(render(players, "P1")).toMatch(/class="chip chip-known/);
+    expect(render(players, "P2")).not.toContain("chip-known");
   });
 });
