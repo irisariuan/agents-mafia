@@ -1,0 +1,287 @@
+#!/usr/bin/env bun
+import { mkdir } from "node:fs/promises";
+import { LANGUAGES, PRESETS, balanceWarnings, parseRoleCounts, totalPlayers, DEFAULT_RULES } from "./engine/config.ts";
+import { hasModeratorTranslation } from "./engine/i18n.ts";
+import { ROLES, ROLE_NAMES } from "./engine/roles.ts";
+import type { GameEvent, Rules } from "./engine/types.ts";
+import { parseModelRef } from "./providers/registry.ts";
+import { buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
+
+const HELP = `werewolf - a Werewolf (Mafia) game played by LLM agents
+
+Usage:
+  bun run werewolf <command> [options]
+
+Commands:
+  play        Play one game in the terminal
+  serve       Host a game in the browser that people can join and play alongside LLM agents
+  batch       Play many games and print win rates (use with --bots to test the engine)
+  models      List models from each configured provider
+  setups      Show role presets by player count
+  roles       Show all roles
+  languages   Show language codes for --language
+
+Options for play and batch:
+  --config <file>        Game config (JSON). See configs/
+  --preset <6|8|9|10|12> Start from a preset (default 12)
+  --players <n>          Use the preset for n players
+  --roles <spec>         Set role counts, e.g. werewolf=3,villager=4,seer=1,witch=1,hunter=1
+                         Merged over the preset; use role=0 to remove a role
+  --language <code>      Language the agents speak, e.g. en, zh, ja, or any language name
+  --model <ref>          provider/model for every seat; repeat to mix models across seats
+  --bots                 Use scripted bots for every seat (no API keys needed)
+  --seed <n>             Random seed, for replays
+  --rule <key=value>     Override a rule, e.g. --rule winCondition=parity --rule deathReveal=role
+  --out <dir>            Where to save the game log (default games/)
+  --show-private         Also print wolf chat, night actions and private results
+  --show-brains          Also print each player's private reasoning
+  --quiet                Print only the result
+  -n <count>             Games to play (batch only, default 100)
+
+Options for serve (plus the play options above):
+  --humans <n>           Seats open to people (default 1); the rest are LLM agents or bots
+  --port <n>             Port (default 3000)
+  --turn-seconds <n>     Time limit per move for people (default 300, 0 for none)
+  --auto-start           Start as soon as all human seats are filled
+
+Options for models:
+  --config <file>        Use providers from this config
+  --provider <name>      Only this provider
+  --json                 Print JSON
+`;
+
+function parseArgs(argv: string[]) {
+  const flags: Record<string, string[]> = {};
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith("--") || a === "-n") {
+      const key = a.replace(/^-+/, "");
+      const eq = key.indexOf("=");
+      if (eq > 0) {
+        (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start"].includes(key)) {
+        (flags[key] ??= []).push("true");
+      } else {
+        (flags[key] ??= []).push(argv[++i] ?? "");
+      }
+    } else positional.push(a);
+  }
+  const one = (k: string) => flags[k]?.[flags[k]!.length - 1];
+  const has = (k: string) => !!flags[k];
+  return { positional, flags, one, has };
+}
+
+function parseRuleOverrides(list: string[] = []): Partial<Rules> {
+  const out: Record<string, unknown> = {};
+  for (const item of list) {
+    const [k, v] = item.split("=");
+    if (!k || v === undefined || !(k in DEFAULT_RULES)) {
+      throw new Error(`Bad --rule "${item}". Known rules: ${Object.keys(DEFAULT_RULES).join(", ")}`);
+    }
+    const def = DEFAULT_RULES[k as keyof Rules];
+    out[k] = typeof def === "number" ? Number(v) : typeof def === "boolean" ? v === "true" : v;
+  }
+  return out as Partial<Rules>;
+}
+
+function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
+  return {
+    preset: args.one("preset"),
+    players: args.one("players") ? Number(args.one("players")) : undefined,
+    roles: args.one("roles") ? parseRoleCounts(args.one("roles")!) : undefined,
+    language: args.one("language"),
+    models: args.flags.model,
+    bots: args.has("bots"),
+    seed: args.one("seed") ? Number(args.one("seed")) : undefined,
+    rules: parseRuleOverrides(args.flags.rule),
+  };
+}
+
+const COLORS = { dim: "\x1b[2m", red: "\x1b[31m", cyan: "\x1b[36m", yellow: "\x1b[33m", reset: "\x1b[0m", bold: "\x1b[1m" };
+
+function printEvent(e: GameEvent, showPrivate: boolean) {
+  const v = e.visibility;
+  if (v.kind !== "public" && !showPrivate) return;
+  const tag = v.kind === "team" ? `${COLORS.red}[wolves] ` : v.kind === "players" ? `${COLORS.cyan}[private ${v.ids.join(",")}] ` : v.kind === "moderator" ? `${COLORS.dim}[moderator] ` : "";
+  const style = e.type === "phase" || e.type === "death" || e.type === "game_over" ? COLORS.bold : "";
+  console.log(`${tag}${style}${e.text}${COLORS.reset}`);
+}
+
+async function cmdPlay(args: ReturnType<typeof parseArgs>) {
+  const config = await loadConfig(args.one("config"));
+  const o = overridesFrom(args);
+  const { game, registry, seats } = buildGame(config, o);
+  const quiet = args.has("quiet");
+
+  // Check credentials up front so a missing key fails fast.
+  const providers = new Set(seats.filter((s) => !s.startsWith("bot/")).map((s) => parseModelRef(s).provider));
+  for (const p of providers) {
+    if (!registry.hasCredentials(p)) {
+      const env = registry.configs[p]?.apiKeyEnv;
+      throw new Error(`No API key for provider "${p}". Set ${env ?? "its API key"} or use --bots.`);
+    }
+  }
+
+  if (!quiet) {
+    console.log(`${COLORS.bold}Werewolf: ${totalPlayers(game.roles)} players, seed ${game.seed}, language ${game.rules.language}${COLORS.reset}`);
+    if (!hasModeratorTranslation(game.rules.language)) {
+      console.log(`${COLORS.dim}(Moderator announcements are in English; players will speak ${game.rules.language}.)${COLORS.reset}`);
+    }
+    for (const w of balanceWarnings(game.roles, game.rules)) console.log(`${COLORS.yellow}Warning: ${w}${COLORS.reset}`);
+    console.log(`${COLORS.dim}Seats: ${seats.map((s, i) => `P${i + 1}=${s}`).join(", ")}${COLORS.reset}\n`);
+    const showPrivate = args.has("show-private");
+    game.log.onEvent((e) => printEvent(e, showPrivate));
+  }
+  const result = await game.run();
+
+  if (args.has("show-brains")) {
+    console.log(`\n${COLORS.bold}Brains${COLORS.reset}`);
+    for (const p of result.players) {
+      console.log(`\n${COLORS.bold}${p.name} (${p.id}) ${p.role} [${p.agent}]${COLORS.reset}`);
+      for (const b of result.brains[p.id]!.entries) {
+        console.log(`${COLORS.dim}day ${b.day} ${b.kind}${b.fallback ? " (fallback)" : ""}${b.error ? ` error: ${b.error}` : ""}${COLORS.reset}`);
+        if (b.thinking) console.log(`  ${b.thinking.replace(/\n/g, "\n  ")}`);
+      }
+    }
+  }
+
+  const outDir = args.one("out") ?? "games";
+  await mkdir(outDir, { recursive: true });
+  const file = `${outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-seed${result.seed}.json`;
+  await Bun.write(file, JSON.stringify(result, null, 2));
+  const tokens = Object.values(result.brains).flatMap((b) => b.entries).reduce(
+    (acc, e) => ({ in: acc.in + (e.usage?.inputTokens ?? 0), out: acc.out + (e.usage?.outputTokens ?? 0) }),
+    { in: 0, out: 0 },
+  );
+  const fallbacks = Object.values(result.brains).flatMap((b) => b.entries).filter((e) => e.fallback).length;
+  console.log(`\nWinner: ${result.winner} after ${result.days} days. Tokens in/out: ${tokens.in}/${tokens.out}. Fallback moves: ${fallbacks}.`);
+  console.log(`Saved ${file}. Open web/viewer.html and load it to replay with private views.`);
+}
+
+async function cmdServe(args: ReturnType<typeof parseArgs>) {
+  const { GameServer } = await import("./server.ts");
+  const config = await loadConfig(args.one("config"));
+  const overrides = overridesFrom(args);
+  const turnSeconds = args.one("turn-seconds") !== undefined ? Number(args.one("turn-seconds")) || null : 300;
+  const server = new GameServer({
+    config,
+    overrides,
+    humanSeats: Number(args.one("humans") ?? 1),
+    turnSeconds,
+    autoStart: args.has("auto-start"),
+    outDir: args.one("out") ?? "games",
+  });
+  // Check credentials for the agent seats before anyone joins.
+  const probe = buildGame(config, { ...overrides, seed: 1 });
+  for (const p of new Set(probe.seats.filter((s) => !s.startsWith("bot/")).map((s) => parseModelRef(s).provider))) {
+    if (!probe.registry.hasCredentials(p)) throw new Error(`No API key for provider "${p}". Set ${probe.registry.configs[p]?.apiKeyEnv} or use --bots.`);
+  }
+  const port = Number(args.one("port") ?? 3000);
+  Bun.serve({ port, fetch: (req) => server.handle(req) });
+  console.log(`${COLORS.bold}Werewolf lobby: http://localhost:${port}/${COLORS.reset}`);
+  console.log(`${server.totalSeats} seats, ${Number(args.one("humans") ?? 1)} open to people, language ${server.language}.`);
+  console.log(`Players: open the link above and pick a name. Spectators: http://localhost:${port}/?spectate`);
+  if (!args.has("auto-start")) console.log(`Host: start the game at http://localhost:${port}/?host=${server.hostKey}`);
+}
+
+async function cmdBatch(args: ReturnType<typeof parseArgs>) {
+  const config = await loadConfig(args.one("config"));
+  const o = overridesFrom(args);
+  const n = Number(args.one("n") ?? 100);
+  const baseSeed = o.seed ?? 1;
+  const wins = { village: 0, wolves: 0, draw: 0 };
+  let days = 0;
+  for (let i = 0; i < n; i++) {
+    const { game } = buildGame(config, { ...o, seed: baseSeed + i });
+    const r = await game.run();
+    wins[r.winner]++;
+    days += r.days;
+  }
+  console.log(`${n} games: village ${wins.village}, wolves ${wins.wolves}, draw ${wins.draw}. Average ${(days / n).toFixed(1)} days.`);
+}
+
+async function cmdModels(args: ReturnType<typeof parseArgs>) {
+  const config = await loadConfig(args.one("config"));
+  const registry = makeRegistry(config);
+  const only = args.one("provider");
+  const names = only ? [only] : registry.names().filter((n) => registry.hasCredentials(n));
+  if (!only) {
+    const skipped = registry.names().filter((n) => !registry.hasCredentials(n));
+    if (skipped.length) console.error(`Skipping providers with no API key set: ${skipped.join(", ")}`);
+  }
+  const results = await registry.discover(names);
+  if (args.has("json")) {
+    console.log(JSON.stringify(results, null, 2));
+    return;
+  }
+  for (const r of results) {
+    console.log(`\n${COLORS.bold}${r.provider}${COLORS.reset}${r.error ? `  ${COLORS.red}${r.error}${COLORS.reset}` : `  (${r.models.length} models)`}`);
+    for (const m of r.models) {
+      const bits = [
+        m.displayName && m.displayName !== m.id ? m.displayName : "",
+        m.contextWindow ? `${Math.round(m.contextWindow / 1000)}K ctx` : "",
+        m.capabilities?.structuredOutputs ? "json" : "",
+        m.capabilities?.thinking ? "thinking" : "",
+        m.lifecycle && m.lifecycle !== "active" ? m.lifecycle : "",
+      ].filter(Boolean);
+      console.log(`  ${r.provider}/${m.id}${bits.length ? `  ${COLORS.dim}${bits.join(" · ")}${COLORS.reset}` : ""}`);
+    }
+  }
+}
+
+function cmdSetups() {
+  for (const [key, p] of Object.entries(PRESETS)) {
+    const roles = ROLE_NAMES.filter((r) => p.roles[r]).map((r) => `${r}=${p.roles[r]}`).join(",");
+    console.log(`${COLORS.bold}${key}${COLORS.reset}  ${p.description}\n    --roles ${roles}${p.rules ? `  rules: ${JSON.stringify(p.rules)}` : ""}`);
+  }
+}
+
+function cmdRoles() {
+  for (const r of ROLE_NAMES) console.log(`${COLORS.bold}${r}${COLORS.reset} (${ROLES[r].team})  ${ROLES[r].summary}`);
+}
+
+function cmdLanguages() {
+  for (const [code, name] of Object.entries(LANGUAGES)) {
+    console.log(`${code.padEnd(6)} ${name}${hasModeratorTranslation(code) ? "" : `  ${COLORS.dim}(moderator in English)${COLORS.reset}`}`);
+  }
+  console.log("\nAny other value (e.g. --language Italian) is passed to the agents as written.");
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const cmd = args.positional[0];
+  if (!cmd || args.has("help")) return console.log(HELP);
+  switch (cmd) {
+    case "play":
+      return cmdPlay(args);
+    case "batch":
+      return cmdBatch(args);
+    case "serve":
+      return cmdServe(args);
+    case "models":
+      return cmdModels(args);
+    case "setups":
+      return cmdSetups();
+    case "roles":
+      return cmdRoles();
+    case "languages":
+      return cmdLanguages();
+    case "check": {
+      // Validate a setup without playing.
+      const config = await loadConfig(args.one("config"));
+      const { roles, rules } = resolveRoles(config, overridesFrom(args));
+      console.log(JSON.stringify({ players: totalPlayers(roles), roles, rules }, null, 2));
+      for (const w of balanceWarnings(roles, { ...DEFAULT_RULES, ...rules })) console.log(`Warning: ${w}`);
+      return;
+    }
+    default:
+      console.log(HELP);
+      process.exitCode = 1;
+  }
+}
+
+main().catch((e) => {
+  console.error(`${COLORS.red}${e instanceof Error ? e.message : e}${COLORS.reset}`);
+  process.exit(1);
+});

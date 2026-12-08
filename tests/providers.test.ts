@@ -1,0 +1,107 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { AnthropicProvider } from "../src/providers/anthropic.ts";
+import { OpenAICompatibleProvider } from "../src/providers/openai.ts";
+import { parseModelRef } from "../src/providers/registry.ts";
+
+// A local stand-in for both APIs, so adapter code runs end to end without keys.
+let server: ReturnType<typeof Bun.serve>;
+const seen: { path: string; body: any; headers: Headers }[] = [];
+let rejectJsonSchema = false;
+
+beforeAll(() => {
+  server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body: any = req.method === "POST" ? await req.json() : null;
+      seen.push({ path: url.pathname, body, headers: req.headers });
+      if (url.pathname === "/v1/models" && (req.headers.get("x-api-key") || req.headers.get("authorization"))) {
+        return Response.json({
+          data: [{
+            type: "model", id: "claude-test", display_name: "Claude Test", created_at: "2026-01-01T00:00:00Z",
+            max_input_tokens: 1000000, max_tokens: 128000, lifecycle: "active",
+            capabilities: { structured_outputs: { supported: true }, thinking: { supported: true, types: { adaptive: { supported: true } } },
+              effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true }, max: { supported: true }, xhigh: { supported: true } } },
+          }],
+          has_more: false, first_id: "claude-test", last_id: "claude-test",
+        });
+      }
+      if (url.pathname.startsWith("/v1/models/")) {
+        return Response.json({ type: "model", id: "claude-test", display_name: "Claude Test", created_at: "2026-01-01T00:00:00Z", max_tokens: 128000,
+          capabilities: { structured_outputs: { supported: true }, thinking: { supported: true, types: { adaptive: { supported: true } } }, effort: { supported: true, low: { supported: true } } } });
+      }
+      if (url.pathname === "/v1/messages") {
+        return Response.json({
+          id: "msg_1", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_sequence: null,
+          content: [{ type: "thinking", thinking: "P3 looks suspicious.", signature: "sig" }, { type: "text", text: '{"thinking":"t","notes":"n","target":"P3"}' }],
+          usage: { input_tokens: 100, output_tokens: 20 },
+        });
+      }
+      if (url.pathname === "/oai/models") {
+        return Response.json({ object: "list", data: [
+          { id: "gpt-test", object: "model", created: 1700000000, owned_by: "me" },
+          { id: "text-embedding-3", object: "model", created: 1700000000, owned_by: "me" },
+          { id: "router/llama", object: "model", created: 1700000000, owned_by: "x", context_length: 131072, supported_parameters: ["response_format", "reasoning"] },
+        ] });
+      }
+      if (url.pathname === "/oai/chat/completions") {
+        if (rejectJsonSchema && body.response_format?.type === "json_schema") return Response.json({ error: { message: "json_schema not supported" } }, { status: 400 });
+        return Response.json({
+          id: "c1", object: "chat.completion", created: 1, model: body.model,
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: '{"thinking":"t","notes":"n","target":"P2"}', reasoning_content: "hmm" } }],
+          usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  process.env.TEST_KEY = "k";
+});
+afterAll(() => server.stop(true));
+
+const base = () => `http://localhost:${server.port}`;
+const req = { model: "", system: "sys", user: "u", schema: { type: "object" }, maxTokens: 1000 };
+
+describe("Anthropic adapter", () => {
+  test("discovers models with capabilities", async () => {
+    const p = new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
+    const models = await p.listModels();
+    expect(models[0]).toMatchObject({ id: "claude-test", displayName: "Claude Test", contextWindow: 1000000, capabilities: { structuredOutputs: true, thinking: true } });
+  });
+  test("sends structured output + effort, returns text and thinking", async () => {
+    const p = new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
+    await p.listModels();
+    const r = await p.complete({ ...req, model: "claude-test", effort: "low" });
+    expect(JSON.parse(r.text).target).toBe("P3");
+    expect(r.reasoning).toBe("P3 looks suspicious.");
+    const sent = seen.filter((s) => s.path === "/v1/messages").at(-1)!.body;
+    expect(sent.output_config).toEqual({ format: { type: "json_schema", schema: { type: "object" } }, effort: "low" });
+    expect(sent.thinking).toEqual({ type: "adaptive", display: "summarized" });
+    expect(sent.temperature).toBeUndefined();
+  });
+});
+
+describe("OpenAI-compatible adapter", () => {
+  test("discovers chat models, skips embeddings, keeps extra metadata", async () => {
+    const p = new OpenAICompatibleProvider("local", { type: "openai", baseURL: `${base()}/oai`, apiKeyEnv: "TEST_KEY" });
+    const models = await p.listModels();
+    expect(models.map((m) => m.id)).toEqual(["gpt-test", "router/llama"]);
+    expect(models[1]).toMatchObject({ contextWindow: 131072, capabilities: { structuredOutputs: true, thinking: true } });
+  });
+  test("falls back from json_schema to json_object when the server refuses it", async () => {
+    rejectJsonSchema = true;
+    const p = new OpenAICompatibleProvider("local", { type: "openai", baseURL: `${base()}/oai` });
+    const r = await p.complete({ ...req, model: "gpt-test" });
+    expect(JSON.parse(r.text).target).toBe("P2");
+    expect(r.reasoning).toBe("hmm");
+    const calls = seen.filter((s) => s.path === "/oai/chat/completions").slice(-2);
+    expect(calls.map((c) => c.body.response_format.type)).toEqual(["json_schema", "json_object"]);
+    expect(calls[1]!.body.max_tokens).toBe(1000);
+    rejectJsonSchema = false;
+  });
+});
+
+test("model refs keep slashes in the model name", () => {
+  expect(parseModelRef("openrouter/meta-llama/llama-4")).toEqual({ provider: "openrouter", model: "meta-llama/llama-4" });
+  expect(() => parseModelRef("gpt-4o")).toThrow(/provider\/model/);
+});

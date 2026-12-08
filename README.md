@@ -1,0 +1,137 @@
+# agents-mafia
+
+A Werewolf (Mafia) game where the players are LLM agents, with seats open to real people too.
+
+- **Any model:** Anthropic (Messages API) and anything that speaks the OpenAI Chat Completions API: OpenAI, OpenRouter, Ollama, LM Studio, vLLM, Groq, DeepSeek and more. Mix models across seats.
+- **Model discovery:** `werewolf models` lists models from every provider through its `/v1/models` endpoint, including Anthropic's context sizes and capabilities.
+- **Two sides per agent:** a private brain (`thinking`, a `notes` notebook, native model reasoning) and a public voice (`speech`). Nobody else ever sees the brain.
+- **Strict information isolation:** every event in the log is tagged public, wolves only, one player only, or moderator only. Each decision gets a view rebuilt from those tags, so a player only knows what their role should know.
+- **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
+- **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines are translated for English and Chinese.
+- **Real players:** `werewolf serve` hosts a browser lobby. People join with a name, play a seat with exactly the view an agent would get, and AI players fill the rest.
+- **Replays:** every game is saved as JSON. `web/viewer.html` replays it from any player's point of view, next to that player's private reasoning.
+
+## Quick start
+
+Needs [Bun](https://bun.sh) 1.1 or later.
+
+```sh
+bun install
+bun run werewolf play --bots --players 9          # engine only, no API keys
+export ANTHROPIC_API_KEY=...                       # and/or OPENAI_API_KEY, OPENROUTER_API_KEY
+bun run werewolf models                            # see what you can use
+bun run werewolf play --model anthropic/claude-opus-5-5 --players 8
+```
+
+Mix models: repeat `--model` and seats cycle through them (seat order is shuffled from the seed).
+
+```sh
+bun run werewolf play --players 12 \
+  --model anthropic/claude-opus-5-5 --model anthropic/claude-sonnet-5-5 \
+  --model openai/<model-id> --model ollama/llama3.3
+```
+
+Useful flags: `--show-private` prints wolf chat and night actions as they happen, `--show-brains` prints every player's reasoning at the end, `--seed 42` replays a game.
+
+## Roles and setups
+
+```sh
+bun run werewolf setups      # presets by player count
+bun run werewolf roles       # every role
+```
+
+| Players | Wolves | Villagers | Power roles | Win rule |
+| --- | --- | --- | --- | --- |
+| 6 | 2 | 2 | Seer, Guard | parity |
+| 8 | 2 | 4 | Seer, Guard (as Doctor) | parity |
+| 9 | 3 | 3 | Seer, Witch, Hunter | side kill |
+| 10 | 3 | 4 | Seer, Witch, Hunter | side kill |
+| 12 (default) | 4 | 4 | Seer, Witch, Hunter, Guard | side kill |
+
+Change any count with `--roles`, merged over the preset (`role=0` removes a role):
+
+```sh
+bun run werewolf play --preset 12 --roles werewolf=3,guard=0,idiot=1,villager=5 --bots
+bun run werewolf play --roles werewolf=2,villager=4,seer=1,witch=1 --bots     # no preset
+bun run werewolf check --roles werewolf=5,villager=3                           # validate only
+```
+
+Roles: werewolf, villager, seer, witch, hunter, guard, idiot. Rule switches (also settable with `--rule key=value` or in a config's `rules`):
+
+| Rule | Default | Meaning |
+| --- | --- | --- |
+| `winCondition` | `side` | `side`: wolves win when all villagers or all power roles are dead. `parity`: when wolves equal everyone else. Parity always wins for wolves. |
+| `deathReveal` | `none` | What the moderator says about the dead: `none`, `team`, `role`. |
+| `guardCanRepeat` | `false` | Guard may protect the same player two nights running. |
+| `guardCanSelf` | `true` | Guard may protect themself. |
+| `guardAndSaveKills` | `true` | Guard and Witch both saving the same player kills them. |
+| `witchSelfSave` | `first_night` | `never`, `first_night`, `always`. |
+| `witchOnePotionPerNight` | `true` | |
+| `nightLastWords` | `first_night` | Last words for night deaths: `never`, `first_night`, `always`. Voted-out players always speak. |
+| `wolfChatRounds` | `1` | Rounds of private wolf chat each night. |
+| `speechRounds` | `1` | Rounds of public speeches each day. |
+| `maxSpeechChars` | `800` | Longer speeches are cut. |
+| `maxDays` | `20` | Draw after this many days. |
+| `language` | `en` | What the agents speak. See `werewolf languages`. |
+
+## Playing with people
+
+```sh
+bun run werewolf serve --humans 2 --config configs/humans-vs-ai.json
+```
+
+The server prints three links: the lobby for players, a spectator view, and a host link. The host picks the game language and presses Start. Use `--auto-start` to start as soon as every human seat is filled, and `--turn-seconds` to set the move time limit (default 300; a player who runs out of time gets the same safe default move as an agent that fails).
+
+A person plays a seat exactly like an agent: the engine calls the same `decide()` method, the page shows the same filtered view, and moves go through the same validation. People get a private notepad that is saved with their brain log. Spectators see public events only until the game ends. The interface has its own language picker (English, Chinese).
+
+To let people on other machines join, run it on a reachable host or behind a tunnel. There is no account system: a seat is held by a random token in the browser.
+
+## Config files
+
+See `configs/`. A config can set the preset, role counts, rules, language, providers and per-seat models:
+
+```json
+{
+  "preset": "12",
+  "roles": { "werewolf": 3, "idiot": 1, "guard": 0 },
+  "language": "zh",
+  "providers": {
+    "ollama": { "type": "openai", "baseURL": "http://localhost:11434/v1" },
+    "together": { "type": "openai", "baseURL": "https://api.together.xyz/v1", "apiKeyEnv": "TOGETHER_API_KEY" }
+  },
+  "defaultModel": "anthropic/claude-sonnet-5-5",
+  "players": [{ "model": "anthropic/claude-opus-5-5", "effort": "high" }, { "model": "ollama/llama3.3" }]
+}
+```
+
+API keys are read from environment variables named by `apiKeyEnv`; they are never stored in config files. Built-in providers: `anthropic` (`ANTHROPIC_API_KEY`), `openai` (`OPENAI_API_KEY`), `openrouter` (`OPENROUTER_API_KEY`) and `ollama` (no key). Model ids change often, so run `werewolf models` to see what each provider offers today.
+
+For OpenAI-compatible servers, `jsonMode` controls how JSON is requested: `auto` (default) tries `json_schema`, then `json_object`, then plain text, and remembers what works per model.
+
+## How it works
+
+```
+src/
+  engine/      types, rules and presets, roles, event log with visibility, the moderator (game.ts), i18n
+  agents/      LLM agent (llm.ts), prompts and decision schemas, scripted bot, human seat
+  providers/   Anthropic and OpenAI-compatible adapters, registry and discovery
+  setup.ts     config + CLI flags -> Game
+  server.ts    browser lobby and play API for people
+  cli.ts       play, serve, batch, models, setups, roles, languages, check
+web/           play.html (join / play / spectate), viewer.html (replays), i18n.js
+tests/         rules, isolation, LLM agent, providers (against a local mock), server
+```
+
+- The **moderator** is plain code, never an LLM. It owns the true state, asks each player for decisions, checks they are legal, resolves the night (guard, wolves, witch, seer), runs speeches and votes, and checks win conditions.
+- Every outcome is appended to an **event log**. Each event has a `visibility`: `public`, `team: wolves`, `players: [id]`, or `moderator`. `Game.viewFor(id)` builds a player's view from the log on every call and returns copies, so agents cannot see or change anything else.
+- An **LLM agent** makes one stateless call per decision: system prompt (rules + its role card + language) and a user prompt (table, its private knowledge, its own notebook, the events it can see, the choices). It replies with JSON `{thinking, notes, speech | target | action}`, enforced with structured outputs where the model supports them. Invalid replies are retried twice with the error, then the engine plays a safe default and logs it.
+- **Brains** (thinking, notes, native reasoning, token use, fallbacks) are stored per player in the game result and shown only in replays.
+- Agents never see other players' model names; players get neutral names.
+
+## Tests
+
+```sh
+bun test
+bun run typecheck
+bun run werewolf batch --bots -n 1000     # engine soak test
+```

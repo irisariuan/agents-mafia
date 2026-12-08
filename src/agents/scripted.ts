@@ -1,0 +1,57 @@
+import type { Agent, AgentResult } from "../engine/game.ts";
+import { Rng } from "../engine/rng.ts";
+import type { DecisionRequest, PlayerView } from "../engine/types.ts";
+
+/**
+ * A simple rule-based bot. Used for tests, for filling empty seats, and for
+ * running the engine without API keys. It only uses its own view.
+ */
+export class ScriptedAgent implements Agent {
+  readonly label = "bot/scripted";
+  private rng: Rng;
+  constructor(seed = 1) {
+    this.rng = new Rng(seed);
+  }
+
+  async decide(view: PlayerView, req: DecisionRequest): Promise<AgentResult> {
+    const options = req.options ?? [];
+    const pick = () => (options.length ? this.rng.pick(options) : null);
+    const knownWolves = new Set<string>();
+    const knownGood = new Set<string>(view.teammates);
+    const checks = (view.private.checks as { target: string; wolf: boolean }[] | undefined) ?? [];
+    for (const c of checks) (c.wolf ? knownWolves : knownGood).add(c.target);
+
+    switch (req.kind) {
+      case "speak":
+        if (view.me.role === "seer" && checks.length) {
+          const last = checks[checks.length - 1]!;
+          return { decision: { speech: `I am the Seer. ${last.target} is ${last.wolf ? "a wolf" : "good"}.`, thinking: "Share my check." } };
+        }
+        return { decision: { speech: `I am ${view.me.name}. I have nothing certain yet.`, thinking: "Stay quiet." } };
+      case "last_words":
+        return { decision: { speech: "Good luck, everyone." } };
+      case "wolf_chat":
+        return { decision: { speech: "Let's pick someone quiet." } };
+      case "vote": {
+        const wolf = options.find((o) => knownWolves.has(o));
+        if (wolf) return { decision: { target: wolf, thinking: "Vote the checked wolf." } };
+        const nonTeam = options.filter((o) => !knownGood.has(o));
+        return { decision: { target: nonTeam.length ? this.rng.pick(nonTeam) : pick() } };
+      }
+      case "witch_act": {
+        const w = req.witch!;
+        if (w.canSave && w.victim && this.rng.next() < 0.6) return { decision: { action: "save" } };
+        if (w.canPoison && this.rng.next() < 0.2 && options.length) return { decision: { action: "poison", target: pick() } };
+        return { decision: { action: "none" } };
+      }
+      case "hunter_shoot": {
+        const wolf = options.find((o) => knownWolves.has(o));
+        return { decision: { target: wolf ?? (this.rng.next() < 0.5 ? pick() : null) } };
+      }
+      case "guard_protect":
+        return { decision: { target: pick() } };
+      default:
+        return { decision: { target: pick() } };
+    }
+  }
+}

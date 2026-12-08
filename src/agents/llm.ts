@@ -1,0 +1,134 @@
+import type { Agent, AgentResult } from "../engine/game.ts";
+import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
+import type { Effort, LLMProvider } from "../providers/types.ts";
+import { decisionSchema, systemPrompt, userPrompt } from "./prompts.ts";
+
+export interface LLMAgentOptions {
+  provider: LLMProvider;
+  model: string;
+  effort?: Effort;
+  maxTokens?: number;
+  /** Retries after an invalid reply (bad JSON, illegal target). */
+  retries?: number;
+}
+
+/** Pull a JSON object out of a model reply, tolerating code fences and stray text. */
+export function extractJson(text: string): unknown {
+  const trimmed = text.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // fall through
+  }
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fenced?.[1]) {
+    try {
+      return JSON.parse(fenced[1]);
+    } catch {
+      // fall through
+    }
+  }
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
+  throw new Error("no JSON object in reply");
+}
+
+/** Turn raw JSON into a Decision and check it against the request. Throws with a message the model can act on. */
+export function toDecision(raw: unknown, req: DecisionRequest): Decision {
+  if (!raw || typeof raw !== "object") throw new Error("reply must be a JSON object");
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const d: Decision = { thinking: str(r.thinking), notes: str(r.notes) };
+  const targetRaw = str(r.target)?.trim();
+  const target = !targetRaw || targetRaw.toLowerCase() === "none" || targetRaw.toLowerCase() === "null" ? null : targetRaw.toUpperCase();
+
+  if (["speak", "last_words", "wolf_chat"].includes(req.kind)) {
+    d.speech = str(r.speech);
+    if (!d.speech?.trim()) throw new Error('"speech" must be a non-empty string');
+    return d;
+  }
+  if (req.kind === "witch_act") {
+    const action = (str(r.action) ?? "none").toLowerCase();
+    if (action !== "save" && action !== "poison" && action !== "none") throw new Error('"action" must be "save", "poison" or "none"');
+    if (action === "save" && !req.witch?.canSave) throw new Error("you cannot use the save potion now");
+    if (action === "poison") {
+      if (!req.witch?.canPoison) throw new Error("you have no poison left");
+      if (!target || !req.options?.includes(target)) throw new Error(`poison target must be one of: ${req.options?.join(", ")}`);
+    }
+    d.action = action;
+    d.target = action === "poison" ? target : null;
+    return d;
+  }
+  if (target === null) {
+    if (!req.allowNone) throw new Error(`you must choose one of: ${req.options?.join(", ")}`);
+    d.target = null;
+    return d;
+  }
+  if (!req.options?.includes(target)) {
+    throw new Error(`"${targetRaw}" is not a legal choice. Choose one of: ${req.options?.join(", ")}${req.allowNone ? ", or none" : ""}`);
+  }
+  d.target = target;
+  return d;
+}
+
+/**
+ * An LLM player. Each decision is one stateless call built from the player's
+ * own view: role card + own notebook + events they can see. Nothing else
+ * reaches the model, so a player cannot learn hidden information.
+ */
+export class LLMAgent implements Agent {
+  readonly label: string;
+  constructor(private opts: LLMAgentOptions) {
+    this.label = `${opts.provider.name}/${opts.model}`;
+  }
+
+  async decide(view: PlayerView, req: DecisionRequest): Promise<AgentResult> {
+    const system = systemPrompt(view);
+    const baseUser = userPrompt(view, req);
+    const schema = decisionSchema(req);
+    const retries = this.opts.retries ?? 2;
+    let user = baseUser;
+    let lastError = "";
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let reasoning: string | undefined;
+
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      let text: string;
+      try {
+        const res = await this.opts.provider.complete({
+          model: this.opts.model,
+          system,
+          user,
+          schema,
+          maxTokens: this.opts.maxTokens ?? 16000,
+          effort: this.opts.effort,
+        });
+        text = res.text;
+        reasoning = res.reasoning ?? reasoning;
+        inputTokens += res.usage?.inputTokens ?? 0;
+        outputTokens += res.usage?.outputTokens ?? 0;
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+        const retryable = (e as { retryable?: boolean }).retryable;
+        if (!retryable) break;
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+        continue;
+      }
+      try {
+        const decision = toDecision(extractJson(text), req);
+        if (reasoning) decision.thinking = [reasoning, decision.thinking].filter(Boolean).join("\n\n---\n\n");
+        return {
+          decision,
+          meta: { model: this.label, usage: { inputTokens, outputTokens }, error: attempt ? `retried ${attempt}x: ${lastError}` : undefined },
+        };
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+        user = `${baseUser}\n\nYour previous reply was invalid: ${lastError}. Reply again with JSON only.`;
+      }
+    }
+    // Let the engine apply its safe default; the error lands in the brain log.
+    return { decision: {}, meta: { model: this.label, usage: { inputTokens, outputTokens }, error: lastError, fallback: true } };
+  }
+}

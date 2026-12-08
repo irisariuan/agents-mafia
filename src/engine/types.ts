@@ -1,0 +1,191 @@
+// Core types shared by the engine, agents and UI.
+
+export type PlayerId = string; // "P1", "P2", ...
+
+export type Team = "wolves" | "village";
+
+export type RoleName =
+  | "werewolf"
+  | "villager"
+  | "seer"
+  | "witch"
+  | "hunter"
+  | "guard"
+  | "idiot";
+
+/** How many of each role are in the game. Every count is adjustable. */
+export type RoleCounts = Partial<Record<RoleName, number>>;
+
+export type WinCondition = "parity" | "side";
+export type DeathReveal = "none" | "team" | "role";
+export type WitchSelfSave = "never" | "first_night" | "always";
+export type LastWords = "never" | "first_night" | "always";
+
+export interface Rules {
+  /** parity: wolves win when wolves >= other living players. side: wolves win when all plain villagers or all power roles are dead. */
+  winCondition: WinCondition;
+  /** What the moderator says about a dead player's role. */
+  deathReveal: DeathReveal;
+  /** Can the guard protect the same player two nights in a row? */
+  guardCanRepeat: boolean;
+  /** Can the guard protect themself? */
+  guardCanSelf: boolean;
+  /** If the guard protects and the witch saves the same victim, the victim dies anyway. */
+  guardAndSaveKills: boolean;
+  witchSelfSave: WitchSelfSave;
+  /** Witch may use at most one potion per night. */
+  witchOnePotionPerNight: boolean;
+  /** Last words for players killed at night. Voted-out players always get last words. */
+  nightLastWords: LastWords;
+  /** Rounds of private wolf chat before the wolves vote on a victim. */
+  wolfChatRounds: number;
+  /** Rounds of public speeches per day (each living player speaks once per round). */
+  speechRounds: number;
+  /** Max characters per speech; longer speeches are cut. */
+  maxSpeechChars: number;
+  /** Game is a draw after this many days. */
+  maxDays: number;
+  /** Language the agents speak and write notes in, e.g. "en", "zh", "Japanese". */
+  language: string;
+}
+
+export type Phase =
+  | "setup"
+  | "night"
+  | "dawn"
+  | "day"
+  | "vote"
+  | "end";
+
+/** Who can see an event. The engine filters each player's view by this field. */
+export type Visibility =
+  | { kind: "public" }
+  | { kind: "team"; team: Team }
+  | { kind: "players"; ids: PlayerId[] }
+  | { kind: "moderator" };
+
+export type EventType =
+  | "game_start"
+  | "role_assigned"
+  | "wolf_roster"
+  | "phase"
+  | "wolf_chat"
+  | "wolf_vote"
+  | "wolf_target"
+  | "guard_protect"
+  | "witch_info"
+  | "witch_action"
+  | "seer_result"
+  | "night_resolution"
+  | "death"
+  | "speech"
+  | "last_words"
+  | "vote_cast"
+  | "vote_result"
+  | "idiot_revealed"
+  | "hunter_shot"
+  | "game_over"
+  | "note";
+
+export interface GameEvent {
+  seq: number;
+  day: number;
+  phase: Phase;
+  type: EventType;
+  visibility: Visibility;
+  /** The speaker or actor, if any. */
+  actor?: PlayerId;
+  /** Human-readable text, as the players who can see it will read it. */
+  text: string;
+  data?: Record<string, unknown>;
+}
+
+export interface PlayerInfo {
+  id: PlayerId;
+  name: string;
+  seat: number;
+}
+
+/** What a player may know about the table: names and who is alive. Never roles. */
+export interface PublicPlayer extends PlayerInfo {
+  alive: boolean;
+  /** Set only when deathReveal shows it, or for a revealed idiot. */
+  revealed?: string;
+  canVote: boolean;
+}
+
+export type DecisionKind =
+  | "wolf_chat"
+  | "wolf_kill"
+  | "guard_protect"
+  | "witch_act"
+  | "seer_check"
+  | "speak"
+  | "vote"
+  | "hunter_shoot"
+  | "last_words";
+
+/** A request from the moderator to one player. */
+export interface DecisionRequest {
+  kind: DecisionKind;
+  day: number;
+  /** Plain-language instructions for this decision. */
+  prompt: string;
+  /** Legal targets, if the decision has a target. */
+  options?: PlayerId[];
+  /** True if the player may choose no target (abstain / skip). */
+  allowNone?: boolean;
+  /** Extra fields for the witch. */
+  witch?: {
+    victim: PlayerId | null;
+    canSave: boolean;
+    canPoison: boolean;
+  };
+}
+
+export interface Decision {
+  /** Private reasoning. Goes to the brain log only. */
+  thinking?: string;
+  /** Updated private notebook. Replaces the previous notebook. */
+  notes?: string;
+  /** Words said to the audience of this decision (public chat or wolf channel). */
+  speech?: string;
+  /** Chosen target, or null for none. */
+  target?: PlayerId | null;
+  /** Witch only. */
+  action?: "save" | "poison" | "none";
+}
+
+/**
+ * Everything one player is allowed to know when making a decision.
+ * Built fresh from the event log for each request.
+ */
+export interface PlayerView {
+  me: PlayerInfo & { role: RoleName; team: Team; alive: boolean };
+  /** Fellow wolves, for wolves only. */
+  teammates: PlayerId[];
+  players: PublicPlayer[];
+  rules: Rules;
+  roleCounts: RoleCounts;
+  /** Events this player can see, in order. */
+  events: GameEvent[];
+  /** Private role state, e.g. witch potions left, seer results. */
+  private: Record<string, unknown>;
+  /** This player's own notebook from earlier decisions. */
+  notebook: string;
+}
+
+export interface BrainEntry {
+  day: number;
+  phase: Phase;
+  kind: DecisionKind;
+  thinking?: string;
+  notes?: string;
+  output: Decision;
+  fallback?: boolean;
+  error?: string;
+  model?: string;
+  usage?: { inputTokens?: number; outputTokens?: number };
+}
+
+export type Winner = Team | "draw";

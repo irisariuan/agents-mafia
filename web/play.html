@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werewolf</title>
+<script src="/i18n.js"></script>
+<style id="base"></style>
+<style>
+  main { max-width:1200px; margin:0 auto; padding:16px; }
+  .grid { display:grid; grid-template-columns: 280px 1fr; gap:14px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .side { display:flex; flex-direction:column; gap:14px; }
+  .players li { list-style:none; padding:2px 0; }
+  .players { padding:0; margin:0; }
+  .me { color:var(--accent); }
+  .turn { border-color:var(--accent); }
+  .turn textarea { width:100%; min-height:80px; }
+  .choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  textarea.notes { width:100%; min-height:120px; }
+  .center { max-width:420px; margin:60px auto; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:8px; }
+  .row input { flex:1; }
+</style>
+</head>
+<body>
+<header><h1 id="title">Werewolf</h1><label id="langLabel"></label></header>
+<main id="app"></main>
+<script>
+document.getElementById("base").textContent = BASE_CSS;
+const params = new URLSearchParams(location.search);
+const spectate = params.has("spectate");
+const hostKey = params.get("host");
+const tokenKey = "werewolf.token." + location.host;
+let token = localStorage.getItem(tokenKey);
+let state = null;
+let lastTurnId = null;
+let draftSpeech = "";
+let notesDraft = null;
+let errorMsg = "";
+
+const label = document.getElementById("langLabel");
+label.append(document.createTextNode(""), languagePicker(render));
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function poll() {
+  try {
+    if (spectate) state = await api("/api/spectate");
+    else if (token) state = await api("/api/state?token=" + token);
+    else state = await api("/api/lobby");
+  } catch (e) {
+    if (String(e.message).includes("Unknown player")) { localStorage.removeItem(tokenKey); token = null; }
+    errorMsg = e.message;
+  }
+  const turnId = state && state.turn ? state.turn.id : null;
+  if (typing() && turnId === lastTurnId && state && state.status !== "over") return;
+  render();
+}
+
+function playerName(view, id) {
+  const p = view && view.players.find((x) => x.id === id);
+  return p ? `${p.name} (${p.id})` : id;
+}
+
+function render() {
+  document.getElementById("title").textContent = t("title");
+  label.firstChild.textContent = t("uiLanguage") + " ";
+  const app = document.getElementById("app");
+  // Keep text the person is typing across re-renders.
+  const sp = document.getElementById("speech"); if (sp) draftSpeech = sp.value;
+  const nt = document.getElementById("notes"); if (nt) notesDraft = nt.value;
+  if (!state) { app.innerHTML = `<p class="muted">…</p>`; return; }
+  const err = errorMsg ? `<p class="error">${esc(errorMsg)}</p>` : "";
+
+  if (spectate) { app.innerHTML = err + renderSpectate(); return; }
+  if (!token) { app.innerHTML = err + renderJoin(); bindJoin(); return; }
+  if (state.status === "lobby") { app.innerHTML = err + renderLobby(); bindHost(); return; }
+  if (state.status === "over" && state.result) { app.innerHTML = err + renderOver(state.result, state.you.seat); return; }
+  app.innerHTML = err + renderGame();
+  bindGame();
+}
+
+function renderJoin() {
+  const full = state.joined.length >= state.humanSeats || state.status !== "lobby";
+  return `<div class="center panel">
+    <h2>${t("join")}</h2>
+    <p class="muted">${t("seats", { total: state.totalSeats, humans: state.humanSeats })}</p>
+    ${full ? `<p class="muted">${state.status === "lobby" ? "—" : t("waiting")}</p><p><a href="?spectate">${t("spectating")}</a></p>` : `
+    <label for="name">${t("yourName")}</label>
+    <div class="row"><input id="name" maxlength="20" autofocus><button class="primary" id="joinBtn">${t("joinButton")}</button></div>`}
+    ${hostKey ? renderHostPanel() : ""}
+  </div>`;
+}
+
+function bindJoin() {
+  const btn = document.getElementById("joinBtn");
+  if (btn) {
+    const go = async () => {
+      try {
+        const r = await api("/api/join", { name: document.getElementById("name").value });
+        token = r.token; localStorage.setItem(tokenKey, token); errorMsg = ""; poll();
+      } catch (e) { errorMsg = e.message; render(); }
+    };
+    btn.onclick = go;
+    document.getElementById("name").onkeydown = (e) => { if (e.key === "Enter") go(); };
+  }
+  bindHost();
+}
+
+function renderHostPanel() {
+  const opts = Object.entries(state.languages || {}).map(([code, name]) => `<option value="${esc(code)}" ${code === state.language ? "selected" : ""}>${esc(name)}</option>`).join("");
+  return `<div class="panel" style="margin-top:12px"><p class="muted">${t("hostOnly")}</p>
+    <label for="gameLang">${t("gameLanguage")}</label>
+    <div class="row"><select id="gameLang">${opts}</select><button class="primary" id="startBtn">${t("start")}</button></div></div>`;
+}
+
+function bindHost() {
+  const btn = document.getElementById("startBtn");
+  if (!btn) return;
+  btn.onclick = async () => {
+    try { await api("/api/start", { hostKey, language: document.getElementById("gameLang").value }); errorMsg = ""; poll(); }
+    catch (e) { errorMsg = e.message; render(); }
+  };
+}
+
+function renderLobby() {
+  return `<div class="center panel">
+    <h2>${t("lobby")}</h2>
+    <p>${t("you")}: <b>${esc(state.you.name)}</b></p>
+    <p class="muted">${t("seats", { total: state.totalSeats, humans: state.humanSeats })}</p>
+    <p>${t("joined")}: ${state.joined.map(esc).join(", ")}</p>
+    <p class="muted">${t("waiting")}</p>
+    ${hostKey ? renderHostPanel() : ""}
+  </div>`;
+}
+
+function renderLog(events, view) {
+  return events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("");
+}
+
+function renderGame() {
+  const v = state.view;
+  const me = v.me;
+  const roleLine = `${esc(roleName(me.role))} · ${t("team")}: ${esc(teamName(me.team))}`;
+  const mates = v.teammates.length ? `<p>${t("teammates")}: ${v.teammates.map((id) => esc(playerName(v, id))).join(", ")}</p>` : "";
+  const players = v.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === me.id ? "me" : ""}">${esc(p.name)} (${p.id})${p.revealed ? ` · ${esc(p.revealed)}` : ""}${p.alive && !p.canVote ? ` · ${t("cannotVote")}` : ""}</li>`).join("");
+  return `<div class="grid">
+    <div class="side">
+      <div class="panel"><h2>${t("role")}</h2><p><b>${esc(me.name)} (${me.id})</b></p><p>${roleLine}</p>${mates}</div>
+      <div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
+      <div class="panel"><h2>${t("notes")}</h2><textarea id="notes" class="notes">${esc(notesDraft ?? state.notes ?? "")}</textarea></div>
+    </div>
+    <div class="side">
+      ${renderTurn()}
+      <div class="panel"><h2>${t("log")}</h2><div class="log" id="log">${renderLog(v.events, v)}</div></div>
+    </div>
+  </div>`;
+}
+
+function renderTurn() {
+  const turn = state.turn;
+  if (!turn) return `<div class="panel"><p class="muted">${me_alive() ? t("waitTurn") : t("dead")}</p></div>`;
+  if (turn.id !== lastTurnId) { lastTurnId = turn.id; draftSpeech = ""; }
+  const r = turn.request;
+  const left = turn.deadline ? `<span class="muted" id="timer">${t("timeLeft", { s: Math.max(0, Math.round((turn.deadline - Date.now()) / 1000)) })}</span>` : "";
+  let body = "";
+  if (["speak", "last_words", "wolf_chat"].includes(r.kind)) {
+    body = `<textarea id="speech" placeholder="${t("speechPlaceholder")}">${esc(draftSpeech)}</textarea><div class="choices"><button class="primary" data-act="speech">${t("send")}</button></div>`;
+  } else if (r.kind === "witch_act") {
+    const w = r.witch;
+    body = `<p>${w.victim ? t("victimTonight", { name: esc(playerName(state.view, w.victim)) }) : t("victimUnknown")}</p><div class="choices">
+      ${w.canSave ? `<button data-act="save">${t("save")}</button>` : ""}
+      ${w.canPoison ? r.options.map((id) => `<button data-act="poison" data-target="${id}">${t("poison")} ${esc(playerName(state.view, id))}</button>`).join("") : ""}
+      <button data-act="nothing">${t("doNothing")}</button></div>`;
+  } else {
+    body = `<div class="choices">${r.options.map((id) => `<button data-act="target" data-target="${id}">${esc(playerName(state.view, id))}</button>`).join("")}
+      ${r.allowNone ? `<button data-act="target" data-target="none">${t("none")}</button>` : ""}</div>`;
+  }
+  return `<div class="panel turn"><h2>${t("yourTurn")} ${left}</h2><p>${esc(r.prompt)}</p>${body}</div>`;
+}
+
+function me_alive() { return state.view && state.view.me.alive; }
+
+function bindGame() {
+  const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight;
+  document.querySelectorAll("[data-act]").forEach((b) => {
+    b.onclick = async () => {
+      const act = b.dataset.act;
+      const notes = document.getElementById("notes").value;
+      let decision = { notes };
+      if (act === "speech") decision.speech = document.getElementById("speech").value;
+      if (act === "target") decision.target = b.dataset.target;
+      if (act === "save") decision.action = "save";
+      if (act === "poison") { decision.action = "poison"; decision.target = b.dataset.target; }
+      if (act === "nothing") decision.action = "none";
+      try { await api("/api/act", { token, turnId: state.turn.id, decision }); errorMsg = ""; draftSpeech = ""; poll(); }
+      catch (e) { errorMsg = e.message; render(); }
+    };
+  });
+}
+
+function winnerText(w) { return t("winner", { w: t(w) }); }
+
+function renderOver(result, mySeat) {
+  const roles = result.players.map((p) => `<li class="${p.alive ? "" : "dead"} ${p.id === mySeat ? "me" : ""}">${esc(p.name)} (${p.id}): <b>${esc(roleName(p.role))}</b> <span class="muted">${esc(p.agent)}</span></li>`).join("");
+  const mine = mySeat ? result.events.filter((e) => e.visibility.kind === "public" || (e.visibility.kind === "players" && e.visibility.ids.includes(mySeat)) || (e.visibility.kind === "team" && result.players.find((p) => p.id === mySeat)?.team === e.visibility.team)) : result.events.filter((e) => e.visibility.kind === "public");
+  try { localStorage.setItem("werewolf.lastResult", JSON.stringify(result)); } catch {}
+  return `<div class="grid">
+    <div class="side"><div class="panel"><h2>${t("gameOver")}</h2><p><b>${winnerText(result.winner)}</b></p><p><a href="/viewer" target="_blank">${t("replay")}</a></p></div>
+    <div class="panel"><h2>${t("roles")}</h2><ul class="players">${roles}</ul></div></div>
+    <div class="panel"><h2>${t("log")}</h2><div class="log">${renderLog(mine)}</div></div></div>`;
+}
+
+function renderSpectate() {
+  if (state.result) return renderOver(state.result, null);
+  const players = (state.players || []).map((p) => `<li class="${p.alive ? "" : "dead"}">${esc(p.name)} (${p.id})</li>`).join("");
+  return `<p class="muted">${t("spectating")}</p><div class="grid"><div class="panel"><h2>${t("table")}</h2><ul class="players">${players}</ul></div>
+    <div class="panel"><h2>${t("log")}</h2><div class="log">${renderLog(state.events || [])}</div></div></div>`;
+}
+
+function typing() {
+  const a = document.activeElement;
+  return a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT");
+}
+// Poll on a timer. While the person is typing, keep the page still unless a new turn arrives.
+setInterval(poll, 1500);
+setInterval(() => {
+  const timer = document.getElementById("timer");
+  if (timer && state && state.turn && state.turn.deadline) timer.textContent = t("timeLeft", { s: Math.max(0, Math.round((state.turn.deadline - Date.now()) / 1000)) });
+}, 1000);
+poll();
+</script>
+</body>
+</html>

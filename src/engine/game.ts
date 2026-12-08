@@ -1,0 +1,692 @@
+import { DEFAULT_RULES, languageName, totalPlayers, validateSetup } from "./config.ts";
+import { translator } from "./i18n.ts";
+import { EventLog, MODERATOR, PUBLIC, WOLVES, only } from "./log.ts";
+import { ROLES, ROLE_NAMES } from "./roles.ts";
+import { Rng } from "./rng.ts";
+import type {
+  BrainEntry,
+  Decision,
+  DecisionKind,
+  DecisionRequest,
+  Phase,
+  PlayerId,
+  PlayerInfo,
+  PlayerView,
+  PublicPlayer,
+  RoleCounts,
+  RoleName,
+  Rules,
+  Team,
+  Winner,
+} from "./types.ts";
+
+/** Anything that can play a seat: an LLM agent, a scripted bot, a test double. */
+export interface Agent {
+  /** Label for logs, e.g. "anthropic/claude-opus-5-5". Never shown to other players. */
+  readonly label: string;
+  decide(view: PlayerView, request: DecisionRequest): Promise<AgentResult>;
+}
+
+export interface AgentResult {
+  decision: Decision;
+  /** Extra brain-log fields: model, usage, retries, errors. */
+  meta?: Partial<BrainEntry>;
+}
+
+interface PlayerState extends PlayerInfo {
+  role: RoleName;
+  team: Team;
+  alive: boolean;
+  canVote: boolean;
+  idiotRevealed: boolean;
+  agent: Agent;
+}
+
+export interface GameOptions {
+  roles: RoleCounts;
+  rules?: Partial<Rules>;
+  /** One agent per seat, in seat order. Length must equal the total role count. */
+  agents: Agent[];
+  /** Player display names in seat order. Defaults to a neutral name list. */
+  names?: string[];
+  seed?: number;
+  /** Fixed role per seat instead of a random deal (tests, custom setups). Must match the role counts. */
+  deal?: RoleName[];
+}
+
+export interface GameResult {
+  winner: Winner;
+  days: number;
+  seed: number;
+  roles: RoleCounts;
+  rules: Rules;
+  players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string }[];
+  events: EventLog["events"];
+  brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }>;
+}
+
+export const DEFAULT_NAMES = [
+  "Alex", "Blair", "Casey", "Drew", "Emery", "Finley", "Gray", "Harper",
+  "Indy", "Jules", "Kai", "Logan", "Morgan", "Noel", "Oakley", "Parker",
+  "Quinn", "Reese", "Sage", "Taylor",
+];
+
+export class Game {
+  readonly rules: Rules;
+  readonly roles: RoleCounts;
+  readonly log = new EventLog();
+  readonly seed: number;
+  private rng: Rng;
+  private players: PlayerState[] = [];
+  private day = 0;
+  private phase: Phase = "setup";
+  private t: ReturnType<typeof translator>;
+  private brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }> = {};
+  // Private role state
+  private witch: Record<PlayerId, { save: boolean; poison: boolean }> = {};
+  private guardLast: Record<PlayerId, PlayerId | null> = {};
+  private seerResults: Record<PlayerId, { day: number; target: PlayerId; wolf: boolean }[]> = {};
+  private winner: Winner | null = null;
+
+  constructor(opts: GameOptions) {
+    this.rules = { ...DEFAULT_RULES, ...opts.rules };
+    this.roles = { ...opts.roles };
+    const errors = validateSetup(this.roles);
+    if (errors.length) throw new Error(`Invalid setup: ${errors.join("; ")}`);
+    const n = totalPlayers(this.roles);
+    if (opts.agents.length !== n) {
+      throw new Error(`Setup has ${n} roles but ${opts.agents.length} agents were given`);
+    }
+    this.seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31);
+    this.rng = new Rng(this.seed);
+    this.t = translator(this.rules.language);
+
+    const deck: RoleName[] = [];
+    for (const r of ROLE_NAMES) for (let i = 0; i < (this.roles[r] ?? 0); i++) deck.push(r);
+    let dealt = this.rng.shuffle(deck);
+    if (opts.deal) {
+      if ([...opts.deal].sort().join() !== [...deck].sort().join()) throw new Error("deal does not match role counts");
+      dealt = [...opts.deal];
+    }
+    const names = opts.names ?? this.rng.shuffle(DEFAULT_NAMES);
+
+    this.players = opts.agents.map((agent, i) => {
+      const role = dealt[i] as RoleName;
+      const id = `P${i + 1}`;
+      return {
+        id,
+        name: names[i] ?? id,
+        seat: i + 1,
+        role,
+        team: ROLES[role].team,
+        alive: true,
+        canVote: true,
+        idiotRevealed: false,
+        agent,
+      };
+    });
+    for (const p of this.players) {
+      this.brains[p.id] = { notebook: "", entries: [] };
+      if (p.role === "witch") this.witch[p.id] = { save: true, poison: true };
+      if (p.role === "guard") this.guardLast[p.id] = null;
+      if (p.role === "seer") this.seerResults[p.id] = [];
+    }
+  }
+
+  // ---------- helpers ----------
+
+  private label(id: PlayerId | null | undefined): string {
+    if (!id) return this.t("none");
+    const p = this.get(id);
+    return `${p.name} (${p.id})`;
+  }
+  private get(id: PlayerId): PlayerState {
+    const p = this.players.find((x) => x.id === id);
+    if (!p) throw new Error(`No player ${id}`);
+    return p;
+  }
+  private alive(): PlayerState[] {
+    return this.players.filter((p) => p.alive);
+  }
+  private aliveWith(role: RoleName): PlayerState[] {
+    return this.alive().filter((p) => p.role === role);
+  }
+  private roleLabel(r: RoleName): string {
+    return this.t(`role_${r}`);
+  }
+  private emit(
+    type: Parameters<EventLog["append"]>[0]["type"],
+    visibility: Parameters<EventLog["append"]>[0]["visibility"],
+    text: string,
+    extra: { actor?: PlayerId; data?: Record<string, unknown> } = {},
+  ) {
+    return this.log.append({ day: this.day, phase: this.phase, type, visibility, text, ...extra });
+  }
+
+  /** Build the view for one player: only what their role is allowed to know. */
+  viewFor(id: PlayerId): PlayerView {
+    const me = this.get(id);
+    const priv: Record<string, unknown> = {};
+    if (me.role === "witch") priv.potions = { ...this.witch[id] };
+    if (me.role === "guard") priv.lastProtected = this.guardLast[id] ?? null;
+    if (me.role === "seer") priv.checks = structuredClone(this.seerResults[id] ?? []);
+    if (me.role === "idiot") priv.revealed = me.idiotRevealed;
+    const players: PublicPlayer[] = this.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      seat: p.seat,
+      alive: p.alive,
+      canVote: p.canVote,
+      revealed: this.publicRevealOf(p),
+    }));
+    return {
+      me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive },
+      teammates: me.team === "wolves" ? this.players.filter((p) => p.team === "wolves" && p.id !== id).map((p) => p.id) : [],
+      players,
+      rules: { ...this.rules },
+      roleCounts: { ...this.roles },
+      events: this.log.visibleTo(id, me.team),
+      private: priv,
+      notebook: this.brains[id]?.notebook ?? "",
+    };
+  }
+
+  private publicRevealOf(p: PlayerState): string | undefined {
+    if (this.phase === "end") return this.roleLabel(p.role);
+    if (p.idiotRevealed) return this.roleLabel("idiot");
+    if (p.alive) return undefined;
+    if (this.rules.deathReveal === "role") return this.roleLabel(p.role);
+    if (this.rules.deathReveal === "team") return this.t(`team_${p.team}`);
+    return undefined;
+  }
+
+  /** Ask one player for a decision, validate it, record the brain entry. */
+  private async ask(id: PlayerId, req: DecisionRequest): Promise<Decision> {
+    const p = this.get(id);
+    const view = this.viewFor(id);
+    let decision: Decision;
+    let meta: Partial<BrainEntry> = {};
+    let fallback = false;
+    let error: string | undefined;
+    try {
+      const res = await p.agent.decide(view, req);
+      decision = res.decision ?? {};
+      meta = res.meta ?? {};
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      decision = {};
+    }
+    const problem = this.checkDecision(req, decision);
+    if (problem) {
+      error = error ?? problem;
+      decision = { ...this.defaultDecision(req), thinking: decision.thinking, notes: decision.notes };
+      fallback = true;
+    }
+    if (decision.speech !== undefined) {
+      decision.speech = String(decision.speech).slice(0, this.rules.maxSpeechChars).trim();
+    }
+    const brain = this.brains[id]!;
+    if (typeof decision.notes === "string" && decision.notes.trim()) brain.notebook = decision.notes.slice(0, 4000);
+    brain.entries.push({
+      day: this.day,
+      phase: this.phase,
+      kind: req.kind,
+      thinking: decision.thinking,
+      notes: decision.notes,
+      output: { speech: decision.speech, target: decision.target, action: decision.action },
+      fallback: fallback || meta.fallback || undefined,
+      error: error ?? meta.error,
+      model: meta.model ?? p.agent.label,
+      usage: meta.usage,
+    });
+    return decision;
+  }
+
+  /** Returns a problem description, or null if the decision is legal. */
+  checkDecision(req: DecisionRequest, d: Decision): string | null {
+    const needsSpeech: DecisionKind[] = ["speak", "last_words", "wolf_chat"];
+    if (needsSpeech.includes(req.kind)) {
+      if (typeof d.speech !== "string" || !d.speech.trim()) return "missing speech";
+      return null;
+    }
+    if (req.kind === "witch_act") {
+      const w = req.witch!;
+      const action = d.action ?? "none";
+      if (action === "save" && !w.canSave) return "cannot save";
+      if (action === "poison") {
+        if (!w.canPoison) return "cannot poison";
+        if (!d.target || !req.options?.includes(d.target)) return "illegal poison target";
+      }
+      if (!["save", "poison", "none"].includes(action)) return "bad witch action";
+      return null;
+    }
+    if (d.target === null || d.target === undefined) return req.allowNone ? null : "missing target";
+    if (!req.options?.includes(d.target)) return `illegal target ${d.target}`;
+    return null;
+  }
+
+  private defaultDecision(req: DecisionRequest): Decision {
+    switch (req.kind) {
+      case "speak":
+      case "last_words":
+      case "wolf_chat":
+        return { speech: "..." };
+      case "witch_act":
+        return { action: "none" };
+      default:
+        return { target: req.allowNone ? null : this.rng.pick(req.options ?? []) };
+    }
+  }
+
+  // ---------- main loop ----------
+
+  async run(): Promise<GameResult> {
+    this.setup();
+    while (!this.winner) {
+      this.day += 1;
+      await this.night();
+      if (this.checkWin()) break;
+      await this.dayPhase();
+      if (this.checkWin()) break;
+      if (this.day >= this.rules.maxDays) {
+        this.winner = "draw";
+        break;
+      }
+    }
+    this.finish();
+    return this.result();
+  }
+
+  private setup() {
+    this.phase = "setup";
+    const roleList = ROLE_NAMES.filter((r) => this.roles[r])
+      .map((r) => `${this.roleLabel(r)} x${this.roles[r]}`)
+      .join(", ");
+    this.emit("game_start", PUBLIC, this.t("game_start", {
+      n: this.players.length,
+      names: this.players.map((p) => this.label(p.id)).join(", "),
+      roles: roleList,
+    }), { data: { language: this.rules.language, languageName: languageName(this.rules.language) } });
+    for (const p of this.players) {
+      this.emit("role_assigned", only(p.id), this.t("role_assigned", { name: p.name, id: p.id, role: this.roleLabel(p.role) }), {
+        actor: p.id,
+        data: { role: p.role },
+      });
+    }
+    const wolves = this.players.filter((p) => p.team === "wolves");
+    this.emit("wolf_roster", WOLVES, this.t("wolf_roster", { wolves: wolves.map((w) => this.label(w.id)).join(", ") }), {
+      data: { wolves: wolves.map((w) => w.id) },
+    });
+  }
+
+  private async night() {
+    this.phase = "night";
+    this.emit("phase", PUBLIC, this.t("night_falls", { day: this.day }));
+
+    // 1. Guard
+    const guarded = new Set<PlayerId>();
+    for (const g of this.aliveWith("guard")) {
+      const last = this.guardLast[g.id] ?? null;
+      const options = this.alive()
+        .filter((p) => (this.rules.guardCanSelf || p.id !== g.id) && (this.rules.guardCanRepeat || p.id !== last))
+        .map((p) => p.id);
+      const d = await this.ask(g.id, {
+        kind: "guard_protect",
+        day: this.day,
+        prompt: "Choose one player to protect from the wolves tonight, or nobody.",
+        options,
+        allowNone: true,
+      });
+      this.guardLast[g.id] = d.target ?? null;
+      if (d.target) guarded.add(d.target);
+      this.emit("guard_protect", only(g.id), d.target ? this.t("guard_protect", { target: this.label(d.target) }) : this.t("guard_skip"), {
+        actor: g.id,
+        data: { target: d.target ?? null },
+      });
+    }
+
+    // 2. Wolves: private chat, then each wolf votes
+    const wolves = this.alive().filter((p) => p.team === "wolves");
+    for (let round = 0; round < this.rules.wolfChatRounds && wolves.length > 1; round++) {
+      for (const w of wolves) {
+        const d = await this.ask(w.id, {
+          kind: "wolf_chat",
+          day: this.day,
+          prompt: "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.",
+        });
+        this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(w.id), text: d.speech ?? "" }), {
+          actor: w.id,
+          data: { speech: d.speech },
+        });
+      }
+    }
+    const killOptions = this.alive().filter((p) => p.team !== "wolves").map((p) => p.id);
+    const wolfVotes = await Promise.all(
+      wolves.map(async (w) => {
+        const d = await this.ask(w.id, {
+          kind: "wolf_kill",
+          day: this.day,
+          prompt: "Vote for the player the wolves should kill tonight.",
+          options: killOptions,
+          allowNone: false,
+        });
+        return { wolf: w.id, target: d.target ?? null };
+      }),
+    );
+    for (const v of wolfVotes) {
+      this.emit("wolf_vote", WOLVES, this.t("wolf_vote", { voter: this.label(v.wolf), target: this.label(v.target) }), {
+        actor: v.wolf,
+        data: { target: v.target },
+      });
+    }
+    const wolfTarget = this.plurality(wolfVotes.map((v) => v.target).filter((x): x is PlayerId => !!x));
+    this.emit("wolf_target", WOLVES, wolfTarget ? this.t("wolf_target", { target: this.label(wolfTarget) }) : this.t("wolf_no_target"), {
+      data: { target: wolfTarget },
+    });
+
+    // 3. Witch
+    let saved = false;
+    const poisoned = new Set<PlayerId>();
+    for (const w of this.aliveWith("witch")) {
+      const potions = this.witch[w.id]!;
+      const toldVictim = potions.save ? wolfTarget : null;
+      this.emit("witch_info", only(w.id), toldVictim ? this.t("witch_info_victim", { victim: this.label(toldVictim) }) : this.t("witch_info_none"), {
+        actor: w.id,
+        data: { victim: toldVictim },
+      });
+      const selfSaveOk =
+        this.rules.witchSelfSave === "always" || (this.rules.witchSelfSave === "first_night" && this.day === 1);
+      const canSave = potions.save && !!toldVictim && (toldVictim !== w.id || selfSaveOk);
+      const canPoison = potions.poison;
+      if (!canSave && !canPoison) continue;
+      const d = await this.ask(w.id, {
+        kind: "witch_act",
+        day: this.day,
+        prompt: this.rules.witchOnePotionPerNight
+          ? "Decide whether to use your save potion on the victim, poison someone, or do nothing. At most one potion per night."
+          : "Decide whether to use your save potion on the victim, poison someone, or do nothing.",
+        options: this.alive().filter((p) => p.id !== w.id).map((p) => p.id),
+        allowNone: true,
+        witch: { victim: toldVictim, canSave, canPoison },
+      });
+      const action = d.action ?? "none";
+      if (action === "save" && toldVictim) {
+        potions.save = false;
+        saved = true;
+        this.emit("witch_action", only(w.id), this.t("witch_save", { target: this.label(toldVictim) }), { actor: w.id, data: { action, target: toldVictim } });
+      } else if (action === "poison" && d.target) {
+        potions.poison = false;
+        poisoned.add(d.target);
+        this.emit("witch_action", only(w.id), this.t("witch_poison", { target: this.label(d.target) }), { actor: w.id, data: { action, target: d.target } });
+      } else {
+        this.emit("witch_action", only(w.id), this.t("witch_none"), { actor: w.id, data: { action: "none" } });
+      }
+    }
+
+    // 4. Seer
+    for (const s of this.aliveWith("seer")) {
+      const checked = new Set((this.seerResults[s.id] ?? []).map((r) => r.target));
+      const options = this.alive().filter((p) => p.id !== s.id && !checked.has(p.id)).map((p) => p.id);
+      if (options.length === 0) continue;
+      const d = await this.ask(s.id, {
+        kind: "seer_check",
+        day: this.day,
+        prompt: "Choose one player to check. You will privately learn if they are a wolf.",
+        options,
+        allowNone: false,
+      });
+      if (!d.target) continue;
+      const wolf = this.get(d.target).team === "wolves";
+      this.seerResults[s.id]!.push({ day: this.day, target: d.target, wolf });
+      this.emit("seer_result", only(s.id), this.t(wolf ? "seer_result_wolf" : "seer_result_good", { target: this.label(d.target) }), {
+        actor: s.id,
+        data: { target: d.target, wolf },
+      });
+    }
+
+    // 5. Resolve
+    const deaths: { id: PlayerId; cause: "wolves" | "poison" }[] = [];
+    if (wolfTarget) {
+      const isGuarded = guarded.has(wolfTarget);
+      const dies = isGuarded && saved ? this.rules.guardAndSaveKills : !isGuarded && !saved;
+      if (dies) deaths.push({ id: wolfTarget, cause: "wolves" });
+    }
+    for (const id of poisoned) if (!deaths.some((d) => d.id === id)) deaths.push({ id, cause: "poison" });
+    this.emit("night_resolution", MODERATOR, `Night ${this.day} resolved.`, {
+      data: { wolfTarget, guarded: [...guarded], saved, poisoned: [...poisoned], deaths },
+    });
+
+    // Dawn
+    this.phase = "dawn";
+    this.emit("phase", PUBLIC, this.t("day_breaks", { day: this.day }));
+    if (deaths.length === 0) {
+      this.emit("death", PUBLIC, this.t("peaceful_night"), { data: { ids: [] } });
+      return;
+    }
+    const order = this.rng.shuffle(deaths); // don't leak cause by order
+    for (const d of order) this.get(d.id).alive = false;
+    this.emit("death", PUBLIC, this.t("deaths", { names: order.map((d) => this.label(d.id)).join(", ") }), {
+      data: { ids: order.map((d) => d.id) },
+    });
+    this.revealDeaths(order.map((d) => d.id));
+    if (this.checkWin()) return;
+    const lastWordsOk =
+      this.rules.nightLastWords === "always" || (this.rules.nightLastWords === "first_night" && this.day === 1);
+    for (const d of order) {
+      if (lastWordsOk) await this.lastWords(d.id);
+      if (this.get(d.id).role === "hunter" && d.cause !== "poison") {
+        await this.hunterShot(d.id);
+        if (this.checkWin()) return;
+      }
+    }
+  }
+
+  private revealDeaths(ids: PlayerId[]) {
+    for (const id of ids) {
+      const p = this.get(id);
+      if (this.rules.deathReveal === "role") {
+        this.emit("note", PUBLIC, this.t("death_reveal_role", { name: this.label(id), role: this.roleLabel(p.role) }), { data: { id, role: p.role } });
+      } else if (this.rules.deathReveal === "team") {
+        this.emit("note", PUBLIC, this.t("death_reveal_team", { name: this.label(id), team: this.t(`team_${p.team}`) }), { data: { id, team: p.team } });
+      }
+    }
+  }
+
+  private async lastWords(id: PlayerId) {
+    const d = await this.ask(id, {
+      kind: "last_words",
+      day: this.day,
+      prompt: "You have died. Give your last words to the players still alive.",
+    });
+    this.emit("last_words", PUBLIC, this.t("last_words", { speaker: this.label(id), text: d.speech ?? "" }), {
+      actor: id,
+      data: { speech: d.speech },
+    });
+  }
+
+  private async hunterShot(id: PlayerId) {
+    const d = await this.ask(id, {
+      kind: "hunter_shoot",
+      day: this.day,
+      prompt: "You are the Hunter and you have died. You may shoot one living player, who dies with you, or shoot no one.",
+      options: this.alive().map((p) => p.id),
+      allowNone: true,
+    });
+    if (!d.target) {
+      this.emit("hunter_shot", PUBLIC, this.t("hunter_no_shot", { hunter: this.label(id) }), { actor: id, data: { target: null } });
+      return;
+    }
+    this.get(d.target).alive = false;
+    this.emit("hunter_shot", PUBLIC, this.t("hunter_shot", { hunter: this.label(id), target: this.label(d.target) }), {
+      actor: id,
+      data: { target: d.target },
+    });
+    this.revealDeaths([d.target]);
+    // A shot hunter (e.g. two hunters) can shoot too.
+    if (this.get(d.target).role === "hunter" && !this.checkWin()) await this.hunterShot(d.target);
+  }
+
+  private async dayPhase() {
+    this.phase = "day";
+    // Speaking order: start at a random living seat, go clockwise.
+    const living = this.alive();
+    const start = this.rng.int(living.length);
+    const order = [...living.slice(start), ...living.slice(0, start)];
+    for (let round = 0; round < this.rules.speechRounds; round++) {
+      for (const p of order) {
+        if (!p.alive) continue;
+        const d = await this.ask(p.id, {
+          kind: "speak",
+          day: this.day,
+          prompt:
+            round === 0
+              ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
+              : "Second round of discussion. Respond to what others said.",
+        });
+        this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(p.id), text: d.speech ?? "" }), {
+          actor: p.id,
+          data: { speech: d.speech },
+        });
+      }
+    }
+
+    this.phase = "vote";
+    this.emit("phase", PUBLIC, this.t("vote_begins"));
+    let candidates = this.alive().map((p) => p.id);
+    let outcome = await this.vote(candidates);
+    if (outcome.tied.length > 1) {
+      this.emit("phase", PUBLIC, this.t("revote_begins", { names: outcome.tied.map((id) => this.label(id)).join(", ") }));
+      for (const id of outcome.tied) {
+        const d = await this.ask(id, {
+          kind: "speak",
+          day: this.day,
+          prompt: "You are tied in the vote. Make your case before the revote.",
+        });
+        this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), { actor: id, data: { speech: d.speech, tie: true } });
+      }
+      candidates = outcome.tied;
+      outcome = await this.vote(candidates);
+    }
+    const out = outcome.tied.length === 1 ? outcome.tied[0]! : null;
+    if (!out) {
+      this.emit("vote_result", PUBLIC, this.t("no_elimination"), { data: { eliminated: null } });
+      return;
+    }
+    const p = this.get(out);
+    if (p.role === "idiot" && !p.idiotRevealed) {
+      p.idiotRevealed = true;
+      p.canVote = false;
+      this.emit("idiot_revealed", PUBLIC, this.t("idiot_revealed", { name: this.label(out) }), { actor: out });
+      return;
+    }
+    p.alive = false;
+    this.emit("vote_result", PUBLIC, this.t("eliminated", { name: this.label(out) }), { data: { eliminated: out } });
+    this.revealDeaths([out]);
+    if (this.checkWin()) return;
+    await this.lastWords(out);
+    if (p.role === "hunter") await this.hunterShot(out);
+  }
+
+  /** Simultaneous vote. Returns the players with the most votes (empty if nobody voted). */
+  private async vote(candidates: PlayerId[]): Promise<{ tied: PlayerId[] }> {
+    const voters = this.alive().filter((p) => p.canVote);
+    const ballots = await Promise.all(
+      voters.map(async (v) => {
+        const d = await this.ask(v.id, {
+          kind: "vote",
+          day: this.day,
+          prompt: "Vote for one player to eliminate, or abstain.",
+          options: this.rng.shuffle(candidates.filter((c) => c !== v.id)),
+          allowNone: true,
+        });
+        return { voter: v.id, target: d.target ?? null };
+      }),
+    );
+    for (const b of ballots) {
+      const text = b.target
+        ? this.t("vote_cast", { voter: this.label(b.voter), target: this.label(b.target) })
+        : this.t("vote_abstain", { voter: this.label(b.voter) });
+      this.emit("vote_cast", PUBLIC, text, { actor: b.voter, data: { target: b.target } });
+    }
+    const counts = new Map<PlayerId, number>();
+    for (const b of ballots) if (b.target) counts.set(b.target, (counts.get(b.target) ?? 0) + 1);
+    const tally = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    this.emit("vote_result", PUBLIC, this.t("vote_result", {
+      tally: tally.length ? tally.map(([id, n]) => `${this.label(id)} ${n}`).join(", ") : this.t("none"),
+    }), { data: { tally: Object.fromEntries(tally) } });
+    if (!tally.length) return { tied: [] };
+    const top = tally[0]![1];
+    return { tied: tally.filter(([, n]) => n === top).map(([id]) => id) };
+  }
+
+  private plurality(targets: PlayerId[]): PlayerId | null {
+    if (!targets.length) return null;
+    const counts = new Map<PlayerId, number>();
+    for (const t of targets) counts.set(t, (counts.get(t) ?? 0) + 1);
+    const max = Math.max(...counts.values());
+    return this.rng.pick([...counts.entries()].filter(([, n]) => n === max).map(([id]) => id));
+  }
+
+  /** Sets this.winner and returns true if the game is over. */
+  checkWin(): boolean {
+    if (this.winner) return true;
+    const living = this.alive();
+    const wolves = living.filter((p) => p.team === "wolves").length;
+    const others = living.length - wolves;
+    if (wolves === 0) {
+      this.winner = "village";
+      return true;
+    }
+    if (wolves >= others) {
+      // Parity: the wolves control every vote from here.
+      this.winner = "wolves";
+      return true;
+    }
+    if (this.rules.winCondition === "side") {
+      const villagersAlive = living.filter((p) => p.role === "villager").length;
+      const powersAlive = living.filter((p) => ROLES[p.role].power).length;
+      const hadVillagers = (this.roles.villager ?? 0) > 0;
+      const hadPowers = ROLE_NAMES.some((r) => ROLES[r].power && (this.roles[r] ?? 0) > 0);
+      if ((hadVillagers && villagersAlive === 0) || (hadPowers && powersAlive === 0)) {
+        this.winner = "wolves";
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private finish() {
+    this.phase = "end";
+    const winText =
+      this.winner === "village"
+        ? this.t("win_village")
+        : this.winner === "wolves"
+          ? this.t("win_wolves")
+          : this.t("win_draw", { days: this.day });
+    this.emit("game_over", PUBLIC, this.t("game_over", { winner: winText }), { data: { winner: this.winner } });
+    this.emit("note", PUBLIC, this.t("roles_were", {
+      roles: this.players.map((p) => `${this.label(p.id)} ${this.roleLabel(p.role)}`).join(", "),
+    }), { data: { roles: Object.fromEntries(this.players.map((p) => [p.id, p.role])) } });
+  }
+
+  result(): GameResult {
+    return {
+      winner: this.winner ?? "draw",
+      days: this.day,
+      seed: this.seed,
+      roles: { ...this.roles },
+      rules: { ...this.rules },
+      players: this.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        seat: p.seat,
+        role: p.role,
+        team: p.team,
+        alive: p.alive,
+        agent: p.agent.label,
+      })),
+      events: this.log.events,
+      brains: this.brains,
+    };
+  }
+}

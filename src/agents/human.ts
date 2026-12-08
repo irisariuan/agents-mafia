@@ -1,0 +1,70 @@
+import type { Agent, AgentResult } from "../engine/game.ts";
+import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
+import { toDecision } from "./llm.ts";
+
+export interface PendingTurn {
+  id: number;
+  request: DecisionRequest;
+  /** When the turn times out (ms since epoch), or null for no limit. */
+  deadline: number | null;
+}
+
+/**
+ * A seat played by a person. The engine calls decide() exactly as it does for
+ * an LLM; the promise resolves when the person submits a move (or the turn
+ * times out, in which case the engine makes its safe default move).
+ * The person sees the same PlayerView an agent would get, nothing more.
+ */
+export class HumanAgent implements Agent {
+  readonly label: string;
+  private pending: (PendingTurn & { resolve: (r: AgentResult) => void; timer?: ReturnType<typeof setTimeout> }) | null = null;
+  private turnCounter = 0;
+  /** The person's private notepad, kept with their brain log like an agent's notebook. */
+  notes = "";
+
+  constructor(readonly name: string, private turnSeconds: number | null = 300) {
+    this.label = `human/${name}`;
+  }
+
+  decide(_view: PlayerView, request: DecisionRequest): Promise<AgentResult> {
+    return new Promise((resolve) => {
+      const id = ++this.turnCounter;
+      const deadline = this.turnSeconds ? Date.now() + this.turnSeconds * 1000 : null;
+      const timer = this.turnSeconds
+        ? setTimeout(() => {
+            if (this.pending?.id !== id) return;
+            this.pending = null;
+            resolve({ decision: {}, meta: { error: "turn timed out", fallback: true } });
+          }, this.turnSeconds * 1000)
+        : undefined;
+      this.pending = { id, request, deadline, resolve, timer };
+    });
+  }
+
+  /** The turn waiting for this person, if any. */
+  currentTurn(): PendingTurn | null {
+    if (!this.pending) return null;
+    const { id, request, deadline } = this.pending;
+    return { id, request, deadline };
+  }
+
+  /** Submit a move. Throws a readable error if the move is not legal. */
+  submit(turnId: number, raw: Record<string, unknown>): void {
+    const p = this.pending;
+    if (!p || p.id !== turnId) throw new Error("That turn is over.");
+    if (typeof raw.notes === "string") this.notes = raw.notes.slice(0, 4000);
+    const decision: Decision = toDecision({ ...raw, notes: this.notes }, p.request);
+    if (p.timer) clearTimeout(p.timer);
+    this.pending = null;
+    p.resolve({ decision, meta: { model: this.label } });
+  }
+
+  /** Stop waiting (e.g. server shutting down). */
+  cancel(): void {
+    const p = this.pending;
+    if (!p) return;
+    if (p.timer) clearTimeout(p.timer);
+    this.pending = null;
+    p.resolve({ decision: {}, meta: { error: "cancelled", fallback: true } });
+  }
+}

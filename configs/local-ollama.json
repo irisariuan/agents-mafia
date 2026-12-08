@@ -1,0 +1,8 @@
+{
+  "preset": "8",
+  "providers": {
+    "ollama": { "type": "openai", "baseURL": "http://localhost:11434/v1", "jsonMode": "json_schema" },
+    "lmstudio": { "type": "openai", "baseURL": "http://localhost:1234/v1" }
+  },
+  "defaultModel": "ollama/llama3.3"
+}
