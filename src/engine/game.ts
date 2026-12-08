@@ -491,8 +491,10 @@ export class Game {
 
   /** Who a player wins with. */
   sideOf(id: PlayerId): Winner {
-    if (this.loversSide().has(id)) return "lovers";
     const p = this.get(id);
+    // A voted-out Jester wins alone, even when Cupid made them a lover.
+    if (p.role === "jester" && this.winner === "jester") return "jester";
+    if (this.loversSide().has(id)) return "lovers";
     return p.team === "neutral" ? "jester" : p.team;
   }
 
@@ -1624,12 +1626,13 @@ export class Game {
     const deaths = this.markDead([{ id: out, cause: "vote" }]);
     this.lastVotedOut = out;
     this.emit("vote_result", PUBLIC, this.t("eliminated", { name: this.label(out) }), { data: { eliminated: out } });
+    // Announce first: a Jester's lover dies of heartbreak even though the game ends at once.
+    this.announceDayDeaths(deaths);
     if (p.role === "jester") {
       // The Jester wins alone the moment the village votes them out.
       this.winner = "jester";
       return;
     }
-    this.announceDayDeaths(deaths);
     if (this.checkWin()) return;
     await this.lastWords(out);
     await this.deathTriggers(deaths);

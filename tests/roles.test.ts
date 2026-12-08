@@ -294,6 +294,32 @@ describe("Jester", () => {
     expect(r.days).toBe(1);
     expect(r.players.find((p) => p.id === "P2")!.side).toBe("jester");
   });
+  test("linked to a wolf by Cupid, still wins alone when voted out, and the lover's heartbreak is announced", async () => {
+    // P1 wolf, P2 jester, P3 cupid. Cupid links P1 and P2 (a third side); the day votes out P2.
+    const deal: RoleName[] = ["werewolf", "jester", "cupid", "seer", "villager", "villager", "villager"];
+    const fns = everyone(7, moves({ ...vote("P2"), wolf_kill: { target: "P4" } }));
+    fns[3] = moves({ ...vote("P2"), cupid_link: { target: "P1", target2: "P2" } });
+    const r = await setup(deal, fns, { maxDays: 3 }).game.run();
+    expect(r.winner).toBe("jester");
+    expect(alive(r, "P1")).toBe(false);
+    const hb = ofType(r, "heartbreak");
+    expect(hb.map((e) => e.actor)).toEqual(["P1"]);
+    expect(hb[0]!.visibility).toEqual({ kind: "public" });
+    // The heartbreak is told before the game ends.
+    expect(r.events.indexOf(hb[0]!)).toBeLessThan(r.events.indexOf(ofType(r, "game_over")[0]!));
+    // The Jester is the one winner; the wolf lover and Cupid lose.
+    expect(r.players.find((p) => p.id === "P2")!.side).toBe("jester");
+    expect(r.players.filter((p) => (p.side ?? p.team) === r.winner).map((p) => p.id)).toEqual(["P2"]);
+  });
+  test("linked to a wolf by Cupid, wins with the lovers when the lovers win", async () => {
+    // P1 wolf, P2 jester, P3 cupid, P4..P5 villagers. Lovers P1 + P2; nobody is voted out and the wolf kills the rest.
+    const deal: RoleName[] = ["werewolf", "jester", "cupid", "villager", "villager"];
+    const fns = everyone(5, moves({ wolf_kill: (_v, req) => ({ target: ["P4", "P5", "P3"].find((x) => req.options!.includes(x)) ?? req.options![0]! }) }));
+    fns[3] = moves({ cupid_link: { target: "P1", target2: "P2" } });
+    const r = await setup(deal, fns, { maxDays: 6 }).game.run();
+    expect(r.winner).toBe("lovers");
+    expect(r.players.find((p) => p.id === "P2")!.side).toBe("lovers");
+  });
   test("dying at night is just a loss", async () => {
     const deal: RoleName[] = ["werewolf", "jester", "seer", "villager", "villager", "villager"];
     const r = await setup(deal, everyone(6, moves({ wolf_kill: { target: "P2" } }))).game.run();
