@@ -26,6 +26,7 @@ export const DEFAULT_RULES: Rules = {
   maxSpeechChars: 800,
   maxDays: 20,
   language: "en",
+  playerNames: "auto",
 };
 
 /** Common language codes. Any other value is passed to the agents as written. */

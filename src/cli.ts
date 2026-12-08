@@ -16,6 +16,7 @@ import type { GameResult } from "./engine/game.ts";
 import { DEFAULT_PERSONALITY_FILE, PersonalityStore, resolvePersonality } from "./personalities.ts";
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, parseWriters, reflectOnReplay, replaySeats, type MemorySettings, type Reflection } from "./memory.ts";
 import { agentFromLabel, buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
+import { NAME_CHOICES, isNameChoice } from "./engine/names.ts";
 
 const HELP = `werewolf - a Werewolf (Mafia) game played by LLM agents
 
@@ -42,6 +43,8 @@ Options for play and batch:
   --roles <spec>         Set role counts, e.g. werewolf=3,villager=4,seer=1,witch=1,hunter=1
                          Merged over the preset; use role=0 to remove a role
   --language <code>      Language the agents speak, e.g. en, zh, ja, or any language name
+  --names <list>         Player names: auto (match --language, the default), en, zh, zh-TW, ja, ko,
+                         or mixed (names from every list). Seats named in the config keep their names
   --model <ref>          provider/model for every seat; repeat to mix models across seats
   --bots                 Use scripted bots for every seat (no API keys needed)
   --seed <n>             Random seed, for replays
@@ -140,6 +143,7 @@ function parseRuleOverrides(list: string[] = []): Partial<Rules> {
       throw new Error(`Bad --rule "${item}". Known rules: ${Object.keys(DEFAULT_RULES).join(", ")}`);
     }
     const def = DEFAULT_RULES[k as keyof Rules];
+    if (k === "playerNames" && !isNameChoice(v)) throw new Error(`Bad --rule "${item}". playerNames is one of: ${NAME_CHOICES.join(", ")}`);
     out[k] = typeof def === "number" ? Number(v) : typeof def === "boolean" ? v === "true" : v;
   }
   return out as Partial<Rules>;
@@ -165,8 +169,14 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
       ...(args.has("sheriff") ? { sheriff: true } : {}),
       ...(args.has("no-wolf-skip-kill") ? { wolfSkipKill: false } : {}),
       ...(args.has("no-wolf-self-knife") ? { wolfSelfKnife: false } : {}),
+      ...(args.one("names") !== undefined ? { playerNames: nameChoiceArg(args.one("names")!) } : {}),
     },
   };
+}
+
+function nameChoiceArg(v: string): string {
+  if (!isNameChoice(v)) throw new Error(`--names must be one of: ${NAME_CHOICES.join(", ")}`);
+  return v;
 }
 
 function retryFrom(args: ReturnType<typeof parseArgs>) {

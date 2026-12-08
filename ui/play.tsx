@@ -794,7 +794,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
   const [draft, setDraft] = useState<any>(null);
   const s = { ...state.settings, ...(draft || {}) };
   const set = (k: string, v: any) => setDraft({ ...s, [k]: v });
-  const read = () => ({ language: s.language, humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
+  const read = () => ({ language: s.language, playerNames: s.playerNames || "auto", humanSeats: Number(s.humanSeats), turnSeconds: Number(s.turnSeconds || 0), autoStart: !!s.autoStart, allowSpectators: !!s.allowSpectators, anonymousVotes: !!s.anonymousVotes, sheriff: !!s.sheriff, wolfSkipKill: s.wolfSkipKill !== false, wolfSelfKnife: s.wolfSelfKnife !== false, aiTakeover: !!s.aiTakeover, takeoverSeconds: Number(s.takeoverSeconds) || 0, takeoverModel: s.takeoverModel ?? "", seatTakeover: s.seatTakeover !== false, personalities: (s.personalities || []).map((x: string) => (x || "").trim()), ...(state.memories ? { memoryWriters: Number(s.memoryWriters) || 0 } : {}) });
   const aiSeats = Math.max(0, (state.totalSeats || 0) - (Number(s.humanSeats) || 0));
   const personalities: string[] = Array.from({ length: aiSeats }, (_, i) => s.personalities?.[i] ?? "");
   const canStart = state.status === "lobby";
@@ -844,6 +844,18 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
           ))}
         </select>
       </div>
+      {state.nameChoices ? (
+        <div className="field">
+          <label htmlFor="setNames">{t("rule_playerNames")}</label>
+          <select id="setNames" value={s.playerNames || "auto"} onChange={(e) => set("playerNames", e.target.value)}>
+            {state.nameChoices.map((c: string) => (
+              <option key={c} value={c}>
+                {t("names_" + c)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       <div className="field">
         <label htmlFor="setHumans">{t("humanSeats")}</label>
         <input id="setHumans" type="number" min={1} max={state.totalSeats} inputMode="numeric" value={s.humanSeats} onChange={(e) => set("humanSeats", e.target.value)} />

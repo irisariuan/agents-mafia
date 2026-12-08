@@ -2,7 +2,9 @@
 import { type RetryPolicy, LLMAgent } from "./agents/llm.ts";
 import { ScriptedAgent } from "./agents/scripted.ts";
 import { DEFAULT_PRESET, PRESETS, mergeRoleCounts, presetForPlayerCount, totalPlayers, validateSetup } from "./engine/config.ts";
-import { DEFAULT_NAMES, Game, type Agent } from "./engine/game.ts";
+import { Game, type Agent } from "./engine/game.ts";
+import { pickNames } from "./engine/names.ts";
+import { Rng } from "./engine/rng.ts";
 import type { RoleCounts, Rules } from "./engine/types.ts";
 import { assignMemories, memoryLine, type Memory, type MemorySettings } from "./memory.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
@@ -119,7 +121,7 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
   if (cliModels.length) seatConfigs = Array.from({ length: agentCount }, (_, i) => ({ model: cliModels[i % cliModels.length] }));
   const fallbackModel = config.defaultModel;
   while (seatConfigs.length < agentCount) seatConfigs.push(fallbackModel && !o.bots ? { model: fallbackModel } : { bot: true });
-  if (o.bots) seatConfigs = seatConfigs.map((p) => ({ bot: true, ...(p.personality ? { personality: p.personality } : {}) }));
+  if (o.bots) seatConfigs = seatConfigs.map((p) => ({ bot: true, ...(p.name ? { name: p.name } : {}), ...(p.personality ? { personality: p.personality } : {}) }));
   // Personalities chosen for this game go with the AI player (and its model) wherever it ends up sitting.
   seatConfigs = seatConfigs.map((p, i) => {
     const pick = o.personalities?.[i];
@@ -169,12 +171,15 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
     const retry = { ...config.retry, ...o.retry };
     return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens, showThinking, retry });
   });
-  let names: string[] | undefined = seatConfigs.some((p) => p.name) ? allSeats.map((p, i) => p.name ?? `Player${i + 1}`) : undefined;
-  if (humans.length && !names) {
-    // Give everyone else neutral names that don't clash with the people's names.
-    const taken = new Set(humans.map((h) => h.name.toLowerCase()));
-    const pool = DEFAULT_NAMES.filter((x) => !taken.has(x.toLowerCase()));
-    names = allSeats.map((p, i) => ("agent" in p ? p.name : pool[i] ?? `Player${i + 1}`));
+  // Seats with a name of their own (a person's, or one set in the config) keep it; the rest draw from the
+  // game's name list (playerNames rule), skipping names already at the table.
+  let names: string[] | undefined;
+  const given = allSeats.map((p) => p.name?.trim() || undefined);
+  if (given.some(Boolean)) {
+    const taken = new Set(given.filter(Boolean).map((x) => x!.toLowerCase()));
+    const pool = pickNames(rules.playerNames, rules.language, new Rng(seed ^ 0x2b1f3c5d)).filter((x) => !taken.has(x.toLowerCase()));
+    let k = 0;
+    names = given.map((x, i) => x ?? pool[k++] ?? `Player${i + 1}`);
   }
   const memories = o.memories ? assignMemories(agents, o.memories.pool, o.memories.settings, seed) : new Map<number, Memory[]>();
   for (const [i, list] of memories) {

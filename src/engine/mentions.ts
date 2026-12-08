@@ -1,6 +1,7 @@
 // Player mentions. Players (agents and people) mention each other as @P3. The engine normalizes the
 // forms people and models tend to write, so every view can render a mention as a name chip.
 import type { PlayerId } from "./types.ts";
+import { isCjkName } from "./names.ts";
 
 export interface Mentionable {
   id: PlayerId;
@@ -32,7 +33,9 @@ export function normalizeMentions(text: string, players: Mentionable[]): string 
   }
   // "@Alex". Longest names first, so "@Ann Marie" wins over "@Ann".
   for (const p of [...players].sort((a, b) => b.name.length - a.name.length)) {
-    out = out.replace(new RegExp(`@${escapeRe(p.name)}(?![\\p{L}\\p{N}_])`, "giu"), `@${p.id}`);
+    // CJK text has no spaces, so "@美咲さん" names 美咲 too.
+    const end = isCjkName(p.name) ? "" : "(?![\\p{L}\\p{N}_])";
+    out = out.replace(new RegExp(`@${escapeRe(p.name)}${end}`, "giu"), `@${p.id}`);
   }
   // "@p3" and seats that don't exist.
   out = out.replace(/@(P\d+)(?!\d)/gi, (m, raw) => {
