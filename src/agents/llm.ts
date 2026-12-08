@@ -8,6 +8,8 @@ export interface LLMAgentOptions {
   provider: LLMProvider;
   model: string;
   effort?: Effort;
+  /** Show the API's own thinking summary in the brain log (off by default). */
+  showThinking?: boolean;
   maxTokens?: number;
   /** Retries after an invalid reply (bad JSON, illegal target). */
   retries?: number;
@@ -216,6 +218,7 @@ export class LLMAgent implements Agent {
           schema,
           maxTokens: this.opts.maxTokens ?? 16000,
           effort: this.opts.effort,
+          showThinking: this.opts.showThinking,
         });
         text = res.text;
         reasoning = res.reasoning ?? reasoning;
@@ -231,7 +234,8 @@ export class LLMAgent implements Agent {
       }
       try {
         const decision = toDecision(extractJson(text), req);
-        if (reasoning) decision.thinking = [decision.thinking, `(model summary) ${reasoning}`].filter(Boolean).join("\n\n");
+        // The API's own summary goes in its own brain field, never into the agent's notes or anyone's view.
+        if (reasoning && this.opts.showThinking) decision.nativeThinking = reasoning;
         return { ok: true, decision, note: attempt ? `retried ${attempt}x: ${lastError}` : undefined };
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e);

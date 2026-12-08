@@ -109,8 +109,9 @@ export class AnthropicProvider implements LLMProvider {
       max_tokens: maxTokens,
       system: req.system,
       messages: [{ role: "user" as const, content: req.user }],
-      // A readable summary of the model's thinking, for the replay's brain panel.
-      ...(caps?.thinking ? { thinking: { type: "adaptive" as const, display: "summarized" as const } } : {}),
+      // Adaptive thinking helps play either way and is billed the same; "summarized" only returns
+      // a readable summary of it (for the brain panel) instead of leaving the text out.
+      ...(caps?.thinking ? { thinking: { type: "adaptive" as const, display: req.showThinking ? ("summarized" as const) : ("omitted" as const) } } : {}),
       ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
     };
 
@@ -135,13 +136,18 @@ export class AnthropicProvider implements LLMProvider {
       if (response.stop_reason === "refusal") throw new RefusalError(response.stop_details?.category ?? null);
       let text = "";
       let reasoning = "";
+      let redacted = 0;
       for (const block of response.content) {
         if (block.type === "text") text += block.text ?? "";
         else if (block.type === "thinking") reasoning += block.thinking ?? "";
+        // Encrypted by the API; there is nothing readable to show. Each decision is a fresh
+        // one-turn request, so thinking blocks never need to be passed back.
+        else if (block.type === "redacted_thinking") redacted++;
       }
+      if (redacted) reasoning += `${reasoning ? "\n\n" : ""}[${redacted} thinking block${redacted === 1 ? "" : "s"} redacted by the API]`;
       return {
         text,
-        reasoning: reasoning || undefined,
+        reasoning: req.showThinking && reasoning ? reasoning : undefined,
         usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
         model: response.model,
       };

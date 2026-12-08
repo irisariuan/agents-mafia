@@ -40,6 +40,13 @@ beforeAll(() => {
       if (url.pathname === "/v1/messages" && body.fallbacks && body.model === "claude-old-account") {
         return Response.json({ type: "error", error: { type: "invalid_request_error", message: "fallbacks not supported" } }, { status: 400 });
       }
+      if (url.pathname === "/v1/messages" && body.model === "claude-redacts") {
+        return Response.json({
+          id: "msg_2", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_sequence: null,
+          content: [{ type: "redacted_thinking", data: "xxx" }, { type: "text", text: '{"target":"P1"}' }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        });
+      }
       if (url.pathname === "/v1/messages") {
         return Response.json({
           id: "msg_1", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_sequence: null,
@@ -53,6 +60,17 @@ beforeAll(() => {
           { id: "text-embedding-3", object: "model", created: 1700000000, owned_by: "me" },
           { id: "router/llama", object: "model", created: 1700000000, owned_by: "x", context_length: 131072, supported_parameters: ["response_format", "reasoning"] },
         ] });
+      }
+      if (url.pathname === "/oai/responses") {
+        if (body.model === "gpt-plain") return Response.json({ error: { message: "reasoning.summary is not supported with this model" } }, { status: 400 });
+        return Response.json({
+          id: "resp_1", object: "response", created_at: 1, model: body.model, status: "completed",
+          output: [
+            { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "Weighing P2's claim." }] },
+            { type: "message", id: "m_1", role: "assistant", status: "completed", content: [{ type: "output_text", text: '{"notes":"n","target":"P2"}', annotations: [] }] },
+          ],
+          usage: { input_tokens: 40, output_tokens: 12, total_tokens: 52 },
+        });
       }
       if (url.pathname === "/oai/chat/completions") {
         if (rejectJsonSchema && body.response_format?.type === "json_schema") return Response.json({ error: { message: "json_schema not supported" } }, { status: 400 });
@@ -81,13 +99,25 @@ describe("Anthropic adapter", () => {
   test("sends structured output + effort, returns text and thinking", async () => {
     const p = new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
     await p.listModels();
-    const r = await p.complete({ ...req, model: "claude-test", effort: "low" });
+    const r = await p.complete({ ...req, model: "claude-test", effort: "low", showThinking: true });
     expect(JSON.parse(r.text).target).toBe("P3");
     expect(r.reasoning).toBe("P3 looks suspicious.");
     const sent = seen.filter((s) => s.path === "/v1/messages").at(-1)!.body;
     expect(sent.output_config).toEqual({ format: { type: "json_schema", schema: { type: "object" } }, effort: "low" });
     expect(sent.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(sent.temperature).toBeUndefined();
+  });
+  test("thinking summaries are off by default: display omitted, nothing returned", async () => {
+    const p = new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
+    const r = await p.complete({ ...req, model: "claude-test" });
+    expect(r.reasoning).toBeUndefined();
+    expect(seen.filter((s) => s.path === "/v1/messages").at(-1)!.body.thinking).toEqual({ type: "adaptive", display: "omitted" });
+  });
+  test("redacted thinking is noted, not shown", async () => {
+    const p = new AnthropicProvider("anthropic", { type: "anthropic", baseURL: base(), apiKeyEnv: "TEST_KEY" });
+    const r = await p.complete({ ...req, model: "claude-redacts", showThinking: true });
+    expect(JSON.parse(r.text).target).toBe("P1");
+    expect(r.reasoning).toBe("[1 thinking block redacted by the API]");
   });
 });
 
@@ -116,13 +146,41 @@ describe("OpenAI-compatible adapter", () => {
   test("falls back from json_schema to json_object when the server refuses it", async () => {
     rejectJsonSchema = true;
     const p = new OpenAICompatibleProvider("local", { type: "openai", baseURL: `${base()}/oai` });
-    const r = await p.complete({ ...req, model: "gpt-test" });
+    const r = await p.complete({ ...req, model: "gpt-test", showThinking: true });
     expect(JSON.parse(r.text).target).toBe("P2");
     expect(r.reasoning).toBe("hmm");
     const calls = seen.filter((s) => s.path === "/oai/chat/completions").slice(-2);
     expect(calls.map((c) => c.body.response_format.type)).toEqual(["json_schema", "json_object"]);
     expect(calls[1]!.body.max_tokens).toBe(1000);
     rejectJsonSchema = false;
+  });
+  test("reasoning_content is dropped unless thinking is shown", async () => {
+    const p = new OpenAICompatibleProvider("local", { type: "openai", baseURL: `${base()}/oai` });
+    expect((await p.complete({ ...req, model: "gpt-test" })).reasoning).toBeUndefined();
+  });
+  test("with the Responses API, shown thinking uses reasoning summaries", async () => {
+    const p = new OpenAICompatibleProvider("oai", { type: "openai", baseURL: `${base()}/oai`, responsesApi: true });
+    const r = await p.complete({ ...req, model: "o-test", effort: "max", showThinking: true });
+    expect(JSON.parse(r.text).target).toBe("P2");
+    expect(r.reasoning).toBe("Weighing P2's claim.");
+    expect(r.usage).toEqual({ inputTokens: 40, outputTokens: 12 });
+    const sent = seen.filter((s) => s.path === "/oai/responses").at(-1)!.body;
+    expect(sent.reasoning).toEqual({ summary: "auto", effort: "high" });
+    expect(sent.text.format).toMatchObject({ type: "json_schema", name: "decision" });
+    expect(sent.instructions).toBe("sys");
+  });
+  test("a model without reasoning summaries falls back to Chat Completions and is remembered", async () => {
+    const p = new OpenAICompatibleProvider("oai", { type: "openai", baseURL: `${base()}/oai`, responsesApi: true });
+    const before = seen.filter((s) => s.path === "/oai/responses").length;
+    expect(JSON.parse((await p.complete({ ...req, model: "gpt-plain", showThinking: true })).text).target).toBe("P2");
+    await p.complete({ ...req, model: "gpt-plain", showThinking: true });
+    expect(seen.filter((s) => s.path === "/oai/responses").length - before).toBe(1);
+  });
+  test("with thinking off, the Responses API is not used", async () => {
+    const p = new OpenAICompatibleProvider("oai", { type: "openai", baseURL: `${base()}/oai`, responsesApi: true });
+    const before = seen.filter((s) => s.path === "/oai/responses").length;
+    await p.complete({ ...req, model: "o-test" });
+    expect(seen.filter((s) => s.path === "/oai/responses").length).toBe(before);
   });
 });
 

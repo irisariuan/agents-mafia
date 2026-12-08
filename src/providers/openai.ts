@@ -27,12 +27,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
   private jsonMode: JsonMode | "auto";
   /** Per-model JSON mode learned from errors when jsonMode is auto. */
   private learned = new Map<string, JsonMode>();
+  /** Models that rejected a Responses API call with a reasoning summary (e.g. non-reasoning models). */
+  private noReasoningSummary = new Set<string>();
+  private responsesApi: boolean;
 
   constructor(readonly name: string, config: ProviderConfig) {
     this.baseURL = config.baseURL ?? "https://api.openai.com/v1";
     const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined) || "not-needed";
     this.client = new OpenAI({ apiKey, baseURL: this.baseURL, defaultHeaders: config.headers });
     this.jsonMode = config.jsonMode ?? "auto";
+    this.responsesApi = config.responsesApi ?? this.isOpenAI;
   }
 
   private get isOpenAI(): boolean {
@@ -115,7 +119,85 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return out;
   }
 
+  /**
+   * OpenAI's Responses API, used only when showThinking is on, because only it returns a
+   * reasoning summary. Returns null if this model doesn't take one, so the caller falls back
+   * to Chat Completions.
+   */
+  private async withReasoningSummary(req: CompletionRequest): Promise<CompletionResult | null> {
+    const body = {
+      model: req.model,
+      instructions: req.system,
+      input: req.user,
+      max_output_tokens: req.maxTokens,
+      reasoning: { summary: "auto" as const, ...(req.effort ? { effort: req.effort === "xhigh" || req.effort === "max" ? ("high" as const) : req.effort } : {}) },
+      text: { format: { type: "json_schema" as const, name: "decision", schema: req.schema, strict: false } },
+    };
+    let text = "";
+    let summary = "";
+    let refusal = "";
+    let incomplete: string | undefined;
+    let usage: CompletionResult["usage"] = {};
+    let model = req.model;
+    try {
+      if (req.onText) {
+        const stream = await this.client.responses.create({ ...body, stream: true });
+        for await (const ev of stream) {
+          if (ev.type === "response.output_text.delta") {
+            text += ev.delta;
+            try {
+              req.onText(ev.delta);
+            } catch {
+              // A listener error must not break the call.
+            }
+          } else if (ev.type === "response.reasoning_summary_text.delta") summary += ev.delta;
+          else if (ev.type === "response.reasoning_summary_text.done") summary += "\n\n";
+          else if (ev.type === "response.refusal.delta") refusal += ev.delta;
+          else if (ev.type === "response.completed" || ev.type === "response.incomplete") {
+            model = ev.response.model ?? model;
+            usage = { inputTokens: ev.response.usage?.input_tokens, outputTokens: ev.response.usage?.output_tokens };
+            incomplete = ev.response.incomplete_details?.reason ?? undefined;
+          }
+        }
+      } else {
+        const res = await this.client.responses.create(body);
+        model = res.model ?? model;
+        usage = { inputTokens: res.usage?.input_tokens, outputTokens: res.usage?.output_tokens };
+        incomplete = res.incomplete_details?.reason ?? undefined;
+        for (const item of res.output) {
+          if (item.type === "reasoning") summary += item.summary.map((s) => s.text).join("\n\n") + "\n\n";
+          else if (item.type === "message") {
+            for (const c of item.content) {
+              if (c.type === "output_text") text += c.text;
+              else if (c.type === "refusal") refusal += c.refusal;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      if (e instanceof OpenAI.APIError && (e.status === 400 || e.status === 404 || e.status === 422)) {
+        this.noReasoningSummary.add(req.model);
+        return null;
+      }
+      throw e;
+    }
+    if (incomplete === "content_filter") throw new RefusalError("content_filter");
+    if (refusal) throw new RefusalError(null, refusal.slice(0, 200));
+    return { text, reasoning: summary.trim() || undefined, usage, model };
+  }
+
   async complete(req: CompletionRequest): Promise<CompletionResult> {
+    if (req.showThinking && this.responsesApi && !this.noReasoningSummary.has(req.model)) {
+      try {
+        const res = await this.withReasoningSummary(req);
+        if (res) return res;
+      } catch (e) {
+        if (e instanceof ProviderError) throw e;
+        if (e instanceof OpenAI.RateLimitError) throw new ProviderError(`Rate limited: ${e.message}`, true);
+        if (e instanceof OpenAI.APIError) throw new ProviderError(`${this.name} API error ${e.status}: ${e.message}`, (e.status ?? 0) >= 500);
+        throw e;
+      }
+    }
     let lastError: unknown;
     for (const mode of this.modesToTry(req.model)) {
       try {
@@ -137,7 +219,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
         if (this.jsonMode === "auto") this.learned.set(req.model, mode);
         if (out.finishReason === "content_filter") throw new RefusalError("content_filter");
         if (out.refusal) throw new RefusalError(null, out.refusal.slice(0, 200));
-        return { text: out.text, reasoning: out.reasoning, usage: out.usage, model: out.model };
+        // Compatible servers (DeepSeek, vLLM, OpenRouter...) may send reasoning_content; keep it only when asked.
+        return { text: out.text, reasoning: req.showThinking ? out.reasoning : undefined, usage: out.usage, model: out.model };
       } catch (e) {
         lastError = e;
         // A 400/422 with a response_format usually means the server doesn't support that mode: try the next one.

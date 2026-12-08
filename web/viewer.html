@@ -99,7 +99,8 @@ function render(force) {
         ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}</h3>${b.error ? ` <p class="muted">${esc(b.error)}</p>` : ""}
         ${b.output.speech ? `<pre${gl}>“${esc(b.output.speech)}”</pre>` : ""}
         ${b.output.target !== undefined ? `<div class="muted">→ ${esc(b.output.action ? actionName(b.output.action) + " " : "")}${esc(b.output.target ?? t("none"))}</div>` : ""}
-        ${b.thinking ? `<pre${gl}>${esc(b.thinking)}</pre>` : ""}</div>`).join("")}` : "";
+        ${b.thinking ? `<pre${gl}>${esc(b.thinking)}</pre>` : ""}
+        ${b.nativeThinking ? `<details><summary>${t("thinkingSummary")}</summary><pre style="white-space:pre-wrap"${gl}>${esc(b.nativeThinking)}</pre></details>` : ""}</div>`).join("")}` : "";
   const head = over
     ? `<h2>${t("gameOver")}</h2><p><b>${t("winner", { w: t(result.winner) })}</b></p>`
     : `<h2>${t("live")}</h2><p class="live">${t("day", { n: result.days })}</p>`;

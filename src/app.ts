@@ -242,7 +242,7 @@ export class AppServer {
       if (!this.providers[provider]) throw new HttpError(400, `Seat ${i + 1}: unknown provider "${provider}".`);
       if (this.keySource(provider) === "none") throw new HttpError(400, `Seat ${i + 1}: no API key for ${provider}. Add one under Providers.`);
       const effort = typeof s.effort === "string" && ["low", "medium", "high", "xhigh", "max"].includes(s.effort) ? (s.effort as PlayerConfig["effort"]) : undefined;
-      seats.push({ model, ...(effort ? { effort } : {}) });
+      seats.push({ model, ...(effort ? { effort } : {}), ...(s.showThinking === true ? { showThinking: true } : {}) });
     }
     const rules = parseRules(body.rules);
     const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 40) : "en";

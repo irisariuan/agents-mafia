@@ -14,6 +14,9 @@ export interface ProviderConfig {
   remember?: boolean;
   /** For OpenAI-compatible servers: how to ask for JSON. "auto" tries json_schema, then json_object, then plain text. */
   jsonMode?: "auto" | "json_schema" | "json_object" | "none";
+  /** OpenAI-style only: use the Responses API to get reasoning summaries when a seat shows thinking.
+   *  Default: on for api.openai.com, off elsewhere (most compatible servers only have Chat Completions). */
+  responsesApi?: boolean;
   /** Extra headers, e.g. OpenRouter's HTTP-Referer. */
   headers?: Record<string, string>;
 }
@@ -43,13 +46,19 @@ export interface CompletionRequest {
   schema: Record<string, unknown>;
   maxTokens: number;
   effort?: Effort;
+  /**
+   * Ask the API to return its own thinking summary (Anthropic `thinking.display: "summarized"`,
+   * OpenAI Responses `reasoning.summary`). Off by default. It is only ever shown in brain views;
+   * prompts never ask the model to write out reasoning.
+   */
+  showThinking?: boolean;
   /** If given, the reply is streamed and this is called with each new piece of text as it arrives. */
   onText?: (chunk: string) => void;
 }
 
 export interface CompletionResult {
   text: string;
-  /** Model-native reasoning (thinking summary, reasoning_content), if returned. Brain log only. */
+  /** The API's own thinking summary (or reasoning_content), when showThinking was set. Brain log only. */
   reasoning?: string;
   usage?: { inputTokens?: number; outputTokens?: number };
   model: string;
