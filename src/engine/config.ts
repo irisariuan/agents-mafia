@@ -21,7 +21,7 @@ export const DEFAULT_RULES: Rules = {
 export const LANGUAGES: Record<string, string> = {
   en: "English",
   zh: "Simplified Chinese (简体中文)",
-  "zh-TW": "Traditional Chinese (繁體中文)",
+  "zh-TW": "Traditional Chinese, Taiwan (繁體中文・台灣)",
   yue: "Cantonese (廣東話)",
   ja: "Japanese (日本語)",
   ko: "Korean (한국어)",

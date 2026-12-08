@@ -342,6 +342,7 @@ export class Game {
         kind: "guard_protect",
         day: this.day,
         prompt: "Choose one player to protect from the wolves tonight, or nobody.",
+        promptKey: "prompt_guard",
         options,
         allowNone: true,
       });
@@ -361,6 +362,7 @@ export class Game {
           kind: "wolf_chat",
           day: this.day,
           prompt: "Talk privately with your fellow wolves about who to kill tonight and your plan for the day. Only wolves see this.",
+          promptKey: "prompt_wolf_chat",
         });
         this.emit("wolf_chat", WOLVES, this.t("wolf_chat", { speaker: this.label(w.id), text: d.speech ?? "" }), {
           actor: w.id,
@@ -375,6 +377,7 @@ export class Game {
           kind: "wolf_kill",
           day: this.day,
           prompt: "Vote for the player the wolves should kill tonight.",
+          promptKey: "prompt_wolf_vote",
           options: killOptions,
           allowNone: false,
         });
@@ -413,6 +416,7 @@ export class Game {
         prompt: this.rules.witchOnePotionPerNight
           ? "Decide whether to use your save potion on the victim, poison someone, or do nothing. At most one potion per night."
           : "Decide whether to use your save potion on the victim, poison someone, or do nothing.",
+        promptKey: this.rules.witchOnePotionPerNight ? "prompt_witch_one" : "prompt_witch",
         options: this.alive().filter((p) => p.id !== w.id).map((p) => p.id),
         allowNone: true,
         witch: { victim: toldVictim, canSave, canPoison },
@@ -440,6 +444,7 @@ export class Game {
         kind: "seer_check",
         day: this.day,
         prompt: "Choose one player to check. You will privately learn if they are a wolf.",
+        promptKey: "prompt_seer",
         options,
         allowNone: false,
       });
@@ -505,6 +510,7 @@ export class Game {
       kind: "last_words",
       day: this.day,
       prompt: "You have died. Give your last words to the players still alive.",
+      promptKey: "prompt_last_words",
     });
     this.emit("last_words", PUBLIC, this.t("last_words", { speaker: this.label(id), text: d.speech ?? "" }), {
       actor: id,
@@ -517,6 +523,7 @@ export class Game {
       kind: "hunter_shoot",
       day: this.day,
       prompt: "You are the Hunter and you have died. You may shoot one living player, who dies with you, or shoot no one.",
+      promptKey: "prompt_hunter",
       options: this.alive().map((p) => p.id),
       allowNone: true,
     });
@@ -550,6 +557,7 @@ export class Game {
             round === 0
               ? "It is your turn to speak in the day discussion. Everyone alive will hear you."
               : "Second round of discussion. Respond to what others said.",
+          promptKey: round === 0 ? "prompt_speak" : "prompt_speak_again",
         });
         this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(p.id), text: d.speech ?? "" }), {
           actor: p.id,
@@ -569,6 +577,7 @@ export class Game {
           kind: "speak",
           day: this.day,
           prompt: "You are tied in the vote. Make your case before the revote.",
+          promptKey: "prompt_speak_tie",
         });
         this.emit("speech", PUBLIC, this.t("speech", { speaker: this.label(id), text: d.speech ?? "" }), { actor: id, data: { speech: d.speech, tie: true } });
       }
@@ -604,6 +613,7 @@ export class Game {
           kind: "vote",
           day: this.day,
           prompt: "Vote for one player to eliminate, or abstain.",
+          promptKey: "prompt_vote",
           options: this.rng.shuffle(candidates.filter((c) => c !== v.id)),
           allowNone: true,
         });

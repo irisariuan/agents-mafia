@@ -131,6 +131,8 @@ export interface DecisionRequest {
   day: number;
   /** Plain-language instructions for this decision. */
   prompt: string;
+  /** Stable id for `prompt`, so interfaces can show it in their own language. */
+  promptKey?: string;
   /** Legal targets, if the decision has a target. */
   options?: PlayerId[];
   /** True if the player may choose no target (abstain / skip). */
