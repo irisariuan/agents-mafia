@@ -284,12 +284,6 @@ describe("creating rooms from the home page", () => {
     expect((await call(pub, "/api/server", undefined, {}, "http://localhost:3000")).data.inviteBase).toBe("https://wolf.example.org");
   });
 
-  test("serves the pages, including invite links", async () => {
-    const server = new RoomServer();
-    for (const p of ["/", "/r/ABC234", "/viewer", "/i18n.js"]) expect((await call(server, p)).status).toBe(200);
-    expect((await call(server, "/r/../etc")).status).toBe(404);
-  });
-
   test("oversized and malformed requests are refused", async () => {
     const server = new RoomServer({ open: true });
     const res = await server.handle(new Request("http://x/api/rooms", { method: "POST", body: "{nope", headers: { "content-type": "application/json" } }));

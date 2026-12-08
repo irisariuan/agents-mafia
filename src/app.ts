@@ -10,14 +10,13 @@ import type { RoleCounts, Rules } from "./engine/types.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
 import { DEFAULT_MEMORIES_EACH, MemoryStore } from "./memory.ts";
-import { HttpError, Room, RoomServer, json, servePage } from "./server.ts";
+import { HttpError, Room, RoomServer, json } from "./server.ts";
 import type { GameConfig, PlayerConfig } from "./setup.ts";
 
 export interface AppOptions {
   /** Base config file (providers, defaults). */
   config?: GameConfig;
   outDir?: string;
-  webDir?: string;
   /** File where keys and custom providers are kept when the person asks to remember them. */
   savePath?: string;
   /** Fixed admin key (tests). Random by default. */
@@ -45,18 +44,16 @@ export class AppServer {
   /** The room the admin is looking at: the last one they created or picked. */
   private current?: string;
   private outDir: string;
-  private webDir: string;
   readonly memories: MemoryStore;
 
   constructor(private opts: AppOptions = {}) {
     this.adminKey = opts.adminKey ?? randomBytes(12).toString("hex");
     this.outDir = opts.outDir ?? "games";
-    this.webDir = opts.webDir ?? "web";
     this.memories = new MemoryStore(opts.memoryPath === undefined ? null : opts.memoryPath);
     this.providers = structuredClone({ ...DEFAULT_PROVIDERS, ...(opts.config?.providers ?? {}) });
     for (const name of Object.keys(opts.config?.providers ?? {})) if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
     // People can't create rooms here on their own: rooms spend the admin's API keys, so only the admin makes them.
-    this.rooms = new RoomServer({ outDir: this.outDir, webDir: this.webDir, publicUrl: opts.publicUrl, lanUrls: opts.lanUrls, homePage: "app.html" });
+    this.rooms = new RoomServer({ outDir: this.outDir, publicUrl: opts.publicUrl, lanUrls: opts.lanUrls });
   }
 
   private room(code?: unknown): Room | undefined {
@@ -387,7 +384,7 @@ export class AppServer {
       const api = await this.rooms.handleApi(req);
       if (api) return api;
       if (path.startsWith("/api/")) throw new HttpError(404, "Not found");
-      return servePage(path, this.webDir, "app.html") ?? new Response("Not found", { status: 404 });
+      return new Response("Not found", { status: 404 });
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       return json({ error: e instanceof Error ? e.message : String(e) }, status);

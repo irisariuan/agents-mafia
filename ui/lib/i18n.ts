@@ -1,0 +1,97 @@
+import { useSyncExternalStore } from "react";
+import { UI } from "./strings.ts";
+
+// Interface languages: code, native name, and the BCP 47 tag for the lang attribute.
+export const UI_LANGS: [code: string, label: string, tag: string][] = [
+  ["en", "English", "en"],
+  ["zh", "简体中文", "zh-Hans"],
+  ["zh-TW", "繁體中文（台灣）", "zh-Hant-TW"],
+  ["ja", "日本語", "ja"],
+  ["ko", "한국어", "ko"],
+];
+
+const STORE = "werewolf.uiLang";
+
+/** Picks a supported interface language for a browser or game language code. */
+export function matchLang(code: string | null | undefined): string | null {
+  const c = String(code || "").toLowerCase();
+  if (/^zh[-_](tw|hk|mo|hant)/.test(c)) return "zh-TW";
+  if (c.startsWith("zh")) return "zh";
+  const base = c.split(/[-_]/)[0] ?? "";
+  return UI[base] ? base : null;
+}
+
+/** BCP 47 tag for a language code, for lang attributes and date formatting ("" if unknown). */
+export function langTag(code: string | null | undefined): string {
+  const hit = UI_LANGS.find(([c]) => c === code);
+  if (hit) return hit[2];
+  const m = matchLang(code);
+  return m ? (UI_LANGS.find(([c]) => c === m)?.[2] ?? "") : "";
+}
+
+function detectLang(): string {
+  try {
+    const saved = localStorage.getItem(STORE);
+    if (saved && UI[saved]) return saved;
+  } catch {}
+  if (typeof navigator === "undefined") return "en";
+  for (const l of navigator.languages || [navigator.language]) {
+    const m = matchLang(l);
+    if (m) return m;
+  }
+  return "en";
+}
+
+let uiLang = detectLang();
+const listeners = new Set<() => void>();
+
+export function getLang(): string {
+  return uiLang;
+}
+
+export function setLang(code: string) {
+  if (!UI[code] || code === uiLang) return;
+  uiLang = code;
+  try {
+    localStorage.setItem(STORE, code);
+  } catch {}
+  if (typeof document !== "undefined") document.documentElement.lang = langTag(code);
+  for (const l of listeners) l();
+}
+
+/** Re-renders the component when the interface language changes, and returns it. */
+export function useLang(): string {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    () => uiLang,
+  );
+}
+
+export type Params = Record<string, string | number | null | undefined>;
+
+export function t(key: string, params: Params = {}): string {
+  const s = UI[uiLang]?.[key] ?? UI.en?.[key] ?? key;
+  return s.replace(/\{(\w+)\}/g, (_, k: string) => String(params[k] ?? `{${k}}`));
+}
+
+/** True when the interface language has its own string for a key. */
+export function hasString(key: string): boolean {
+  return !!UI[uiLang]?.[key];
+}
+
+export const roleName = (r: string) => t("role_" + r);
+export const teamName = (team: string) => t(team === "wolves" ? "wolves" : "village");
+
+/** The moderator's instructions for a turn, in the interface language when we have them. */
+export function turnPrompt(request: { promptKey?: string; prompt: string }): string {
+  return request.promptKey && hasString(request.promptKey) ? t(request.promptKey) : request.prompt;
+}
+
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleString(langTag(uiLang) || undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+if (typeof document !== "undefined") document.documentElement.lang = langTag(uiLang);
