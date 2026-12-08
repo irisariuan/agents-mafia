@@ -14,6 +14,7 @@ import { HumanAgent } from "./agents/human.ts";
 import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
 import type { DraftStream, FailureChoice, Game, GameResult, HostFailure, SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
+import { channelTeam } from "./engine/roles.ts";
 import type { Team } from "./engine/types.ts";
 import { basename } from "node:path";
 import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
@@ -290,7 +291,7 @@ export class Room {
     this.game = game;
     const view = game.result();
     for (const m of this.members) m.seatId = view.players.find((p) => p.agent === m.agent.label)?.id;
-    for (const p of view.players) this.teams.set(p.id, p.team);
+    for (const p of view.players) this.teams.set(p.id, channelTeam(p.role));
     game.log.onEvent(() => this.changed());
     game.onStream((st) => this.onSpeech(st));
     game.onDraft((d) => this.onDraft(d));
@@ -601,7 +602,7 @@ export class Room {
       speaker: st.speaker,
       kind: st.kind,
       day: st.day,
-      channel: st.visibility.kind === "team" ? "wolves" : "public",
+      channel: st.visibility.kind === "team" || st.kind === "wolf_chat" ? "wolves" : "public",
       text: st.text,
       done: st.done,
     });

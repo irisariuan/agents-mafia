@@ -450,15 +450,16 @@ async function cmdBatch(args: ReturnType<typeof parseArgs>) {
   const o = overridesFrom(args);
   const n = Number(args.one("n") ?? 100);
   const baseSeed = o.seed ?? 1;
-  const wins = { village: 0, wolves: 0, draw: 0 };
+  const wins: Record<string, number> = { village: 0, wolves: 0, lovers: 0, jester: 0, draw: 0 };
   let days = 0;
   for (let i = 0; i < n; i++) {
     const { game } = buildGame(config, { ...o, seed: baseSeed + i });
     const r = await game.run();
-    wins[r.winner]++;
+    wins[r.winner] = (wins[r.winner] ?? 0) + 1;
     days += r.days;
   }
-  console.log(`${n} games: village ${wins.village}, wolves ${wins.wolves}, draw ${wins.draw}. Average ${(days / n).toFixed(1)} days.`);
+  const extra = (["lovers", "jester"] as const).filter((k) => wins[k]).map((k) => `, ${k} ${wins[k]}`).join("");
+  console.log(`${n} games: village ${wins.village}, wolves ${wins.wolves}${extra}, draw ${wins.draw}. Average ${(days / n).toFixed(1)} days.`);
 }
 
 async function cmdModels(args: ReturnType<typeof parseArgs>) {

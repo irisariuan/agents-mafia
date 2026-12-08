@@ -816,6 +816,12 @@ function Game(props: Ctx) {
                 {t("teammates")}: {v.teammates.map((id: string) => playerName(v, id)).join(", ")}
               </p>
             ) : null}
+            {v.private?.lover ? (
+              <p>
+                <span aria-hidden="true">💘 </span>
+                {t("yourPartner", { name: playerName(v, v.private.lover.partner) })} ({roleName(v.private.lover.partnerRole)})
+              </p>
+            ) : null}
           </div>
           <div className="panel">
             <h2 className="panel-title">{t("table")}</h2>
@@ -893,10 +899,12 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
   const [speech, setSpeech] = useState("");
   const [long, setLong] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const turnId = turn?.id ?? null;
   useEffect(() => {
     setSpeech("");
     setLong(false);
+    setPicked([]);
   }, [turnId]);
   if (!turn)
     return (
@@ -979,6 +987,26 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
           </button>
           <button className="btn-primary" disabled={busy} onClick={() => act({ interrupt: false })}>
             {t("letContinue")}
+          </button>
+        </div>
+      </>
+    );
+  } else if (r.kind === "cupid_link") {
+    // Cupid picks two different players: toggle buttons, then confirm.
+    const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < 2 ? [...p, id] : p));
+    body = (
+      <>
+        <p aria-live="polite">{t("pickTwo", { n: picked.length })}</p>
+        <div className={choices}>
+          {r.options.map((id: string) => (
+            <button key={id} aria-pressed={picked.includes(id)} className={picked.includes(id) ? "btn-primary" : ""} disabled={busy} onClick={() => toggle(id)}>
+              {playerName(state.view, id)}
+            </button>
+          ))}
+        </div>
+        <div className={choices}>
+          <button className="btn-primary" disabled={busy || picked.length !== 2} onClick={() => act({ target: picked[0], second_target: picked[1] })}>
+            {t("linkLovers")}
           </button>
         </div>
       </>

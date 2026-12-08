@@ -135,6 +135,16 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     d.target = action === "poison" ? target : null;
     return d;
   }
+  if (req.kind === "cupid_link") {
+    const secondRaw = str(r.second_target ?? r.target2)?.trim().toUpperCase();
+    const legal = req.options?.join(", ");
+    if (!target || !req.options?.includes(target)) throw new Error(`"target" must be one of: ${legal}`);
+    if (!secondRaw || !req.options.includes(secondRaw)) throw new Error(`"second_target" must be one of: ${legal}`);
+    if (secondRaw === target) throw new Error('"target" and "second_target" must be two different players');
+    d.target = target;
+    d.target2 = secondRaw;
+    return d;
+  }
   if (target === null) {
     if (!req.allowNone) throw new Error(`you must choose one of: ${req.options?.join(", ")}`);
     d.target = null;

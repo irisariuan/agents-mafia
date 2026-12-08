@@ -6,7 +6,7 @@ A Werewolf (Mafia) game where the players are LLM agents, with seats open to rea
 - **Model discovery:** `werewolf models` lists models from every provider through its `/v1/models` endpoint, including Anthropic's context sizes and capabilities.
 - **Two sides per agent:** a private brain (a short `assessment`, a `notes` notebook, and, if you turn it on, the model's own thinking summary from the API) and a public voice (`speech`). Nobody else ever sees the brain.
 - **Strict information isolation:** every event in the log is tagged public, wolves only, one player only, or moderator only. Each decision gets a view rebuilt from those tags, so a player only knows what their role should know.
-- **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players.
+- **Adjustable roles:** every role count can be changed, starting from presets for 6, 8, 9, 10 and 12 players and themed setups with the extra roles (Wolf King, White Wolf King, Hidden Wolf, Knight, Gravekeeper, Cupid and lovers, Jester).
 - **Any language:** `--language zh` (or `ja`, `fr`, `Italian`, ...) makes every agent speak that language. Moderator lines and role names are translated for English, Simplified Chinese (`zh`), Traditional Chinese as used in Taiwan (`zh-TW`), Japanese (`ja`) and Korean (`ko`); for those languages agents are also told the local role names and wording (Taiwan terms for `zh-TW`, for example). The browser pages come in the same five languages.
 - **Real players, many rooms:** `werewolf serve` hosts game rooms that friends on other machines join with a six-letter code or an invite link. Each person plays a seat with exactly the view an agent would get, and AI players fill the rest. Several games run at once.
 - **Replays:** every game is saved as JSON. The web app's replay viewer (`/viewer`) replays it from any player's point of view, next to that player's private reasoning.
@@ -86,6 +86,11 @@ bun run werewolf roles       # every role
 | 9 | 3 | 3 | Seer, Witch, Hunter | side kill |
 | 10 | 3 | 4 | Seer, Witch, Hunter | side kill |
 | 12 (default) | 4 | 4 | Seer, Witch, Hunter, Guard | side kill |
+| 9-jester | 2 | 3 | Seer, Witch, Guard, Jester | side kill |
+| 10-cupid | 3 | 3 | Seer, Witch, Hunter, Cupid | side kill |
+| 12-wolf-king | 3 + Wolf King | 4 | Seer, Witch, Hunter, Guard | side kill |
+| 12-white-wolf-king | 3 + White Wolf King | 4 | Seer, Witch, Guard, Knight | side kill |
+| 12-hidden-wolf | 3 + Hidden Wolf | 4 | Seer, Witch, Hunter, Gravekeeper | side kill |
 
 Change any count with `--roles`, merged over the preset (`role=0` removes a role):
 
@@ -95,7 +100,19 @@ bun run werewolf play --roles werewolf=2,villager=4,seer=1,witch=1 --bots     # 
 bun run werewolf check --roles werewolf=5,villager=3                           # validate only
 ```
 
-Roles: werewolf, villager, seer, witch, hunter, guard, idiot. Rule switches (also settable with `--rule key=value` or in a config's `rules`):
+Roles: werewolf, villager, seer, witch, hunter, guard, idiot, wolf_king, white_wolf_king, hidden_wolf, knight, gravekeeper, cupid, jester.
+
+| Role | Team | What it does |
+| --- | --- | --- |
+| wolf_king (狼王) | wolves | Kills with the wolves. When killed, may shoot one player, unless poisoned. |
+| white_wolf_king (白狼王) | wolves | Once, after the day discussion and before the vote, may self-destruct and take one player with them. The day ends with no vote. |
+| hidden_wolf (隱狼) | wolves | Knows the wolves, but they don't know them; skips the wolves' chat and kill. The Seer sees them as good. Starts choosing the kill once every other wolf is dead. |
+| knight (騎士) | village | Once, after the day discussion and before the vote, may duel a player: a wolf dies and the day ends with no vote; otherwise the Knight dies. |
+| gravekeeper (守墓人) | village | Each night after a vote-out, privately learns whether that player was a wolf or good. |
+| cupid (邱比特) | village | Links two lovers on the first night. They learn each other; if one dies, so does the other. A wolf and a non-wolf in love form a third side with Cupid that wins if the lovers are the last players alive. |
+| jester (小丑) | neutral | Wins alone, and the game ends, if voted out. |
+
+Rule switches (also settable with `--rule key=value` or in a config's `rules`):
 
 | Rule | Default | Meaning |
 | --- | --- | --- |

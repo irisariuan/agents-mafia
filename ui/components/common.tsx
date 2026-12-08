@@ -59,7 +59,21 @@ export function playerStyle(id: string) {
 }
 // In the moderator view a seat's icon shows its role instead; plain villagers keep their seat icon.
 // Players and spectators only ever get seat icons, so icons never give a role away.
-export const ROLE_ICONS: Record<string, string> = { werewolf: "🐺", seer: "🔮", witch: "🧪", hunter: "🏹", guard: "🛡", idiot: "🃏" };
+export const ROLE_ICONS: Record<string, string> = {
+  werewolf: "🐺",
+  seer: "🔮",
+  witch: "🧪",
+  hunter: "🏹",
+  guard: "🛡",
+  idiot: "🃏",
+  wolf_king: "👑",
+  white_wolf_king: "💥",
+  hidden_wolf: "🌘",
+  knight: "⚔️",
+  gravekeeper: "⚰️",
+  cupid: "💘",
+  jester: "🤡",
+};
 
 const pcStyle = (id: string) => ({ "--pc": playerStyle(id).color }) as React.CSSProperties;
 

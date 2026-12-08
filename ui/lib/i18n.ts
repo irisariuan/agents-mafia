@@ -83,7 +83,7 @@ export function hasString(key: string): boolean {
 }
 
 export const roleName = (r: string) => t("role_" + r);
-export const teamName = (team: string) => t(team === "wolves" ? "wolves" : "village");
+export const teamName = (team: string) => t(team === "wolves" ? "wolves" : team === "neutral" ? "neutral" : "village");
 
 /** The moderator's instructions for a turn, in the interface language when we have them. */
 export function turnPrompt(request: { promptKey?: string; prompt: string }): string {

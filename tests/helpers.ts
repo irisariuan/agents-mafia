@@ -28,6 +28,8 @@ export function defaultMove(_view: PlayerView, req: DecisionRequest): Decision {
     case "wolf_kill":
     case "seer_check":
       return { target: req.options![0]! };
+    case "cupid_link":
+      return { target: req.options![0]!, target2: req.options![1]! };
     default:
       return { target: null };
   }
