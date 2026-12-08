@@ -228,6 +228,13 @@ Off by default. Turn it on with `--native-thinking`, `"showThinking": true` in a
 
 The summary is kept separate from the agent's own `assessment` and `notes`. It never goes into the public chat, the agent's notebook, any prompt, or another player's view. Prompts never ask a model to write out its reasoning. We only show what the API sends back on its own.
 
+## Fast mode (optional)
+
+Off by default. Turn it on with `--fast`, `"fast": true` in a config file (for the whole game or one seat), or the "Fast mode" checkbox under "AI players" in the web app. The checkbox only shows when a chosen model may take it.
+
+- **Anthropic:** sends `speed: "fast"` to Claude Opus 5.5, Claude Fable 5.2 and Claude Mythos 5.2 (up to about 2.5x faster output, about 2x the price per token). Other Claude models ignore the setting. A fast-mode rate limit (429) sends that one request at normal speed; a model or account that rejects fast mode (400) goes back to normal speed for the rest of the game.
+- **OpenAI:** sends `service_tier: "fast"` (formerly "priority") on api.openai.com only, with the same fallbacks. OpenAI-compatible servers never get it.
+
 ## Config files
 
 See `configs/`. A config can set the preset, role counts, rules, language, providers and per-seat models:

@@ -33,6 +33,8 @@ export interface ModelInfo {
     structuredOutputs?: boolean;
     thinking?: boolean;
     effortLevels?: Effort[];
+    /** Takes a fast output mode (Anthropic `speed: "fast"`, OpenAI `service_tier: "fast"`) at a higher price. */
+    fastMode?: boolean;
   };
   lifecycle?: string;
   ownedBy?: string;
@@ -52,6 +54,12 @@ export interface CompletionRequest {
    * prompts never ask the model to write out reasoning.
    */
   showThinking?: boolean;
+  /**
+   * Ask for the provider's fast output mode (Anthropic `speed: "fast"`, OpenAI `service_tier: "fast"`):
+   * faster replies at a premium price. Sent only where the model takes it; a model that rejects it, or a
+   * fast-mode rate limit, falls back to standard speed.
+   */
+  fast?: boolean;
   /** If given, the reply is streamed and this is called with each new piece of text as it arrives. */
   onText?: (chunk: string) => void;
   /** With onText: called with each piece of the model's own thinking summary, when the model returns one. */

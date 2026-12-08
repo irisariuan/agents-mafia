@@ -10,6 +10,8 @@ export interface LLMAgentOptions {
   effort?: Effort;
   /** Show the API's own thinking summary in the brain log (off by default). */
   showThinking?: boolean;
+  /** Ask for the provider's fast output mode where the model takes it (higher price per token). */
+  fast?: boolean;
   maxTokens?: number;
   /** Retries after an invalid reply (bad JSON, illegal target). */
   retries?: number;
@@ -215,6 +217,7 @@ export class LLMAgent implements Agent {
         schema: reflectionSchema(),
         maxTokens: this.opts.maxTokens ?? 16000,
         effort: this.opts.effort,
+        fast: this.opts.fast,
       });
       try {
         const raw = extractJson(res.text) as Record<string, unknown>;
@@ -340,6 +343,7 @@ export class LLMAgent implements Agent {
           schema,
           maxTokens: this.opts.maxTokens ?? 16000,
           effort: this.opts.effort,
+          fast: this.opts.fast,
           showThinking: this.opts.showThinking,
         }, () => {
           // A failed request may have streamed part of a reply: start the preview over.

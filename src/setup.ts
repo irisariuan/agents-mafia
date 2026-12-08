@@ -20,6 +20,8 @@ export interface PlayerConfig {
   maxTokens?: number;
   /** Show the API's own thinking summary in this seat's brain log. Off by default. */
   showThinking?: boolean;
+  /** Fast output mode, for models that take it (Claude Opus 5.5 and Fable 5.2, some OpenAI models). Costs more per token. */
+  fast?: boolean;
   /** Speaking style (personality) for this AI player. Empty or missing: a random pick from the preset list. */
   personality?: string;
 }
@@ -41,6 +43,8 @@ export interface GameConfig {
   retry?: Partial<RetryPolicy>;
   /** Default showThinking for every AI seat (a seat's own setting wins). */
   showThinking?: boolean;
+  /** Default fast mode for every AI seat (a seat's own setting wins). */
+  fast?: boolean;
   /** Shuffle which model sits in which seat. Default true. */
   shuffleSeats?: boolean;
   seed?: number;
@@ -55,6 +59,8 @@ export interface Overrides {
   bots?: boolean;
   /** Show the API's own thinking summary for every AI seat. */
   showThinking?: boolean;
+  /** Fast output mode for every AI seat, where the model takes it. */
+  fast?: boolean;
   /** Automatic retries for failed model requests; merged over the config's. */
   retry?: Partial<RetryPolicy>;
   seed?: number;
@@ -169,7 +175,8 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
     const { provider, model } = parseModelRef(p.model);
     const showThinking = p.showThinking ?? o.showThinking ?? config.showThinking ?? false;
     const retry = { ...config.retry, ...o.retry };
-    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens, showThinking, retry });
+    const fast = p.fast ?? o.fast ?? config.fast ?? false;
+    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, fast, maxTokens: p.maxTokens, showThinking, retry });
   });
   // Seats with a name of their own (a person's, or one set in the config) keep it; the rest draw from the
   // game's name list (playerNames rule), skipping names already at the table.
@@ -241,5 +248,5 @@ export function standInAgent(config: GameConfig, o: Overrides, model: string, se
   if (!registry.configs[provider] || !registry.hasCredentials(provider)) return new ScriptedAgent(seed);
   const p = (config.players ?? []).find((x) => x.model === model);
   const showThinking = p?.showThinking ?? o.showThinking ?? config.showThinking ?? false;
-  return new LLMAgent({ provider: registry.get(provider), model: id, effort: p?.effort, maxTokens: p?.maxTokens, showThinking, retry: { ...config.retry, ...o.retry } });
+  return new LLMAgent({ provider: registry.get(provider), model: id, effort: p?.effort, fast: p?.fast ?? o.fast ?? config.fast ?? false, maxTokens: p?.maxTokens, showThinking, retry: { ...config.retry, ...o.retry } });
 }

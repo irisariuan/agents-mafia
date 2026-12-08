@@ -42,7 +42,7 @@ function initialKey(): string | null {
 
 interface ModelGroup {
   provider: string;
-  models: { id: string; displayName?: string }[];
+  models: { id: string; displayName?: string; capabilities?: { fastMode?: boolean } }[];
   error?: string;
 }
 
@@ -354,6 +354,17 @@ interface Pick {
   typed: string;
 }
 const pickValue = (p: Pick) => (p.sel === "__typed" ? p.typed.trim() || "bot" : p.sel);
+/** Might this pick take fast mode? Known models say so; typed ones count as maybe unless their provider's
+ *  models are all known not to (OpenAI-compatible servers other than OpenAI). */
+function mayBeFast(p: Pick, models: ModelGroup[]): boolean {
+  const v = pickValue(p);
+  if (v === "bot") return false;
+  const slash = v.indexOf("/");
+  const group = models.find((g) => g.provider === v.slice(0, slash));
+  const m = group?.models.find((x) => x.id === v.slice(slash + 1));
+  if (m) return m.capabilities?.fastMode !== false;
+  return !(group && group.models.length && group.models.every((x) => x.capabilities?.fastMode === false));
+}
 function toPick(v: unknown, models: ModelGroup[]): Pick {
   if (v && typeof v === "object" && "sel" in (v as any)) return v as Pick;
   const s = typeof v === "string" ? v : "";
@@ -372,6 +383,7 @@ interface Form {
   modelAll: Pick;
   effort: string;
   nativeThinking: boolean;
+  fast: boolean;
   perSeat: boolean;
   seats: Pick[];
   /** Personality per AI player: "" for a random preset. */
@@ -410,6 +422,7 @@ function initialForm(opts: any, models: ModelGroup[]): Form {
     modelAll: toPick(s.modelAll || opts.defaultModel || "bot", models),
     effort: s.effort || "",
     nativeThinking: !!s.nativeThinking,
+    fast: !!s.fast,
     perSeat: !!s.perSeat,
     seats: (s.seats || []).map((x: unknown) => toPick(x, models)),
     personalities: Array.isArray(s.personalities) ? s.personalities.map((x: unknown) => (typeof x === "string" ? x : "")) : [],
@@ -590,13 +603,15 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
   };
 
   const lang = opts.languages.find((l: any) => l.code === form.language);
+  // Offer fast mode only when a chosen model may take it.
+  const fastShown = (form.perSeat ? seats : [form.modelAll]).some((p) => mayBeFast(p, models));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const effort = form.effort || undefined;
     const all = pickValue(form.modelAll);
-    const seatList = seats.map((s, i) => ({ model: form.perSeat ? pickValue(s) : all, effort, showThinking: form.nativeThinking, personality: personalities[i]!.trim() }));
+    const seatList = seats.map((s, i) => ({ model: form.perSeat ? pickValue(s) : all, effort, showThinking: form.nativeThinking, ...(form.fast && fastShown ? { fast: true } : {}), personality: personalities[i]!.trim() }));
     const language = form.language === "__other" ? form.languageOther.trim() : form.language;
     try {
       await api("/api/admin/game", {
@@ -786,6 +801,14 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
           <p className="hint" id="nativeThinkingHint">
             {t("nativeThinkingHint")}
           </p>
+          {fastShown ? (
+            <>
+              {box("fast", t("fastMode"), { "aria-describedby": "fastModeHint" })}
+              <p className="hint" id="fastModeHint">
+                {t("fastModeHint")}
+              </p>
+            </>
+          ) : null}
           {box("perSeat", t("perSeat"), { "aria-controls": "seatList" })}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-4 gap-y-2" id="seatList" hidden={!form.perSeat}>
             {seats.map((s, i) => (
