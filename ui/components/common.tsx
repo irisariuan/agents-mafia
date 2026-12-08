@@ -8,6 +8,45 @@ export interface Player {
   name: string;
   role?: string;
   team?: string;
+  /** false once the player is out. Chips outside a game log use this (the state now). */
+  alive?: boolean;
+}
+
+/**
+ * Who is out as of one line of a game log. Chips inside a log line use this instead of the
+ * players' current state, so a replay shows each player alive until the line where they die.
+ */
+const DeadAsOf = createContext<Set<string> | null>(null);
+
+/** Seats a log event takes out of the game. */
+function deathsIn(e: GameEvent): string[] {
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
+  if (e.type === "death") return ids(d.ids);
+  if (e.type === "vote_result") return ids(d.eliminated);
+  if (e.type === "hunter_shot") return ids(d.target);
+  // Roles added later can mark the seats they take out with data.dead.
+  return ids(d.dead);
+}
+
+const deadCache = new WeakMap<GameEvent[], Map<number, Set<string>>>();
+/** deadAsOf, worked out once per event list. */
+export function deadOf(events: GameEvent[]): Map<number, Set<string>> {
+  let m = deadCache.get(events);
+  if (!m) deadCache.set(events, (m = deadAsOf(events)));
+  return m;
+}
+
+/** For each event, the seats that are out once it has happened (keyed by seq). */
+export function deadAsOf(events: GameEvent[]): Map<number, Set<string>> {
+  const out = new Map<number, Set<string>>();
+  let dead = new Set<string>();
+  for (const e of events) {
+    const now = deathsIn(e);
+    if (now.length) dead = new Set([...dead, ...now]);
+    out.set(e.seq, dead);
+  }
+  return out;
 }
 
 // ---------- seat colors and icons ----------
@@ -64,18 +103,21 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const pointer = useRef("");
   const showRole = ctx.showRoles && p.role;
   const open = tapped || (!!ctx.activeId && ctx.activeId === p.id);
+  const asOf = useContext(DeadAsOf);
+  const known = ctx.players.find((x) => x.id === p.id);
+  const dead = asOf ? asOf.has(p.id) : (p.alive ?? known?.alive) === false;
   return (
     <button
       type="button"
-      className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${variant === "title" ? " chip-title" : ""}`}
+      className={`chip${ctx.showRoles && p.team === "wolves" ? " wolf" : ""}${priv ? " chip-private" : ""}${variant === "title" ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
       style={pcStyle(p.id)}
       data-open={open || undefined}
       // The private variant marks a log line only this player sees; its name says so in words.
       aria-label={
         priv
           ? you
-            ? t("privateYou")
-            : t("privateFor", { who: `${p.name}, ${p.id}${showRole ? `, ${roleName(p.role!)}` : ""}` })
+            ? t("privateYou") + (dead ? `, ${t("dead")}` : "")
+            : t("privateFor", { who: `${p.name}, ${p.id}${showRole ? `, ${roleName(p.role!)}` : ""}${dead ? `, ${t("dead")}` : ""}` })
           : undefined
       }
       title={t(ctx.chipHint ?? "chipShow", { name: p.name })}
@@ -93,7 +135,14 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
           🔒
         </span>
       ) : null}
-      <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
+      <span className="chip-mark">
+        <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
+        {dead ? (
+          <span className="chip-x" aria-hidden="true">
+            ✕
+          </span>
+        ) : null}
+      </span>
       {you ? t("you") : p.name}
       <span className="chip-more">
         <span className="chip-more-in">
@@ -103,6 +152,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
           {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
         </span>
       </span>
+      {dead ? <span className="sr-only">, {t("dead")}</span> : null}
     </button>
   );
 }
@@ -196,7 +246,14 @@ function speechParts(e: GameEvent, players: Player[] | undefined) {
   return { p, note: head.slice(label.length).replace(/[:：]\s*$/, "").trim(), speech };
 }
 
-export function EventLine({ e, players, meId }: { e: GameEvent; players?: Player[]; meId?: string | null }) {
+/** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a red cross for them. */
+export function EventLine({ e, players, meId, dead }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Set<string> }) {
+  if (dead)
+    return (
+      <DeadAsOf.Provider value={dead}>
+        <EventLine e={e} players={players} meId={meId} />
+      </DeadAsOf.Provider>
+    );
   const sp = speechParts(e, players);
   if (sp)
     return (

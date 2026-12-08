@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { GameEvent } from "../src/engine/types.ts";
 import {
   ConnStatus,
+  deadOf,
   EventLine,
   FailurePrompts,
   Header,
@@ -851,8 +852,8 @@ function Game(props: Ctx) {
               {t("log")}
             </h2>
             <LogBox lang={gl} count={v.events.length}>
-              {v.events.map((e: GameEvent) => (
-                <EventLine key={e.seq} e={e} players={v.players} meId={me.id} />
+              {v.events.map((e: GameEvent, _i: number, all: GameEvent[]) => (
+                <EventLine key={e.seq} e={e} players={v.players} meId={me.id} dead={deadOf(all).get(e.seq)} />
               ))}
             </LogBox>
             <StreamLines lines={lines} lang={gl} />
@@ -1083,7 +1084,7 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
           </h2>
           <LogBox lang={gameLang(state)} count={mine.length}>
             {mine.map((e: GameEvent) => (
-              <EventLine key={e.seq} e={e} players={result.players} meId={mySeat} />
+              <EventLine key={e.seq} e={e} players={result.players} meId={mySeat} dead={deadOf(result.events).get(e.seq)} />
             ))}
           </LogBox>
         </section>
@@ -1119,8 +1120,8 @@ function Spectate(props: Ctx) {
             {t("log")}
           </h2>
           <LogBox lang={gl} count={events.length}>
-            {events.map((e) => (
-              <EventLine key={e.seq} e={e} players={state.players} />
+            {events.map((e, _i, all) => (
+              <EventLine key={e.seq} e={e} players={state.players} dead={deadOf(all).get(e.seq)} />
             ))}
           </LogBox>
           <StreamLines lines={lines} lang={gl} />
