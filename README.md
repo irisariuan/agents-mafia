@@ -55,12 +55,20 @@ The admin link is the only way into setup, so keep it private. People who join o
 **Working on the pages.** The browser pages are React apps styled with Tailwind CSS, in `ui/`. Bun bundles them itself, so there is no separate frontend server:
 
 ```sh
-bun run dev                    # the web app with hot reload: edits in ui/ show up at once, keeping the page's state
+bun run dev                    # the web app with hot reload: edits in ui/ show up at once, keeping the page's state;
+                               # edits in src/ restart the server, and running games carry on
 bun run build                  # production build of the pages into dist/web (minified)
 bun run start                  # the web app on that build (same as: bun run werewolf ui --prebuilt)
 ```
 
 Without a build, `werewolf ui` and `werewolf serve` bundle the pages when they start. `--dev` and `--prebuilt` work with `serve` too.
+
+**Games run in their own processes.** Each room's game runs in a worker process of its own, apart from the web server. If a game process crashes, only that room closes. If the web server restarts (`bun run dev` does this whenever a file in `src/` changes; a crash or `kill` does too), games keep running, and the next server started on the same port picks them up again: rooms, seats, player and host links, and turns waiting for a person are all still there, and open pages reconnect by themselves. Under `bun run dev` the admin link stays the same and API keys typed in the browser are carried over in memory (they are still never written to disk unless you tick "Remember"). Without the dev runner, keep links stable across restarts with `WEREWOLF_ADMIN_KEY` (and `WEREWOLF_CREATE_KEY` for `serve`).
+
+- **Ctrl-C closes every room.** Any other way the server ends leaves games running.
+- **Code changes apply to new games only.** A running game keeps the code it started with: changes to the engine, agents or `src/server.ts` show up in the next game.
+- A game process closes by itself when its room is closed, two hours after the game ends or after a lobby was last used, or when no server has checked on it for 30 minutes and its game isn't running.
+- The processes keep a socket, a small key file and a log in a folder only you can open (`$TMPDIR/werewolf-<user>/<ui|serve>-<port>`; change it with `--run-dir`). `--in-process` runs games inside the web server as before.
 
 **Accessibility.** The pages work with a keyboard alone (skip link, visible focus, real buttons and form labels everywhere) and with screen readers: updates change only what changed, so focus and the text cursor stay put, new game events are read out through a polite live region, "your turn" is announced right away, and the move timer speaks at 60 and 15 seconds instead of ticking. Colours meet WCAG AA contrast in both dark and light mode (the page follows the system setting) and high-contrast mode; motion is turned off for people who ask for reduced motion. The pages pass axe-core's WCAG 2.1 AA checks.
 
@@ -207,6 +215,8 @@ src/
   providers/   Anthropic and OpenAI-compatible adapters, registry and discovery
   setup.ts     config + CLI flags -> Game
   server.ts    multiplayer rooms: codes, host controls, seats, play and spectate API for people
+  workers.ts   starts each room's game in its own process (worker.ts) and finds them again after a restart
+  dev.ts       bun run dev: restarts the web server when src/ changes, keeping games and keys
   pages.ts     the page routes for Bun's web server (hot reload with --dev, or a production build)
   cli.ts       play, serve, batch, models, setups, roles, languages, check
 ui/            the browser pages (React + Tailwind): app.tsx (admin app), play.tsx (start page, room lobby, play,

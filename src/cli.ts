@@ -3,7 +3,8 @@ import { mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import type { RetryPolicy } from "./agents/llm.ts";
 import type { FailureChoice, HostFailure } from "./engine/game.ts";
-import { networkInterfaces } from "node:os";
+import { networkInterfaces, tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
 import { LANGUAGES, PRESETS, balanceWarnings, parseRoleCounts, totalPlayers, DEFAULT_RULES } from "./engine/config.ts";
 import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES } from "./engine/roles.ts";
@@ -73,6 +74,12 @@ Options for serve (plus the play options above):
   --max-rooms <n>        Rooms open at once (default 50)
   --dev                  Serve the pages with hot reload while you edit ui/ (also for ui)
   --prebuilt[=dir]       Serve the pages from a production build (bun run build; default dist/web) (also for ui)
+  --run-dir <dir>        Folder for the game processes' sockets and logs (also for ui; default in the temp folder)
+  --in-process           Run games inside the web server instead of one process each (also for ui)
+
+Each game runs in its own process. Restarting the server (SIGTERM, a crash, or the dev runner
+reloading src/) leaves games running, and the next server on the same port picks them up again.
+Ctrl-C closes every room. Code changes only apply to games started after them.
 
 Options for ui:
   --port <n>             Port (default 3000)
@@ -98,7 +105,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "no-reflect", "clear", "native-thinking", "open", "dev", "prebuilt"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "no-reflect", "clear", "native-thinking", "open", "dev", "prebuilt", "in-process"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -305,6 +312,36 @@ function listenOptions(args: ReturnType<typeof parseArgs>) {
   return { port, hostname, lan, publicUrl: args.one("public-url") };
 }
 
+/** Where game worker processes keep their sockets: one folder per command and port, so a restarted server finds its games. */
+function workerSettings(args: ReturnType<typeof parseArgs>, kind: string, port: number) {
+  if (args.has("in-process")) return undefined;
+  let user = "user";
+  try {
+    user = userInfo().username.replace(/[^\w.-]/g, "") || user;
+  } catch {}
+  return { runDir: args.one("run-dir") ?? join(tmpdir(), `werewolf-${user}`, `${kind}-${port}`) };
+}
+
+/** Ctrl-C closes every room. Anything else that ends the server (SIGTERM, the dev runner restarting it) leaves games running. */
+function onExit(shutdown: () => Promise<void>, rooms: { size: number; usesWorkers: boolean }) {
+  let since = 0;
+  process.on("SIGINT", async () => {
+    // A second Ctrl-C a moment later quits at once. (One press can arrive twice under the dev runner.)
+    if (since) {
+      if (Date.now() - since > 1000) process.exit(130);
+      return;
+    }
+    since = Date.now();
+    if (rooms.size) console.log(`\nClosing ${rooms.size} room${rooms.size === 1 ? "" : "s"}.`);
+    await Promise.race([shutdown(), Bun.sleep(5000)]);
+    process.exit(130);
+  });
+  process.on("SIGTERM", () => {
+    if (rooms.usesWorkers && rooms.size) console.log(`Leaving ${rooms.size} game${rooms.size === 1 ? "" : "s"} running for the next server.`);
+    process.exit(143);
+  });
+}
+
 async function cmdServe(args: ReturnType<typeof parseArgs>) {
   const { RoomServer } = await import("./server.ts");
   const config = await loadConfig(args.one("config"));
@@ -324,26 +361,32 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
     config,
     overrides: roomOverrides,
     memory,
+    workers: workerSettings(args, "serve", port),
+    createKey: process.env.WEREWOLF_CREATE_KEY || undefined,
     open: args.has("open"),
     maxRooms: Number(args.one("max-rooms") ?? 50),
     outDir: args.one("out") ?? "games",
     publicUrl,
     lanUrls: lan,
   });
-  const room = server.create({
-    config,
-    overrides,
-    humanSeats: Number(args.one("humans") ?? 1),
-    turnSeconds,
-    autoStart: args.has("auto-start"),
-    memory,
-  });
+  const { callJson } = await import("./server.ts");
+  const attached = await server.attach();
+  onExit(() => server.shutdown(), server);
+  // A restarted server picks up its running rooms instead of opening another.
+  const rooms = attached
+    ? server.handles()
+    : [await server.open({ config, overrides, humanSeats: Number(args.one("humans") ?? 1), turnSeconds, autoStart: args.has("auto-start"), memory })];
   await servePages(args, { hostname, port, home: "play", fetch: (req) => server.handle(req) });
   const base = (publicUrl ?? lan[0] ?? `http://localhost:${port}`).replace(/\/+$/, "");
   console.log(`${COLORS.bold}Werewolf rooms on ${base}/${COLORS.reset}`);
-  console.log(`Room ${room.code}: ${room.totalSeats} seats, ${room.settings.humanSeats} open to people, language ${room.settings.language}.`);
-  console.log(`Invite players: ${base}/r/${room.code}   (spectators add ?spectate)`);
-  if (!args.has("auto-start")) console.log(`Host link (keep private, it starts the game): ${base}/r/${room.code}?host=${room.hostKey}`);
+  if (attached) console.log(`Picked up ${attached} room${attached === 1 ? "" : "s"} still running from before the restart.`);
+  for (const room of rooms) {
+    const info = await callJson(room, "GET", "_info").catch(() => null);
+    if (!info) continue;
+    console.log(`Room ${room.code} (${info.status}): ${info.totalSeats} seats, ${info.humanSeats} open to people, language ${info.language}.`);
+    console.log(`Invite players: ${base}/r/${room.code}   (spectators add ?spectate)`);
+    if (info.status === "lobby" && !info.autoStart) console.log(`Host link (keep private, it starts the game): ${base}/r/${room.code}?host=${room.hostKey}`);
+  }
   if (args.has("open")) console.log(`Anyone who can reach this server can create rooms at ${base}/ and their AI seats use your API keys.`);
   else console.log(`Create more rooms (share only with people you trust to spend your API credits): ${base}/?create=${server.createKey}`);
   if (lan.length > 1) console.log(`Other addresses for this computer: ${lan.slice(1).join(", ")}`);
@@ -371,12 +414,33 @@ async function cmdUi(args: ReturnType<typeof parseArgs>) {
   const { AppServer } = await import("./app.ts");
   const config = await loadConfig(args.one("config"));
   const { port, hostname, lan, publicUrl } = listenOptions(args);
-  const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", publicUrl, lanUrls: lan, memoryPath: args.one("memory-file") ?? DEFAULT_MEMORY_FILE });
+  const app = new AppServer({
+    config,
+    outDir: args.one("out") ?? "games",
+    savePath: "werewolf.local.json",
+    publicUrl,
+    lanUrls: lan,
+    memoryPath: args.one("memory-file") ?? DEFAULT_MEMORY_FILE,
+    adminKey: process.env.WEREWOLF_ADMIN_KEY || undefined,
+    workers: workerSettings(args, "ui", port),
+  });
   await app.load();
+  onExit(() => app.shutdown(), app.rooms);
+  // Under the dev runner (src/dev.ts), keys typed in the browser survive restarts: they are handed
+  // over in memory, never written to disk unless the person ticked "remember".
+  if (process.send) {
+    process.on("message", (m: any) => {
+      if (m?.type === "state") app.importState(m.state);
+    });
+    app.onStateChange = (state) => process.send?.({ type: "state", state });
+    process.send({ type: "hello" });
+  }
+  const running = app.rooms.size;
   await servePages(args, { hostname, port, home: "app", fetch: (req) => app.handle(req) });
   console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
   console.log(`Open that link to set up and run games. Keep it private: it can start games with your API keys.`);
   console.log(`Each game gets its own room with an invite link; players on other machines open it to join.`);
+  if (running) console.log(`Picked up ${running} room${running === 1 ? "" : "s"} still running from before the restart.`);
 }
 
 async function cmdBatch(args: ReturnType<typeof parseArgs>) {

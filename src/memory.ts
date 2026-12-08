@@ -104,6 +104,15 @@ export class MemoryStore {
     return this;
   }
 
+  /** Read the file again, for changes other processes made (game workers, the admin app). */
+  async reload(): Promise<this> {
+    if (!this.path) return this;
+    await this.writing;
+    this.loaded = false;
+    this.items = [];
+    return this.load();
+  }
+
   list(): Memory[] {
     return [...this.items];
   }
