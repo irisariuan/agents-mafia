@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MemoryStore } from "../src/memory.ts";
 import { RoomServer, normalizeCode, type Room } from "../src/server.ts";
 
 type Auth = { token?: string; host?: string; spectator?: string };
@@ -215,6 +216,23 @@ describe("rooms", () => {
     await call(server, `/api/rooms/${room.code}/join`, { name: "Slow" });
     for (let i = 0; i < 500 && room.status !== "over"; i++) await new Promise((res) => setTimeout(res, 20));
     expect(room.status).toBe("over");
+  });
+});
+
+describe("memories in rooms", () => {
+  test("each room collects end-of-game lessons with the server's memory settings", async () => {
+    const store = new MemoryStore(null);
+    const server = new RoomServer({ overrides: { bots: true }, open: true, memory: { store, settings: { agents: 2, each: 1 }, reflect: true } });
+    const made = (await call(server, "/api/rooms", { preset: "6", humanSeats: 1, name: "Ann" })).data;
+    const room = server.get(made.code)!;
+    await call(server, `/api/rooms/${made.code}/settings`, { turnSeconds: 0 }, { host: made.hostKey });
+    room.start();
+    await autoPlay(server, made.code, made.token, () => room.status === "over");
+    for (let i = 0; i < 200 && room.lobby().reflecting; i++) await new Promise((r) => setTimeout(r, 5));
+    const final = (await call(server, `/api/rooms/${made.code}/state`, undefined, { token: made.token })).data;
+    expect(final.reflecting).toBe(false);
+    // Scripted bots can't write lessons, so none are saved, but the room asked for them.
+    expect(Array.isArray(final.result.reflections)).toBe(true);
   });
 });
 

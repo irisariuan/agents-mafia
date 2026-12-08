@@ -15,6 +15,7 @@ import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
 import type { Game, GameResult, SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import type { Team } from "./engine/types.ts";
+import { collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
 
 export type RoomStatus = "lobby" | "running" | "over";
@@ -61,6 +62,14 @@ export interface RoomOptions {
   outDir?: string;
   /** Fixed room code (tests). Random by default. */
   code?: string;
+  /** Experience memories: hand saved lessons to some AI players, and ask for new ones when the game ends. */
+  memory?: RoomMemory;
+}
+
+export interface RoomMemory {
+  store: MemoryStore;
+  settings: MemorySettings;
+  reflect: boolean;
 }
 
 interface Member {
@@ -105,6 +114,8 @@ export class Room {
   settings: RoomSettings;
   /** Path of the saved game log, once the game is over. */
   savedFile?: string;
+  /** True while agents write their end-of-game lessons. */
+  reflecting = false;
   private members: Member[] = [];
   private memberCounter = 0;
   private spectators = new Map<string, number>();
@@ -250,6 +261,7 @@ export class Room {
       ...this.opts.overrides,
       language: this.settings.language,
       humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),
+      ...(this.opts.memory && this.opts.memory.settings.agents > 0 ? { memories: { pool: this.opts.memory.store.list(), settings: this.opts.memory.settings } } : {}),
     });
     this.game = game;
     const view = game.result();
@@ -264,13 +276,24 @@ export class Room {
       .then(async (result) => {
         this.result = result;
         this.finish();
-        if (this.opts.outDir) {
+        const save = async () => {
+          if (!this.opts.outDir) return;
           await mkdir(this.opts.outDir, { recursive: true });
-          const file = `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-${this.code}-seed${result.seed}.json`;
-          await Bun.write(file, JSON.stringify(result, null, 2));
-          this.savedFile = file;
+          this.savedFile ??= `${this.opts.outDir}/game-${new Date().toISOString().replace(/[:.]/g, "-")}-${this.code}-seed${result.seed}.json`;
+          await Bun.write(this.savedFile, JSON.stringify(result, null, 2));
+        };
+        await save();
+        if (this.opts.memory?.reflect) {
+          this.reflecting = true;
           this.changed();
+          try {
+            result.reflections = await collectReflections(game, result, this.opts.memory.store);
+            await save();
+          } finally {
+            this.reflecting = false;
+          }
         }
+        this.changed();
       })
       .catch((e) => {
         this.error = e instanceof Error ? e.message : String(e);
@@ -305,6 +328,7 @@ export class Room {
       spectators: this.spectators.size,
       language: this.settings.language,
       autoStart: this.settings.autoStart,
+      reflecting: this.reflecting,
       error: this.error,
     };
   }
@@ -549,6 +573,8 @@ export interface RoomServerOptions {
   lanUrls?: string[];
   /** Pages to serve. Defaults to play.html at "/". */
   homePage?: string;
+  /** Memory settings for rooms people create from the start page. */
+  memory?: RoomMemory;
 }
 
 /** How long a finished room, or a lobby nobody touches, stays around. */
@@ -602,6 +628,7 @@ export class RoomServer {
       humanSeats,
       turnSeconds: turn > 0 ? turn : null,
       allowSpectators: body.allowSpectators !== false,
+      memory: this.opts.memory,
     });
     const out: { code: string; hostKey: string; token?: string; id?: string } = { code: room.code, hostKey: room.hostKey };
     if (typeof body.name === "string" && body.name.trim()) {

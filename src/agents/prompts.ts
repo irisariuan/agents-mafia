@@ -48,7 +48,18 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
   return lines.join("\n");
 }
 
-export function systemPrompt(view: PlayerView): string {
+/** Lessons from earlier games, for the system prompt. They come from other games, never this one. */
+export function memoriesText(memories: string[]): string[] {
+  if (!memories.length) return [];
+  return [
+    "",
+    "# Lessons from your past games",
+    "Notes you wrote after earlier games with different players. Names, seats and roles there have nothing to do with this game; use them only as general advice.",
+    ...memories,
+  ];
+}
+
+export function systemPrompt(view: PlayerView, memories: string[] = []): string {
   const role = ROLES[view.me.role];
   const lang = languageName(view.rules.language);
   return [
@@ -72,7 +83,18 @@ export function systemPrompt(view: PlayerView): string {
     `- Speak and write your notes in ${lang}. Keep speeches natural and under 150 words.`,
     ...(languageNote(view.rules.language) ? [`- ${languageNote(view.rules.language)}`] : []),
     "- Reply with a single JSON object that matches the requested format, and nothing else.",
+    ...memoriesText(memories),
   ].join("\n");
+}
+
+/** JSON schema for the end-of-game note of lessons. */
+export function reflectionSchema(): Record<string, unknown> {
+  return {
+    type: "object",
+    properties: { lessons: { type: "string", description: "A few short bullet points of lessons and tips for your next game." } },
+    required: ["lessons"],
+    additionalProperties: false,
+  };
 }
 
 /** A shorter prompt with no note fields, used when a model declines the normal one. */

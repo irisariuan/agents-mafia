@@ -9,6 +9,7 @@ import { ROLES, ROLE_NAMES, isRoleName } from "./engine/roles.ts";
 import type { RoleCounts, Rules } from "./engine/types.ts";
 import { DEFAULT_PROVIDERS, ProviderRegistry, parseModelRef } from "./providers/registry.ts";
 import type { ModelInfo, ProviderConfig } from "./providers/types.ts";
+import { DEFAULT_MEMORIES_EACH, MemoryStore } from "./memory.ts";
 import { HttpError, Room, RoomServer, json, servePage } from "./server.ts";
 import type { GameConfig, PlayerConfig } from "./setup.ts";
 
@@ -24,6 +25,8 @@ export interface AppOptions {
   /** Base URL for invite links (a tunnel or LAN address). */
   publicUrl?: string;
   lanUrls?: string[];
+  /** File where experience memories are kept. null keeps them in memory only (tests). */
+  memoryPath?: string | null;
 }
 
 interface Saved {
@@ -43,11 +46,13 @@ export class AppServer {
   private current?: string;
   private outDir: string;
   private webDir: string;
+  readonly memories: MemoryStore;
 
   constructor(private opts: AppOptions = {}) {
     this.adminKey = opts.adminKey ?? randomBytes(12).toString("hex");
     this.outDir = opts.outDir ?? "games";
     this.webDir = opts.webDir ?? "web";
+    this.memories = new MemoryStore(opts.memoryPath === undefined ? null : opts.memoryPath);
     this.providers = structuredClone({ ...DEFAULT_PROVIDERS, ...(opts.config?.providers ?? {}) });
     for (const name of Object.keys(opts.config?.providers ?? {})) if (!DEFAULT_PROVIDERS[name]) this.custom.add(name);
     // People can't create rooms here on their own: rooms spend the admin's API keys, so only the admin makes them.
@@ -61,6 +66,7 @@ export class AppServer {
 
   /** Load remembered keys and providers from savePath, if it exists. */
   async load(): Promise<void> {
+    await this.memories.load();
     if (!this.opts.savePath) return;
     const f = Bun.file(this.opts.savePath);
     if (!(await f.exists())) return;
@@ -120,6 +126,8 @@ export class AppServer {
       ruleChoices: RULE_CHOICES,
       providers: this.providerList(),
       defaultModel: this.opts.config?.defaultModel ?? null,
+      memoryCount: this.memories.size,
+      memoriesEachDefault: DEFAULT_MEMORIES_EACH,
       game: this.gameSummary(),
     };
   }
@@ -189,6 +197,7 @@ export class AppServer {
       members: l.members,
       spectators: l.spectators,
       language: l.language,
+      reflecting: l.reflecting,
       error: l.error ?? null,
       hostKey: room.hostKey,
       savedFile: room.savedFile ?? null,
@@ -240,6 +249,16 @@ export class AppServer {
     const seed = body.seed === undefined || body.seed === null || body.seed === "" ? undefined : Math.trunc(Number(body.seed));
     if (seed !== undefined && !Number.isFinite(seed)) throw new HttpError(400, "The seed must be a whole number.");
     const turn = body.turnSeconds === undefined ? 300 : Math.trunc(Number(body.turnSeconds));
+    const count = (v: unknown, def: number, label: string) => {
+      if (v === undefined || v === null || v === "") return def;
+      const x = Number(v);
+      if (!Number.isInteger(x) || x < 0 || x > 50) throw new HttpError(400, `${label} must be a whole number from 0 to 50.`);
+      return x;
+    };
+    const memorySettings = {
+      agents: count(body.memoryAgents, 0, "AI players with memories"),
+      each: count(body.memoriesEach, DEFAULT_MEMORIES_EACH, "Memories per player"),
+    };
     const config: GameConfig = {
       roles,
       rules,
@@ -256,6 +275,7 @@ export class AppServer {
       turnSeconds: turn > 0 ? turn : null,
       autoStart: !!body.autoStart && humanSeats > 0,
       allowSpectators: body.allowSpectators !== false,
+      memory: { store: this.memories, settings: memorySettings, reflect: body.reflect !== false },
     });
     this.current = room.code;
     if (humanSeats === 0) room.start();
@@ -348,6 +368,14 @@ export class AppServer {
           }
           case "GET /api/games":
             return json(await this.listGames());
+          case "GET /api/admin/memories":
+            return json({ memories: this.memories.list().reverse() });
+          case "POST /api/admin/memories/delete": {
+            if (typeof body.id !== "string" || !(await this.memories.remove(body.id))) throw new HttpError(404, "No such memory.");
+            return json({ ok: true, count: this.memories.size });
+          }
+          case "POST /api/admin/memories/clear":
+            return json({ ok: true, deleted: await this.memories.clear() });
         }
         throw new HttpError(404, "Not found");
       }

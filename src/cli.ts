@@ -6,6 +6,7 @@ import { hasModeratorTranslation } from "./engine/i18n.ts";
 import { ROLES, ROLE_NAMES } from "./engine/roles.ts";
 import type { GameEvent, Rules } from "./engine/types.ts";
 import { parseModelRef } from "./providers/registry.ts";
+import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, type MemorySettings } from "./memory.ts";
 import { buildGame, loadConfig, makeRegistry, resolveRoles, type Overrides } from "./setup.ts";
 
 const HELP = `werewolf - a Werewolf (Mafia) game played by LLM agents
@@ -22,6 +23,7 @@ Commands:
   setups      Show role presets by player count
   roles       Show all roles
   languages   Show language codes for --language
+  memories    List saved experience memories (--clear to delete them all, --delete <id> for one)
 
 Options for play and batch:
   --config <file>        Game config (JSON). See configs/
@@ -40,6 +42,11 @@ Options for play and batch:
   --show-private         Also print wolf chat, night actions and private results
   --show-brains          Also print each player's private reasoning
   --quiet                Print only the result
+  --memories <n>         Give saved lessons from past games to n randomly chosen AI players (default 0)
+  --memories-each <n>    How many lessons each of them gets (default 3)
+  --no-reflect           Don't ask agents for lessons when the game ends (by default the winners'
+                         MVP and two random AI players each write one, saved to the memory file)
+  --memory-file <file>   Where memories are kept (default memories.local.json)
   -n <count>             Games to play (batch only, default 100)
 
 Options for serve (plus the play options above):
@@ -58,6 +65,7 @@ Options for ui:
   --public-url <url>     Base URL for invite links
   --config <file>        Start with providers and a default model from this config
   --out <dir>            Where game logs are saved and replays are read (default games/)
+  --memory-file <file>   Where memories are kept (default memories.local.json)
 
 Options for models:
   --config <file>        Use providers from this config
@@ -75,7 +83,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "no-reflect", "clear"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -117,6 +125,21 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
   };
 }
 
+function memorySettings(args: ReturnType<typeof parseArgs>): MemorySettings {
+  const n = (k: string, def: number) => {
+    const v = args.one(k);
+    if (v === undefined) return def;
+    const x = Number(v);
+    if (!Number.isInteger(x) || x < 0) throw new Error(`--${k} must be a whole number of 0 or more`);
+    return x;
+  };
+  return { agents: n("memories", 0), each: n("memories-each", DEFAULT_MEMORIES_EACH) };
+}
+
+async function memoryStore(args: ReturnType<typeof parseArgs>): Promise<MemoryStore> {
+  return new MemoryStore(args.one("memory-file") ?? DEFAULT_MEMORY_FILE).load();
+}
+
 const COLORS = { dim: "\x1b[2m", red: "\x1b[31m", cyan: "\x1b[36m", yellow: "\x1b[33m", reset: "\x1b[0m", bold: "\x1b[1m" };
 
 function printEvent(e: GameEvent, showPrivate: boolean) {
@@ -130,6 +153,10 @@ function printEvent(e: GameEvent, showPrivate: boolean) {
 async function cmdPlay(args: ReturnType<typeof parseArgs>) {
   const config = await loadConfig(args.one("config"));
   const o = overridesFrom(args);
+  const settings = memorySettings(args);
+  const reflect = !args.has("no-reflect");
+  const store = settings.agents > 0 || reflect ? await memoryStore(args) : undefined;
+  if (store && settings.agents > 0) o.memories = { pool: store.list(), settings };
   const { game, registry, seats } = buildGame(config, o);
   const quiet = args.has("quiet");
 
@@ -153,6 +180,20 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
     game.log.onEvent((e) => printEvent(e, showPrivate));
   }
   const result = await game.run();
+  if (!quiet && result.memoriesGiven) {
+    const given = Object.entries(result.memoriesGiven);
+    console.log(`${COLORS.dim}Memories handed out: ${given.map(([id, m]) => `${id} got ${m.length}`).join(", ")}${COLORS.reset}`);
+  }
+  if (reflect && store) {
+    result.reflections = await collectReflections(game, result, store);
+    if (!quiet && result.reflections.length) {
+      console.log(`\n${COLORS.bold}Lessons saved to ${store.path}${COLORS.reset}`);
+      for (const r of result.reflections) {
+        const p = result.players.find((x) => x.id === r.player)!;
+        console.log(`${COLORS.bold}${p.name} (${p.id}) ${p.role}${r.pickedAs === "winner" ? ", winners' pick" : ""}${COLORS.reset}: ${r.lesson ?? `${COLORS.red}no lesson (${r.error})`}${COLORS.reset}`);
+      }
+    }
+  }
 
   if (args.has("show-brains")) {
     console.log(`\n${COLORS.bold}Brains${COLORS.reset}`);
@@ -208,9 +249,12 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
   const { port, hostname, lan, publicUrl } = listenOptions(args);
   // Rooms people create later use the same models and rules, but pick their own table size and language.
   const { preset: _p, players: _n, roles: _r, language: _l, seed: _s, ...roomOverrides } = overrides;
+  // Every room on this server hands out and collects memories the same way.
+  const memory = { store: await memoryStore(args), settings: memorySettings(args), reflect: !args.has("no-reflect") };
   const server = new RoomServer({
     config,
     overrides: roomOverrides,
+    memory,
     open: args.has("open"),
     maxRooms: Number(args.one("max-rooms") ?? 50),
     outDir: args.one("out") ?? "games",
@@ -223,6 +267,7 @@ async function cmdServe(args: ReturnType<typeof parseArgs>) {
     humanSeats: Number(args.one("humans") ?? 1),
     turnSeconds,
     autoStart: args.has("auto-start"),
+    memory,
   });
   Bun.serve({ hostname, port, idleTimeout: 0, fetch: (req) => server.handle(req) });
   const base = (publicUrl ?? lan[0] ?? `http://localhost:${port}`).replace(/\/+$/, "");
@@ -240,7 +285,7 @@ async function cmdUi(args: ReturnType<typeof parseArgs>) {
   const { AppServer } = await import("./app.ts");
   const config = await loadConfig(args.one("config"));
   const { port, hostname, lan, publicUrl } = listenOptions(args);
-  const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", publicUrl, lanUrls: lan });
+  const app = new AppServer({ config, outDir: args.one("out") ?? "games", savePath: "werewolf.local.json", publicUrl, lanUrls: lan, memoryPath: args.one("memory-file") ?? DEFAULT_MEMORY_FILE });
   await app.load();
   Bun.serve({ hostname, port, idleTimeout: 0, fetch: (req) => app.handle(req) });
   console.log(`${COLORS.bold}Werewolf app: http://localhost:${port}/?admin=${app.adminKey}${COLORS.reset}`);
@@ -304,6 +349,20 @@ function cmdRoles() {
   for (const r of ROLE_NAMES) console.log(`${COLORS.bold}${r}${COLORS.reset} (${ROLES[r].team})  ${ROLES[r].summary}`);
 }
 
+async function cmdMemories(args: ReturnType<typeof parseArgs>) {
+  const store = await memoryStore(args);
+  if (args.has("clear")) return console.log(`Deleted ${await store.clear()} memories from ${store.path}.`);
+  const del = args.one("delete");
+  if (del) return console.log((await store.remove(del)) ? `Deleted memory ${del}.` : `No memory with id ${del}.`);
+  if (args.has("json")) return console.log(JSON.stringify(store.list(), null, 2));
+  if (!store.size) return console.log(`No memories yet in ${store.path}. They are written when a game with AI players ends.`);
+  for (const m of store.list()) {
+    console.log(`${COLORS.bold}${m.id}${COLORS.reset} ${COLORS.dim}${m.createdAt.slice(0, 16).replace("T", " ")} ${m.model}, ${m.role}, ${m.won ? "won" : "lost"}${m.pickedAs === "winner" ? ", winners' pick" : ""}${COLORS.reset}`);
+    console.log(`  ${m.lesson.replace(/\n/g, "\n  ")}`);
+  }
+  console.log(`\n${store.size} memories in ${store.path}.`);
+}
+
 function cmdLanguages() {
   for (const [code, name] of Object.entries(LANGUAGES)) {
     console.log(`${code.padEnd(6)} ${name}${hasModeratorTranslation(code) ? "" : `  ${COLORS.dim}(moderator in English)${COLORS.reset}`}`);
@@ -332,6 +391,8 @@ async function main() {
       return cmdRoles();
     case "languages":
       return cmdLanguages();
+    case "memories":
+      return cmdMemories(args);
     case "check": {
       // Validate a setup without playing.
       const config = await loadConfig(args.one("config"));
