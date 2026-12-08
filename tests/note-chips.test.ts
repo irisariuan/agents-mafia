@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Mentioned, MentionProvider } from "../ui/components/common.tsx";
+import { Chip, Mentioned, MentionProvider } from "../ui/components/common.tsx";
 
 const players = [
   { id: "P1", name: "Sage" },
@@ -47,5 +47,20 @@ describe("player chips in private notes (loose mentions)", () => {
 
   test("speeches keep the strict forms only", () => {
     expect(chips("P1 and 小明 and 3号", false)).toEqual([]);
+  });
+});
+
+describe("private chips", () => {
+  const render = (p: object, showRoles: boolean) =>
+    renderToStaticMarkup(createElement(MentionProvider, { value: { players: [p] as never, showRoles } }, createElement(Chip, { p: p as never, variant: "private" })));
+
+  test("a filled (known role) private chip opens with the lock tab; a villager's keeps the lock inline", () => {
+    const seer = render({ id: "P1", name: "Sage", role: "seer", team: "village" }, true);
+    expect(seer).toContain("chip-known");
+    expect(seer).toContain("chip-private");
+    expect(seer).toMatch(/<span class="chip-lock-tab"><svg[^>]*class="[^"]*chip-lock/);
+    const villager = render({ id: "P2", name: "Parker", role: "villager", team: "village" }, true);
+    expect(villager).not.toContain("chip-known");
+    expect(villager).toContain("chip-lock");
   });
 });

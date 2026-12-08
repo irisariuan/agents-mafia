@@ -494,7 +494,10 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       }}
     >
       {priv ? (
-        <Icon name="lock" className="chip-lock" />
+        // On a filled chip the lock sits in its own unfilled tab at the start (see .chip-lock-tab).
+        <span className="chip-lock-tab">
+          <Icon name="lock" className="chip-lock" />
+        </span>
       ) : null}
       <MarkWithCross id={p.id} role={markRole} dead={cause} />
       {you ? t("you") : p.name}
