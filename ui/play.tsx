@@ -1344,7 +1344,36 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         </div>
       </>
     );
+  } else if (r.kind === "white_wolf_explode") {
+    // Self-destruct taking one player, self-destruct alone, or wait.
+    body = (
+      <>
+        <p>{t("explodeTakeHint")}</p>
+        <div className={choices}>
+          {r.options.map((id: string) => (
+            <button key={id} disabled={busy} onClick={() => act({ destruct: true, target: id })}>
+              {playerName(state.view, id)}
+            </button>
+          ))}
+        </div>
+        <div className={choices}>
+          <button disabled={busy} onClick={() => act({ destruct: true, target: "none" })}>
+            {t("explodeAlone")}
+          </button>
+          <button disabled={busy} onClick={() => act({ destruct: false, target: "none" })}>
+            {t("noExplode")}
+          </button>
+        </div>
+      </>
+    );
   } else {
+    const noneLabel: Record<string, string> = {
+      sheriff_pass: "tearBadge",
+      wolf_kill: "noKill",
+      hunter_shoot: "shootNoOne",
+      wolf_king_shoot: "shootNoOne",
+      knight_duel: "noDuel",
+    };
     body = (
       <div className={choices}>
         {r.options.map((id: string) => (
@@ -1355,7 +1384,7 @@ function Turn({ state, setError, poll, notes, others }: Ctx & { notes: string; o
         ))}
         {r.allowNone ? (
           <button disabled={busy} onClick={() => act({ target: "none" })}>
-            {r.kind === "sheriff_pass" ? t("tearBadge") : r.kind === "wolf_kill" ? t("noKill") : t("none")}
+            {t(noneLabel[r.kind] ?? "none")}
           </button>
         ) : null}
       </div>

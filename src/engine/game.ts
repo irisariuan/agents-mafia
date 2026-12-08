@@ -1591,14 +1591,16 @@ export class Game {
             day: this.day,
             prompt:
               (when === "election"
-                ? "You are the White Wolf King. The campaign speeches are over. You may self-destruct now: you reveal yourself and die, and take one player with you. The election moves to tomorrow (or the badge is lost if it was already moved) and the day ends."
-                : "You are the White Wolf King. Before the vote you may self-destruct: you reveal yourself and die, and take one player with you. The day then ends with no vote.") +
-              " Choose a player to take, or none to wait.",
+                ? "You are the White Wolf King. The campaign speeches are over. You may self-destruct now: you reveal yourself and die, and you may take one player with you. The election moves to tomorrow (or the badge is lost if it was already moved) and the day ends."
+                : "You are the White Wolf King. Before the vote you may self-destruct: you reveal yourself and die, and you may take one player with you. The day then ends with no vote.") +
+              " Decide whether to self-destruct now. If you do, you may take one player with you, or take no one.",
             promptKey: when === "election" ? "prompt_white_wolf_election" : "prompt_white_wolf",
             options: others(p),
             allowNone: true,
           });
-          return { p, target: d.target ?? null, destruct: !!d.target };
+          // Older replies carry only a target: a target means self-destruct and take them.
+          const destruct = d.destruct ?? !!d.target;
+          return { p, target: destruct ? (d.target ?? null) : null, destruct };
         }
         const d = await this.ask(p.id, {
           kind: "wolf_self_destruct",
@@ -1637,7 +1639,7 @@ export class Game {
 
   /**
    * A wolf self-destructs: they reveal themself and die at once with no last words (a Wolf King
-   * can't shoot, a sheriff's badge is lost). A White Wolf King takes one player with them, who
+   * can't shoot, a sheriff's badge is lost). A White Wolf King may take one player with them, who
    * gets their death triggers as usual. The caller ends the day.
    */
   private async selfDestruct(p: PlayerState, target: PlayerId | null) {

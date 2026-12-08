@@ -234,7 +234,7 @@ export interface Decision {
   speech?: string;
   /** Chosen target, or null for none. */
   target?: PlayerId | null;
-  /** wolf_self_destruct: true to self-destruct now. */
+  /** wolf_self_destruct and white_wolf_explode: true to self-destruct now. */
   destruct?: boolean;
   /** sheriff_run: true to run for sheriff. */
   run?: boolean;
