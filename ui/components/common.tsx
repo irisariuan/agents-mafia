@@ -218,9 +218,10 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       <span className="chip-mark">
         <PlayerMark id={p.id} role={ctx.showRoles ? p.role : null} />
         {dead ? (
-          <span className="chip-x" aria-hidden="true">
-            ✕
-          </span>
+          <svg className="chip-x" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+            <path className="halo" d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
+            <path d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
+          </svg>
         ) : null}
       </span>
       {you ? t("you") : p.name}
