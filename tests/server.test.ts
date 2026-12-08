@@ -31,6 +31,11 @@ async function autoPlay(server: RoomServer, code: string, token: string, stop: (
       else if (r.kind === "witch_act") decision.action = "none";
       else if (r.kind === "raise_hand") decision.raise_hand = false;
       else if (r.kind === "interrupt") decision.interrupt = false;
+      else if (r.kind === "wolf_self_destruct") decision.destruct = false;
+      else if (r.kind === "sheriff_run") decision.run = false;
+      else if (r.kind === "sheriff_withdraw") decision.withdraw = false;
+      else if (r.kind === "sheriff_order") decision.direction = "clockwise";
+      else if (r.kind === "cupid_link") Object.assign(decision, { target: r.options[0], second_target: r.options[1] });
       else decision.target = r.options[0];
       await call(server, `/api/rooms/${code}/act`, { turnId: data.turn.id, decision }, { token });
     }

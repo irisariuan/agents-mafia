@@ -119,11 +119,13 @@ interface PlayerState extends PlayerInfo {
   idiotRevealed: boolean;
   /** A role the whole table has seen, e.g. a Knight who dueled or a White Wolf King who self-destructed. */
   shownRole?: RoleName;
+  /** Died last night, but the deaths are not announced yet (the sheriff election comes first). Looks alive to everyone. */
+  hiddenDeath?: boolean;
   agent: Agent;
 }
 
 /** How a player died. Poisoned and heartbroken shooters (Hunter, Wolf King) cannot shoot. */
-type DeathCause = "wolves" | "poison" | "vote" | "shot" | "duel" | "explode" | "heartbreak";
+type DeathCause = "wolves" | "poison" | "vote" | "shot" | "duel" | "explode" | "selfdestruct" | "heartbreak";
 interface Death {
   id: PlayerId;
   cause: DeathCause;
@@ -218,6 +220,10 @@ export class Game {
   private lastVotedOut: PlayerId | null = null;
   /** Who holds the sheriff's badge. */
   private sheriff: PlayerId | null = null;
+  /** The day the sheriff election is held (1, or 2 after a self-destruct postponed it); 0 once it is over. */
+  private electionDay = 1;
+  /** Last night's deaths, announced at dawn (after the sheriff election, if one is held that day). */
+  private pendingDawn: Death[] = [];
   /** Who reads the wolves' channel tonight: the whole team, or just the hunting wolves when a Hidden Wolf hunts. */
   private wolfVis: Visibility = WOLVES;
   private winner: Winner | null = null;
@@ -299,6 +305,13 @@ export class Game {
   private alive(): PlayerState[] {
     return this.players.filter((p) => p.alive);
   }
+  /** Alive as far as the table knows: really alive, or killed last night with the deaths not announced yet. */
+  private present(p: PlayerState): boolean {
+    return p.alive || !!p.hiddenDeath;
+  }
+  private inPlay(): PlayerState[] {
+    return this.players.filter((p) => this.present(p));
+  }
   private aliveWith(role: RoleName): PlayerState[] {
     return this.alive().filter((p) => p.role === role);
   }
@@ -333,13 +346,13 @@ export class Game {
       id: p.id,
       name: p.name,
       seat: p.seat,
-      alive: p.alive,
+      alive: this.present(p),
       canVote: p.canVote,
       revealed: this.publicRevealOf(p),
       ...(this.sheriff === p.id ? { sheriff: true } : {}),
     }));
     return {
-      me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive, style: me.style },
+      me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: this.present(me), style: me.style },
       teammates: this.teammatesOf(me),
       players,
       rules: { ...this.rules },
@@ -365,7 +378,7 @@ export class Game {
     else if (viewer === "public") ids = conv.channel === "day" && this.rules.showSayTokens ? [...conv.tokens.keys()] : [];
     else if (!inConv(viewer) && (conv.channel === "wolves" || !this.rules.showSayTokens)) ids = [];
     else ids = this.rules.showSayTokens ? [...conv.tokens.keys()] : [viewer];
-    ids = ids.filter((id) => id === viewer || this.get(id).alive);
+    ids = ids.filter((id) => id === viewer || this.present(this.get(id)));
     if (!ids.length) return null;
     return { channel: conv.channel, max: this.rules.sayTokens, left: Object.fromEntries(ids.map((id) => [id, conv.tokens.get(id) ?? 0])) };
   }
@@ -411,7 +424,7 @@ export class Game {
     if (this.phase === "end") return this.roleLabel(p.role);
     if (p.idiotRevealed) return this.roleLabel("idiot");
     if (p.shownRole) return this.roleLabel(p.shownRole);
-    if (p.alive) return undefined;
+    if (this.present(p)) return undefined;
     if (this.rules.deathReveal === "role") return this.roleLabel(p.role);
     if (this.rules.deathReveal === "team") return this.t(`team_${p.team}`);
     return undefined;
@@ -491,7 +504,7 @@ export class Game {
       thinking: decision.thinking,
       nativeThinking: decision.nativeThinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), ...(decision.run !== undefined ? { run: decision.run } : {}), ...(decision.withdraw !== undefined ? { withdraw: decision.withdraw } : {}), ...(decision.direction ? { direction: decision.direction } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
+      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), ...(decision.run !== undefined ? { run: decision.run } : {}), ...(decision.destruct !== undefined ? { destruct: decision.destruct } : {}), ...(decision.withdraw !== undefined ? { withdraw: decision.withdraw } : {}), ...(decision.direction ? { direction: decision.direction } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -513,6 +526,7 @@ export class Game {
     if (req.kind === "interrupt") {
       return typeof d.interrupt === "boolean" ? null : "missing interrupt";
     }
+    if (req.kind === "wolf_self_destruct") return typeof d.destruct === "boolean" ? null : "missing destruct";
     if (req.kind === "sheriff_run") return typeof d.run === "boolean" ? null : "missing run";
     if (req.kind === "sheriff_withdraw") return typeof d.withdraw === "boolean" ? null : "missing withdraw";
     if (req.kind === "sheriff_order") return d.direction === "clockwise" || d.direction === "counterclockwise" ? null : "missing direction";
@@ -550,6 +564,8 @@ export class Game {
         return { raiseHand: false };
       case "interrupt":
         return { interrupt: false };
+      case "wolf_self_destruct":
+        return { destruct: false };
       case "sheriff_run":
         return { run: false };
       case "sheriff_withdraw":
@@ -599,7 +615,6 @@ export class Game {
     while (!this.winner) {
       this.day += 1;
       await this.night();
-      if (this.checkWin()) break;
       await this.dayPhase();
       if (this.checkWin()) break;
       if (this.day >= this.rules.maxDays) {
@@ -810,9 +825,16 @@ export class Game {
       data: { wolfTarget, guarded: [...guarded], saved, poisoned: [...poisoned], deaths },
     });
 
-    // Dawn
-    this.phase = "dawn";
-    this.emit("phase", PUBLIC, this.t("day_breaks", { day: this.day }));
+    // Dawn comes in dayPhase: the deaths stay hidden until announced (after a sheriff election, if one is held).
+    for (const d of deaths) this.get(d.id).hiddenDeath = true;
+    this.pendingDawn = deaths;
+  }
+
+  /** Announce last night's deaths, then last words and death triggers (badge, shots). */
+  private async announceDawn() {
+    const deaths = this.pendingDawn;
+    this.pendingDawn = [];
+    for (const d of deaths) this.get(d.id).hiddenDeath = false;
     if (deaths.length === 0) {
       this.emit("death", PUBLIC, this.t("peaceful_night"), { data: { ids: [] } });
       return;
@@ -888,13 +910,13 @@ export class Game {
     this.revealDeaths(deaths.map((d) => d.id));
   }
 
-  /** Hunters and Wolf Kings shoot when they die, unless they were poisoned or died of heartbreak. */
+  /** Hunters and Wolf Kings shoot when they die, unless they were poisoned, died of heartbreak or self-destructed. */
   private async deathTriggers(deaths: Death[]) {
     await this.passBadge(deaths);
     for (const d of deaths) {
       if (this.checkWin()) return;
       const p = this.get(d.id);
-      if (SHOOTER_ROLES.includes(p.role) && d.cause !== "poison" && d.cause !== "heartbreak") await this.shoot(d.id);
+      if (SHOOTER_ROLES.includes(p.role) && d.cause !== "poison" && d.cause !== "heartbreak" && d.cause !== "selfdestruct") await this.shoot(d.id);
     }
   }
 
@@ -1007,7 +1029,7 @@ export class Game {
     const { order, channel, tokens, limited } = conv;
     const visibility = channel === "wolves" ? WOLVES : PUBLIC;
     for (let round = 0; round < this.rules.maxFollowUpRounds; round++) {
-      const eligible = order.filter((p) => p.alive && (!limited || (tokens.get(p.id) ?? 0) > 0));
+      const eligible = order.filter((p) => this.present(p) && (!limited || (tokens.get(p.id) ?? 0) > 0));
       if (!eligible.length) break;
       const answers = await Promise.all(
         eligible.map(async (p) => {
@@ -1047,7 +1069,7 @@ export class Game {
       this.emit("hands_raised", visibility, text, { data: { ids: hands, interrupters, channel, round: round + 1 } });
       if (!hands.length) break;
       for (const id of hands) {
-        if (!this.get(id).alive) continue;
+        if (!this.present(this.get(id))) continue;
         if (limited) tokens.set(id, (tokens.get(id) ?? 0) - (interrupters.includes(id) ? this.rules.interruptCost : 1));
         await this.say(conv, id, () => speak(id));
       }
@@ -1073,7 +1095,7 @@ export class Game {
     let last = id;
     for (;;) {
       if (this.checkWin()) return;
-      const eligible = conv.order.filter((p) => p.alive && p.id !== last && (conv.tokens.get(p.id) ?? 0) >= cost);
+      const eligible = conv.order.filter((p) => this.present(p) && p.id !== last && (conv.tokens.get(p.id) ?? 0) >= cost);
       if (!eligible.length) return;
       const lastName = this.label(last);
       const answers = await Promise.all(
@@ -1100,7 +1122,7 @@ export class Game {
         data: { ids, after: last, channel: conv.channel },
       });
       for (const x of ids) {
-        if (!this.get(x).alive) continue;
+        if (!this.present(this.get(x))) continue;
         conv.tokens.set(x, (conv.tokens.get(x) ?? 0) - cost);
         if (conv.channel === "wolves") {
           await this.wolfSpeech(x, "You interrupted in the wolves' private chat. Say it now. Only wolves see this.", "prompt_interrupt_speak_wolves", { interrupt: true });
@@ -1117,14 +1139,17 @@ export class Game {
   /**
    * Day 1 sheriff election. Everyone alive decides at once whether to run. Candidates give
    * campaign speeches (a conversation of their own, so say tokens, interrupts and long speeches
-   * work as usual), then each may withdraw. A White Wolf King may self-destruct after the
-   * speeches, which cancels the election and ends the day. Players who never ran vote among the
+   * work as usual), then wolves may self-destruct, then each candidate may withdraw. Players who never ran vote among the
    * candidates left; a tie means the tied candidates speak again and the same voters revote, and a
-   * second tie loses the badge. Returns true if the day ended during the election.
+   * second tie loses the badge. Held before last night's deaths are announced. A self-destruct
+   * after the speeches postpones it to the next day once; a second one loses the badge.
+   * Returns true if the day ended during the election.
    */
   private async sheriffElection(): Promise<boolean> {
-    this.emit("phase", PUBLIC, this.t("sheriff_begins"));
-    const living = this.alive();
+    const postponed = this.day > 1;
+    this.emit("phase", PUBLIC, this.t(postponed ? "sheriff_begins_again" : "sheriff_begins"));
+    // Last night's victims don't know yet that they died, so they take part like everyone else.
+    const living = this.inPlay();
     const answers = await Promise.all(
       living.map(async (p) => {
         const d = await this.ask(p.id, {
@@ -1141,33 +1166,43 @@ export class Game {
     this.emit("sheriff_candidates", PUBLIC, candidates.length ? this.t("sheriff_candidates", { names: candidates.map((p) => this.label(p.id)).join(", ") }) : this.t("sheriff_no_candidates"), {
       data: { ids: candidates.map((p) => p.id) },
     });
-    if (!candidates.length) return false;
-    const ranIds = new Set(candidates.map((p) => p.id));
-    if (candidates.length === living.length) {
-      // Nobody is left to vote.
-      this.emit("sheriff_result", PUBLIC, this.t("sheriff_none"), { data: { sheriff: null } });
+    const noSheriff = (key = "sheriff_none") => {
+      this.electionDay = 0;
+      this.emit("sheriff_result", PUBLIC, this.t(key), { data: { sheriff: null } });
+      return false;
+    };
+    if (!candidates.length) {
+      this.electionDay = 0;
       return false;
     }
+    const ranIds = new Set(candidates.map((p) => p.id));
+    if (candidates.length === living.length) return noSheriff(); // nobody is left to vote
 
     // Campaign speeches.
     const conv = this.conversation(candidates, "day");
     for (const c of candidates) {
-      if (!c.alive) continue;
+      if (!this.present(c)) continue;
       await this.say(conv, c.id, () =>
         this.daySpeech(c.id, "Give your campaign speech for sheriff. Everyone alive will hear you.", "prompt_sheriff_speech", { sheriff: true }),
       );
     }
     this.currentConv = null;
 
-    // A White Wolf King may self-destruct now: no sheriff, and the day ends.
-    if (await this.dayActions(["white_wolf_king"])) {
-      this.emit("sheriff_result", PUBLIC, this.t("sheriff_cancelled"), { data: { sheriff: null } });
+    // Wolves may self-destruct now. The first time, the election moves to the next day; the second time, the badge is lost.
+    if ((await this.dayActions("election")) === "selfdestruct") {
+      if (postponed) {
+        this.electionDay = 0;
+        this.emit("sheriff_result", PUBLIC, this.t("sheriff_lost_explode"), { data: { sheriff: null } });
+      } else {
+        this.electionDay = this.day + 1;
+        this.emit("sheriff_result", PUBLIC, this.t("sheriff_postponed"), { data: { sheriff: null, postponed: true } });
+      }
       return true;
     }
     if (this.checkWin()) return true;
 
     // Withdrawals.
-    candidates = candidates.filter((c) => c.alive);
+    candidates = candidates.filter((c) => this.present(c));
     if (candidates.length > 1) {
       const stays = await Promise.all(
         candidates.map(async (c) => {
@@ -1185,17 +1220,15 @@ export class Game {
       }
       candidates = stays.filter((x) => !x.withdraw).map((x) => x.c);
     }
-    if (!candidates.length) {
-      this.emit("sheriff_result", PUBLIC, this.t("sheriff_none"), { data: { sheriff: null } });
-      return false;
-    }
+    if (!candidates.length) return noSheriff();
+    this.electionDay = 0;
     if (candidates.length === 1) {
       this.setSheriff(candidates[0]!.id);
       this.emit("sheriff_result", PUBLIC, this.t("sheriff_unopposed", { name: this.label(candidates[0]!.id) }), { data: { sheriff: candidates[0]!.id } });
       return false;
     }
 
-    const voters = this.alive().filter((p) => !ranIds.has(p.id) && p.canVote);
+    const voters = this.inPlay().filter((p) => !ranIds.has(p.id) && p.canVote);
     let ids = candidates.map((c) => c.id);
     let tied = await this.sheriffVote(voters, ids);
     if (tied.length > 1) {
@@ -1206,10 +1239,7 @@ export class Game {
       ids = tied;
       tied = await this.sheriffVote(voters, ids);
     }
-    if (tied.length !== 1) {
-      this.emit("sheriff_result", PUBLIC, this.t("sheriff_none"), { data: { sheriff: null } });
-      return false;
-    }
+    if (tied.length !== 1) return noSheriff();
     this.setSheriff(tied[0]!);
     this.emit("sheriff_result", PUBLIC, this.t("sheriff_elected", { name: this.label(tied[0]!) }), { data: { sheriff: tied[0] } });
     return false;
@@ -1287,7 +1317,7 @@ export class Game {
     const d = deaths.find((x) => x.id === this.sheriff);
     if (!d) return;
     const from = d.id;
-    if (d.cause === "explode" || !this.alive().length) {
+    if (d.cause === "selfdestruct" || !this.alive().length) {
       this.setSheriff(null);
       this.emit("badge", PUBLIC, this.t("badge_lost", { name: this.label(from) }), { actor: from, data: { from, to: null } });
       return;
@@ -1309,11 +1339,15 @@ export class Game {
   }
 
   private async dayPhase() {
+    this.phase = "dawn";
+    this.emit("phase", PUBLIC, this.t("day_breaks", { day: this.day }));
+    // The sheriff election comes before last night's deaths are announced, so the night's victims
+    // can still run and vote. A self-destruct during it ends the day after the announcement.
+    let ended = false;
+    if (this.rules.sheriff && this.electionDay === this.day && !this.checkWin()) ended = await this.sheriffElection();
+    await this.announceDawn();
+    if (ended || this.checkWin()) return;
     this.phase = "day";
-    if (this.rules.sheriff && this.day === 1) {
-      if (await this.sheriffElection()) return;
-      if (this.checkWin()) return;
-    }
     // Speaking order: the sheriff's choice, or a random living seat going clockwise.
     const order = await this.speakingOrder();
     const conv = this.conversation(order, "day");
@@ -1339,7 +1373,7 @@ export class Game {
     this.currentConv = null;
 
     // Knights may duel and White Wolf Kings may self-destruct before the vote. Either can end the day.
-    if (await this.dayActions()) return;
+    if (await this.dayActions("day")) return;
     if (this.checkWin()) return;
 
     this.phase = "vote";
@@ -1392,74 +1426,107 @@ export class Game {
   }
 
   /**
-   * After the discussion, each living Knight with an unused duel and each living White Wolf King
-   * is asked (all at once) whether to act. Actions resolve in seat order. Returns true if the
-   * day ends now with no vote: a Knight's duel found a wolf, or a White Wolf King self-destructed.
+   * Daytime actions, asked of everyone who can take one (all at once) and resolved in seat order.
+   * "day" (after the discussion, before the vote): Knights with an unused duel, White Wolf Kings
+   * (self-destruct taking a player) and any other wolf except the Hidden Wolf (self-destruct alone).
+   * "election" (after the campaign speeches): the self-destructs only.
+   * Returns "selfdestruct" or "duel" if the day ends now with no vote, otherwise null.
    */
-  private async dayActions(roles: RoleName[] = ["knight", "white_wolf_king"]): Promise<boolean> {
+  private async dayActions(when: "day" | "election"): Promise<"selfdestruct" | "duel" | null> {
+    const canDestruct = (p: PlayerState) => this.rules.selfDestruct && p.team === "wolves" && p.role !== "hidden_wolf" && p.role !== "white_wolf_king";
     const actors = this.alive().filter(
-      (p) => roles.includes(p.role) && ((p.role === "knight" && !this.knightUsed[p.id]) || p.role === "white_wolf_king"),
+      (p) => p.role === "white_wolf_king" || canDestruct(p) || (when === "day" && p.role === "knight" && !this.knightUsed[p.id]),
     );
-    if (!actors.length) return false;
+    if (!actors.length) return null;
+    const others = (p: PlayerState) => this.inPlay().filter((x) => x.id !== p.id).map((x) => x.id);
     const answers = await Promise.all(
       actors.map(async (p) => {
-        const others = this.alive().filter((x) => x.id !== p.id).map((x) => x.id);
-        const d =
-          p.role === "knight"
-            ? await this.ask(p.id, {
-                kind: "knight_duel",
-                day: this.day,
-                prompt:
-                  "You are the Knight. Before the vote you may reveal yourself and duel one player. If they are a wolf, they die and the day ends with no vote. If not, you die. You can duel only once per game. Choose a player, or none to wait.",
-                promptKey: "prompt_knight",
-                options: others,
-                allowNone: true,
-              })
-            : await this.ask(p.id, {
-                kind: "white_wolf_explode",
-                day: this.day,
-                prompt:
-                  "You are the White Wolf King. Before the vote you may self-destruct: you reveal yourself and die, and take one player with you. The day then ends with no vote. Choose a player to take, or none to wait.",
-                promptKey: "prompt_white_wolf",
-                options: others,
-                allowNone: true,
-              });
-        return { p, target: d.target ?? null };
+        if (p.role === "knight") {
+          const d = await this.ask(p.id, {
+            kind: "knight_duel",
+            day: this.day,
+            prompt:
+              "You are the Knight. Before the vote you may reveal yourself and duel one player. If they are a wolf, they die and the day ends with no vote. If not, you die. You can duel only once per game. Choose a player, or none to wait.",
+            promptKey: "prompt_knight",
+            options: others(p),
+            allowNone: true,
+          });
+          return { p, target: d.target ?? null, destruct: false };
+        }
+        if (p.role === "white_wolf_king") {
+          const d = await this.ask(p.id, {
+            kind: "white_wolf_explode",
+            day: this.day,
+            prompt:
+              (when === "election"
+                ? "You are the White Wolf King. The campaign speeches are over. You may self-destruct now: you reveal yourself and die, and take one player with you. The election moves to tomorrow (or the badge is lost if it was already moved) and the day ends."
+                : "You are the White Wolf King. Before the vote you may self-destruct: you reveal yourself and die, and take one player with you. The day then ends with no vote.") +
+              " Choose a player to take, or none to wait.",
+            promptKey: when === "election" ? "prompt_white_wolf_election" : "prompt_white_wolf",
+            options: others(p),
+            allowNone: true,
+          });
+          return { p, target: d.target ?? null, destruct: !!d.target };
+        }
+        const d = await this.ask(p.id, {
+          kind: "wolf_self_destruct",
+          day: this.day,
+          prompt:
+            when === "election"
+              ? "You are a wolf. The campaign speeches are over. You may self-destruct now: you reveal yourself as a wolf and die at once, with no last words. The election moves to tomorrow (or the badge is lost if it was already moved) and the day ends. Do you self-destruct?"
+              : "You are a wolf. Before the vote you may self-destruct: you reveal yourself as a wolf and die at once, with no last words, and the day ends with no vote. Do you self-destruct?",
+          promptKey: when === "election" ? "prompt_self_destruct_election" : "prompt_self_destruct",
+        });
+        return { p, target: null, destruct: d.destruct === true };
       }),
     );
-    for (const { p, target } of answers) {
-      if (!target || !p.alive || !this.get(target).alive) continue;
-      if (p.role === "knight") {
-        this.knightUsed[p.id] = true;
-        p.shownRole = "knight";
-        const wolf = this.get(target).team === "wolves";
-        const deaths = this.markDead([{ id: wolf ? target : p.id, cause: "duel" }]);
-        this.emit("knight_duel", PUBLIC, this.t(wolf ? "knight_duel_wolf" : "knight_duel_good", { knight: this.label(p.id), target: this.label(target) }), {
-          actor: p.id,
-          data: { target, wolf, dead: wolf ? target : p.id },
-        });
-        this.announceDayDeaths(deaths);
-        if (this.checkWin()) return true;
-        await this.deathTriggers(deaths);
-        if (this.checkWin()) return true;
-        if (wolf) return true;
-      } else {
-        p.shownRole = "white_wolf_king";
-        const deaths = this.markDead([
-          { id: p.id, cause: "explode" },
-          { id: target, cause: "explode" },
-        ]);
-        this.emit("white_wolf_explode", PUBLIC, this.t("white_wolf_explode", { name: this.label(p.id), target: this.label(target) }), {
-          actor: p.id,
-          data: { target, dead: [p.id, target] },
-        });
-        this.announceDayDeaths(deaths);
-        if (this.checkWin()) return true;
-        await this.deathTriggers(deaths);
-        return true;
+    for (const { p, target, destruct } of answers) {
+      if (!p.alive) continue;
+      if (destruct) {
+        await this.selfDestruct(p, target);
+        return "selfdestruct";
       }
+      if (p.role !== "knight" || !target || !this.get(target).alive) continue;
+      this.knightUsed[p.id] = true;
+      p.shownRole = "knight";
+      const wolf = this.get(target).team === "wolves";
+      const deaths = this.markDead([{ id: wolf ? target : p.id, cause: "duel" }]);
+      this.emit("knight_duel", PUBLIC, this.t(wolf ? "knight_duel_wolf" : "knight_duel_good", { knight: this.label(p.id), target: this.label(target) }), {
+        actor: p.id,
+        data: { target, wolf, dead: wolf ? target : p.id },
+      });
+      this.announceDayDeaths(deaths);
+      if (this.checkWin()) return "duel";
+      await this.deathTriggers(deaths);
+      if (this.checkWin() || wolf) return "duel";
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * A wolf self-destructs: they reveal themself and die at once with no last words (a Wolf King
+   * can't shoot, a sheriff's badge is lost). A White Wolf King takes one player with them, who
+   * gets their death triggers as usual. The caller ends the day.
+   */
+  private async selfDestruct(p: PlayerState, target: PlayerId | null) {
+    p.shownRole = p.role;
+    const list: Death[] = [{ id: p.id, cause: "selfdestruct" }];
+    if (target) list.push({ id: target, cause: "explode" });
+    const deaths = this.markDead(list);
+    if (target) {
+      this.emit("white_wolf_explode", PUBLIC, this.t("white_wolf_explode", { name: this.label(p.id), target: this.label(target) }), {
+        actor: p.id,
+        data: { target, dead: [p.id, target] },
+      });
+    } else {
+      this.emit("self_destruct", PUBLIC, this.t("self_destruct", { name: this.label(p.id), role: this.roleLabel(p.role) }), {
+        actor: p.id,
+        data: { dead: p.id, role: p.role },
+      });
+    }
+    this.announceDayDeaths(deaths);
+    if (this.checkWin()) return;
+    await this.deathTriggers(deaths);
   }
 
   /** Simultaneous vote. Returns the players with the most votes (empty if nobody voted). */

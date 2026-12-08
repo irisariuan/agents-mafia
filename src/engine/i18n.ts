@@ -516,6 +516,38 @@ Object.assign(ko, {
   badge_lost: "{name}님의 보안관 배지가 사라졌습니다.",
 });
 
+// Self-destruct and the postponed election.
+Object.assign(en, {
+  self_destruct: "{name} reveals as a {role} and self-destructs. The day ends.",
+  sheriff_begins_again: "The postponed sheriff election. Everyone decides whether to run.",
+  sheriff_postponed: "The sheriff election moves to tomorrow.",
+  sheriff_lost_explode: "Another self-destruct during the election: the sheriff's badge is lost.",
+});
+Object.assign(zh, {
+  self_destruct: "{name} 翻牌{role}，自爆。白天立即结束。",
+  sheriff_begins_again: "顺延的警长竞选开始，请决定是否上警。",
+  sheriff_postponed: "警长竞选顺延到明天。",
+  sheriff_lost_explode: "竞选中再次有人自爆，警徽流失。",
+});
+Object.assign(zhTW, {
+  self_destruct: "{name} 翻牌{role}，自爆。白天立即結束。",
+  sheriff_begins_again: "順延的警長競選開始，請決定是否上警。",
+  sheriff_postponed: "警長競選順延到明天。",
+  sheriff_lost_explode: "競選中再次有人自爆，警徽流失。",
+});
+Object.assign(ja, {
+  self_destruct: "{name} は{role}だと明かして自爆しました。昼は終わります。",
+  sheriff_begins_again: "延期された保安官選挙です。立候補するかどうかを決めてください。",
+  sheriff_postponed: "保安官選挙は明日に延期されます。",
+  sheriff_lost_explode: "選挙中にまた自爆がありました。保安官バッジは失われます。",
+});
+Object.assign(ko, {
+  self_destruct: "{name}님이 {role}임을 밝히고 자폭했습니다. 낮이 끝납니다.",
+  sheriff_begins_again: "연기된 보안관 선거입니다. 출마할지 정하세요.",
+  sheriff_postponed: "보안관 선거가 내일로 연기됩니다.",
+  sheriff_lost_explode: "선거 중 또 자폭이 일어나 보안관 배지가 사라졌습니다.",
+});
+
 const TABLES: Record<string, Table> = { en, zh, "zh-CN": zh, "zh-TW": zhTW, ja, ko };
 
 /** Maps a language code or alias (zh-Hant, ja-JP, ko-KR, ...) to a translated table's code, if any. */

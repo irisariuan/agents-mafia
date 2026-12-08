@@ -49,9 +49,9 @@ describe("sheriff election", () => {
     // Campaign speeches only from candidates, before the day discussion.
     const campaign = r.events.filter((e) => e.type === "speech" && e.data?.sheriff);
     expect(campaign.map((e) => e.actor)).toEqual(["P3", "P4"]);
-    // Only players who never ran vote.
+    // Only players who never ran vote, including P8, killed last night but not announced yet.
     const voters = r.events.filter((e) => e.type === "sheriff_vote" && e.actor).map((e) => e.actor).sort();
-    expect(voters).toEqual(["P1", "P2", "P5", "P6", "P7"]);
+    expect(voters).toEqual(["P1", "P2", "P5", "P6", "P7", "P8"]);
     expect(ofType(r, "sheriff_result")[0]!.data).toEqual({ sheriff: "P3" });
     expect(r.sheriff).toBe("P3");
     const view = game.viewFor("P5");
@@ -141,7 +141,7 @@ describe("sheriff election", () => {
     expect(r2.sheriff).toBeUndefined();
   });
 
-  test("a White Wolf King can self-destruct during the election: no sheriff, and the day ends", async () => {
+  test("a White Wolf King can self-destruct during the election: it moves to day 2, and the day ends", async () => {
     const wwk: RoleName[] = ["white_wolf_king", "werewolf", "seer", "villager", "villager", "villager", "villager", "villager"];
     const fns = Object.fromEntries(wwk.map((_, i) => [i + 1, moves({ ...kill8, sheriff_run: { run: i === 2 || i === 3 } })]));
     fns[1] = moves({ ...kill8, white_wolf_explode: { target: "P3" } });
@@ -149,8 +149,9 @@ describe("sheriff election", () => {
     const r = await game.run();
     const ex = ofType(r, "white_wolf_explode")[0]!;
     expect(ex.day).toBe(1);
-    expect(ofType(r, "sheriff_result")[0]!.data).toEqual({ sheriff: null });
+    expect(ofType(r, "sheriff_result")[0]!.data).toEqual({ sheriff: null, postponed: true });
     expect(r.events.some((e) => e.day === 1 && e.type === "vote_cast")).toBe(false);
+    expect(r.events.some((e) => e.day === 2 && e.type === "sheriff_candidates")).toBe(true);
     expect(r.events.some((e) => e.day === 1 && e.type === "speech" && !e.data?.sheriff)).toBe(false);
   });
 
@@ -188,4 +189,88 @@ describe("sheriff election", () => {
     }
     expect(elected).toBeGreaterThan(0);
   }, 60_000);
+
+  test("the election comes before last night's deaths are announced; the victims can run, and a dead sheriff passes the badge at dawn", async () => {
+    // P8 is killed on night 1, runs unopposed and wins, then the deaths are announced and P8 passes the badge.
+    const fns = table({}, { 8: { sheriff_run: { run: true }, sheriff_pass: { target: "P6" } } });
+    const { game, agents } = setup(deal, fns);
+    const r = await game.run();
+    const elected = ofType(r, "sheriff_result")[0]!;
+    const dawn = r.events.find((e) => e.type === "death" && e.day === 1)!;
+    expect(elected.data).toEqual({ sheriff: "P8" });
+    expect(elected.seq).toBeLessThan(dawn.seq);
+    expect(dawn.data!.ids).toEqual(["P8"]);
+    expect(ofType(r, "badge")[0]!.data).toEqual({ from: "P8", to: "P6" });
+    // While the election ran, everyone (P8 too) saw P8 alive.
+    const during = agents[6]!.views.find((x) => x.req.kind === "sheriff_run")!;
+    expect(during.view.players.find((p) => p.id === "P8")!.alive).toBe(true);
+    expect(agents[7]!.views.find((x) => x.req.kind === "sheriff_run")!.view.me.alive).toBe(true);
+    expect(game.viewFor("P6").players.find((p) => p.id === "P6")!.sheriff).toBe(true);
+  });
+
+  test("a second self-destruct during the postponed election loses the badge", async () => {
+    const wolves: RoleName[] = ["werewolf", "werewolf", "werewolf", "seer", "villager", "villager", "villager", "villager", "villager", "villager"];
+    const k = { wolf_kill: (_v: PlayerView, req: DecisionRequest) => ({ target: req.options!.at(-1)! }) };
+    const fns = Object.fromEntries(wolves.map((_, i) => [i + 1, moves({ ...k, sheriff_run: { run: i === 3 || i === 4 } })]));
+    fns[1] = moves({ ...k, wolf_self_destruct: (_v, req) => ({ destruct: req.day === 1 && req.promptKey === "prompt_self_destruct_election" }) });
+    fns[2] = moves({ ...k, wolf_self_destruct: (_v, req) => ({ destruct: req.day === 2 && req.promptKey === "prompt_self_destruct_election" }) });
+    const r = await setup(wolves, fns, { maxDays: 3 }).game.run();
+    const results = ofType(r, "sheriff_result").map((e) => [e.day, e.data]);
+    expect(results).toEqual([
+      [1, { sheriff: null, postponed: true }],
+      [2, { sheriff: null }],
+    ]);
+    expect(r.events.find((e) => e.type === "sheriff_result" && e.day === 2)!.text).toContain("badge is lost");
+    expect(r.events.some((e) => e.day === 3 && e.type === "sheriff_candidates")).toBe(false);
+  });
+});
+
+describe("wolf self-destruct", () => {
+  test("a wolf self-destructs after the discussion: dies at once, no last words, no vote, night follows", async () => {
+    const fns = table({}, { 2: { wolf_self_destruct: { destruct: true } } });
+    const { game } = setup(deal, fns, { sheriff: false, maxDays: 2 });
+    const r = await game.run();
+    const sd = ofType(r, "self_destruct")[0]!;
+    expect(sd.day).toBe(1);
+    expect(sd.data).toEqual({ dead: "P2", role: "werewolf" });
+    expect(r.players.find((p) => p.id === "P2")!.alive).toBe(false);
+    expect(r.events.some((e) => e.type === "last_words" && e.actor === "P2")).toBe(false);
+    expect(r.events.some((e) => e.day === 1 && e.type === "vote_cast")).toBe(false);
+    expect(r.events.some((e) => e.type === "phase" && e.day === 2)).toBe(true);
+    expect(game.viewFor("P5").players.find((p) => p.id === "P2")!.revealed).toBe("Werewolf");
+  });
+
+  test("a Wolf King who self-destructs can't shoot; a sheriff who self-destructs loses the badge", async () => {
+    const wk: RoleName[] = ["wolf_king", "werewolf", "seer", "villager", "villager", "villager", "villager", "villager"];
+    const fns = Object.fromEntries(wk.map((_, i) => [i + 1, moves({ ...kill8 })]));
+    fns[1] = moves({ ...kill8, sheriff_run: { run: true }, wolf_self_destruct: (_v, req) => ({ destruct: req.promptKey === "prompt_self_destruct" }), wolf_king_shoot: { target: "P3" } });
+    const r = await setup(wk, fns).game.run();
+    expect(ofType(r, "sheriff_result")[0]!.data).toEqual({ sheriff: "P1" });
+    expect(ofType(r, "self_destruct")[0]!.actor).toBe("P1");
+    expect(ofType(r, "hunter_shot")).toEqual([]);
+    expect(ofType(r, "badge")[0]!.data).toEqual({ from: "P1", to: null });
+  });
+
+  test("the Hidden Wolf can't self-destruct, and the rule can be turned off", async () => {
+    const hw: RoleName[] = ["werewolf", "hidden_wolf", "seer", "villager", "villager", "villager", "villager", "villager"];
+    const { agents } = setup(hw, {}, { sheriff: false });
+    const g = new Game({ roles: { werewolf: 1, hidden_wolf: 1, seer: 1, villager: 5 }, agents, deal: hw, seed: 1, rules: { maxDays: 1, winCondition: "parity" } });
+    await g.run();
+    expect(agents[0]!.views.some((x) => x.req.kind === "wolf_self_destruct")).toBe(true);
+    expect(agents[1]!.views.some((x) => x.req.kind === "wolf_self_destruct")).toBe(false);
+    const off = setup(deal, {}, { sheriff: false, selfDestruct: false });
+    await off.game.run();
+    expect(off.agents.some((a) => a.views.some((x) => x.req.kind === "wolf_self_destruct"))).toBe(false);
+  });
+
+  test("strings and replies", () => {
+    expect(toDecision({ destruct: "yes" }, { kind: "wolf_self_destruct", day: 1, prompt: "" }).destruct).toBe(true);
+    expect(rulesText({ ...DEFAULT_RULES, sheriff: true }, { werewolf: 1 })).toContain("moves the election to the next day");
+    for (const lang of ["en", "zh", "zh-TW", "ja", "ko"]) {
+      for (const k of ["self_destruct", "sheriff_postponed", "sheriff_lost_explode", "sheriff_begins_again"]) {
+        expect(translator(lang)(k, { name: "A", role: "R" })).not.toMatch(/\{\w+\}|^sheriff_|^self_/);
+      }
+      for (const k of ["rule_selfDestruct", "kind_wolf_self_destruct", "selfDestruct", "prompt_self_destruct_election", "prompt_white_wolf_election"]) expect(UI[lang]![k]).toBeTruthy();
+    }
+  });
 });
