@@ -25,7 +25,7 @@ export class ScriptedAgent implements Agent {
       case "speak":
         if (view.me.role === "seer" && checks.length) {
           const last = checks[checks.length - 1]!;
-          return { decision: { speech: `I am the Seer. ${last.target} is ${last.wolf ? "a wolf" : "good"}.`, thinking: "Share my check." } };
+          return { decision: { speech: `I am the [[seer]]. @${last.target} is ${last.wolf ? "a [[wolf_check]]" : "[[good_check]]"}.`, thinking: "Share my check." } };
         }
         return { decision: { speech: `I am ${view.me.name}. I have nothing certain yet.`, thinking: "Stay quiet." } };
       case "raise_hand":

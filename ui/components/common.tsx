@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { GameEvent } from "../../src/engine/types.ts";
+import { GLOSSARY, GLOSSARY_BY_ID } from "../../src/engine/glossary.ts";
 import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
 import { prefersReducedMotion, useSmoothText } from "../lib/smooth.ts";
@@ -430,20 +431,94 @@ function ChipTip({ at, lang, hint, children }: { at: DOMRect; lang: string; hint
 const reEsc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Text with player mentions turned into chips. Mentions are @P3 (what players write) and "Alex (P3)"
- * (how the moderator names players).
+ * A glossary term, written [[id]] in game text: an icon and the term's name in the interface
+ * language, underlined. Its description shows in a tooltip on hover, keyboard focus or a tap, and is
+ * always the element's accessible description. Escape closes it.
+ */
+export function Term({ id }: { id: string }) {
+  useLang();
+  const tipId = useId();
+  const [open, setOpen] = useState(false);
+  const g = GLOSSARY_BY_ID.get(id);
+  if (!g) return <>{id}</>;
+  const name = t("term_" + id);
+  return (
+    <span
+      className="term"
+      tabIndex={0}
+      aria-describedby={tipId}
+      data-term={id}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      onClick={() => setOpen((x) => !x)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
+      <span className="term-icon" aria-hidden="true">
+        {g.icon}
+      </span>
+      {name}
+      <span role="tooltip" id={tipId} className="term-tip" hidden={!open}>
+        <b aria-hidden="true">
+          {g.icon} {name}
+        </b>
+        {t("termdesc_" + id)}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * A select that adds a glossary term ([[id]]) to a speech. Everyone sees it as the term in their own
+ * language, with its description. Resets after each pick, so it can add the same term again.
+ */
+export function TermPicker({ id, onPick }: { id: string; onPick: (token: string) => void }) {
+  useLang();
+  return (
+    <div className="field-inline">
+      <label htmlFor={id}>{t("insertTerm")}</label>
+      <select
+        id={id}
+        value=""
+        onChange={(e) => {
+          if (e.target.value) onPick(`[[${e.target.value}]]`);
+        }}
+      >
+        <option value="">—</option>
+        {GLOSSARY.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.icon} {t("term_" + g.id)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/**
+ * Text with player mentions turned into chips and glossary terms into Terms. Mentions are @P3 (what
+ * players write) and "Alex (P3)" (how the moderator names players); terms are [[id]].
  */
 export function Mentioned({ text }: { text: string | null | undefined }) {
   const { players } = useContext(MentionContext);
   const s = String(text ?? "");
-  if (!players.length || !s) return <>{s}</>;
+  if (!s || (!players.length && !s.includes("[["))) return <>{s}</>;
   const byId = new Map(players.map((p) => [p.id.toUpperCase(), p]));
   const labels = players.map((p) => `${reEsc(p.name)} \\(${reEsc(p.id)}\\)`).sort((a, b) => b.length - a.length);
-  const re = new RegExp(`(${labels.join("|")})|@(P\\d+)(?!\\d)`, "gi");
+  const re = new RegExp(`${labels.length ? `(${labels.join("|")})|` : "()"}@(P\\d+)(?!\\d)|\\[\\[([a-z_]+)\\]\\]`, "gi");
   const out: ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
+    if (m[3]) {
+      if (!GLOSSARY_BY_ID.has(m[3])) continue;
+      out.push(s.slice(last, m.index), <Term key={m.index} id={m[3]} />);
+      last = m.index + m[0].length;
+      continue;
+    }
     let p: Player | undefined;
     if (m[2]) p = byId.get(m[2].toUpperCase());
     else {
