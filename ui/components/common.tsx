@@ -335,6 +335,9 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
   const pointer = useRef("");
   const k = ctx.showRoles ? undefined : ctx.knows?.get(p.id);
   const shownRole = ctx.showRoles ? p.role : k?.role;
+  const markRole = shownRole ?? (k?.team === "wolves" ? "werewolf" : null);
+  /** The chip shows a role icon (not a villager's seat icon): it is filled with its seat color. */
+  const roleChip = !!(markRole && ROLE_ICONS[markRole]);
   const wolfTint = ctx.showRoles ? p.team === "wolves" : k?.team === "wolves" || k?.check === "bad" || (!!k?.role && WOLF_ROLES.has(k.role));
   const active = !!ctx.activeId && ctx.activeId === p.id;
   const asOf = useContext(DeadAsOf);
@@ -369,7 +372,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
     <button
       ref={ref}
       type="button"
-      className={`chip${wolfTint ? " wolf" : ""}${priv ? " chip-private" : ""}${title ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
+      className={`chip${roleChip ? " chip-known" : ""}${wolfTint ? " wolf" : ""}${priv ? " chip-private" : ""}${title ? " chip-title" : ""}${dead ? " chip-dead" : ""}`}
       style={pcStyle(p.id)}
       data-open={tapped || active || undefined}
       data-grow={grown || active || undefined}
@@ -408,7 +411,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       {priv ? (
         <Icon name="lock" className="chip-lock" />
       ) : null}
-      <MarkWithCross id={p.id} role={shownRole ?? (k?.team === "wolves" ? "werewolf" : null)} dead={dead} />
+      <MarkWithCross id={p.id} role={markRole} dead={dead} />
       {you ? t("you") : p.name}
       {k ? <KnownMarks k={k} /> : null}
       <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={ctx.exSheriffs} />
