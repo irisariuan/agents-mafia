@@ -1,5 +1,6 @@
 import { DEFAULT_RULES, languageName, totalPlayers, validateSetup } from "./config.ts";
 import { translator } from "./i18n.ts";
+import { normalizeMentions } from "./mentions.ts";
 import { EventLog, MODERATOR, PUBLIC, WOLVES, only } from "./log.ts";
 import { ROLES, ROLE_NAMES } from "./roles.ts";
 import { Rng } from "./rng.ts";
@@ -362,9 +363,13 @@ export class Game {
       decision = { ...this.defaultDecision(req), thinking: decision.thinking, nativeThinking: decision.nativeThinking, notes: decision.notes };
       fallback = true;
     }
+    // Mentions become @P3 everywhere, so every view can show them as name chips.
+    const roster = this.players.map((x) => ({ id: x.id, name: x.name }));
     if (decision.speech !== undefined) {
-      decision.speech = String(decision.speech).slice(0, this.speechLimit(req, decision.longSpeech === true)).trim();
+      decision.speech = normalizeMentions(String(decision.speech), roster).slice(0, this.speechLimit(req, decision.longSpeech === true)).trim();
     }
+    if (typeof decision.thinking === "string") decision.thinking = normalizeMentions(decision.thinking, roster);
+    if (typeof decision.notes === "string") decision.notes = normalizeMentions(decision.notes, roster);
     const brain = this.brains[id]!;
     if (typeof decision.notes === "string" && decision.notes.trim()) brain.notebook = decision.notes.slice(0, 4000);
     brain.entries.push({

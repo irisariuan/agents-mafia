@@ -78,6 +78,20 @@ function actionName(a) {
   return a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a;
 }
 
+// Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
+function mctx() { return { players: result ? result.players : [], showRoles: seeAs === "all", chipHint: "chipBrain" }; }
+document.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-player]");
+  if (!chip || !result) return;
+  const p = result.players.find((x) => x.id === chip.dataset.player);
+  if (!p) return;
+  brainOf = p.id;
+  render();
+  const brain = document.getElementById("brain");
+  if (brain) { brain.scrollTop = 0; brain.focus(); }
+  announce(t("showingBrain", { name: `${p.name} (${p.id})` }));
+});
+
 function playerLabel(id) {
   if (id === null || id === undefined) return t("none");
   const p = result && result.players.find((x) => x.id === id);
@@ -106,7 +120,7 @@ const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "t
 function entryHtml(b, gl) {
   const o = b.output || {};
   const rows = [];
-  if (o.speech) rows.push([t("outSpeech"), `<span${gl}>“${esc(o.speech)}”</span>`]);
+  if (o.speech) rows.push([t("outSpeech"), `<span${gl}>“${mentionHtml(o.speech, mctx())}”</span>`]);
   if (o.action) rows.push([t("outAction"), esc(actionName(o.action))]);
   if (o.target !== undefined && (o.action === undefined || o.action === "poison")) rows.push([t("outTarget"), esc(playerLabel(o.target))]);
   if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), esc(t(o.raiseHand ? "yes" : "no"))]);
@@ -123,18 +137,18 @@ function entryHtml(b, gl) {
       ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}<span class="muted">${meta}</span></h3>
     ${b.error ? `<p class="error">${esc(t("errorLabel", { error: b.error }))}</p>` : ""}
     ${rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}
-    ${b.thinking ? `<details open><summary>${esc(t("assessment"))}</summary><pre${gl}${long(b.thinking)}>${esc(b.thinking)}</pre></details>` : ""}
+    ${b.thinking ? `<details open><summary>${esc(t("assessment"))}</summary><pre${gl}${long(b.thinking)}>${mentionHtml(b.thinking, mctx())}</pre></details>` : ""}
     ${b.nativeThinking ? `<details><summary>${esc(t("modelThinking"))}</summary><pre${gl}${long(b.nativeThinking)}>${esc(b.nativeThinking)}</pre></details>` : ""}
-    ${b.notes ? `<details><summary>${esc(t("notesAfter"))}</summary><pre${gl}${long(b.notes)}>${esc(b.notes)}</pre></details>` : ""}
+    ${b.notes ? `<details><summary>${esc(t("notesAfter"))}</summary><pre${gl}${long(b.notes)}>${mentionHtml(b.notes, mctx())}</pre></details>` : ""}
   </div>`;
 }
 
 function brainPanel(brain, bp, gl) {
   const u = sumUsage(brain.entries);
   const fallbacks = brain.entries.filter((e) => e.fallback).length;
-  return `<h2 id="brainTitle">${t("brain")}: ${esc(bp.name)} (${bp.id})</h2>
+  return `<h2 id="brainTitle">${t("brain")}: ${playerMark(bp.id, bp.role)}${esc(bp.name)} (${bp.id})</h2>
     <p class="muted">${esc(t("decisionsSummary", { n: brain.entries.length, in: u.in, out: u.out, f: fallbacks }))}</p>
-    <details><summary>${t("notebook")}</summary><pre${gl}${(brain.notebook || "").length > 600 ? ' class="long" tabindex="0"' : ""}>${esc(brain.notebook || "—")}</pre></details>
+    <details><summary>${t("notebook")}</summary><pre${gl}${(brain.notebook || "").length > 600 ? ' class="long" tabindex="0"' : ""}>${brain.notebook ? mentionHtml(brain.notebook, mctx()) : "—"}</pre></details>
     ${brain.entries.map((b) => entryHtml(b, gl)).join("")}
     <div id="draft"></div>`;
 }
@@ -185,7 +199,7 @@ function render(force) {
   // Speeches, notes and moderator lines are in the game's language, which can differ from the interface.
   const gl = langTag(result.rules.language) ? ` lang="${langTag(result.rules.language)}"` : "";
   const players = result.players.map((p) => `<li><button type="button" class="seat-btn ${p.alive ? "" : "dead"}" data-id="${p.id}" data-key="seat-${p.id}" aria-pressed="${p.id === brainOf}">
-      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}${tokenTotal(p.id)}${result.sayTokens && result.sayTokens.left[p.id] !== undefined ? ` · ${esc(t("sayTokensLeft", { n: result.sayTokens.left[p.id], max: result.sayTokens.max }))}${result.sayTokens.channel === "wolves" ? ` (${esc(t("wolfChatShort"))})` : ""}` : ""}</span> <span class="deciding" id="deciding-${p.id}">${decidingText(p.id)}</span></button></li>`).join("");
+      ${playerMark(p.id, p.role)}<span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}${tokenTotal(p.id)}${result.sayTokens && result.sayTokens.left[p.id] !== undefined ? ` · ${esc(t("sayTokensLeft", { n: result.sayTokens.left[p.id], max: result.sayTokens.max }))}${result.sayTokens.channel === "wolves" ? ` (${esc(t("wolfChatShort"))})` : ""}` : ""}</span> <span class="deciding" id="deciding-${p.id}">${decidingText(p.id)}</span></button></li>`).join("");
   const opts = [["all", t("everyone")], ["public", t("publicOnly")], ...result.players.map((p) => [p.id, `${p.name} (${p.id}) · ${roleName(p.role)}`])]
     .map(([v, l]) => `<option value="${esc(v)}" ${v === seeAs ? "selected" : ""}>${esc(l)}</option>`).join("");
   const events = result.events.filter((e) => visibleTo(e, seeAs));
@@ -207,7 +221,7 @@ function render(force) {
       <section class="panel"><h2><label for="seeAs">${t("seeAs")}</label></h2><select id="seeAs">${opts}</select></section>
       <section class="panel" aria-labelledby="rolesTitle"><h2 id="rolesTitle">${t("roles")}</h2><ul class="players">${players}</ul></section>
     </div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e, result.players, seeAs)}${esc(e.text)}</div>`).join("")}</div><div id="streams" class="streams"${gl}></div></section>
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e, result.players, seeAs)}${mentionHtml(e.text, mctx())}</div>`).join("")}</div><div id="streams" class="streams"${gl}></div></section>
     <section class="panel brain" id="brain" tabindex="0" aria-labelledby="brainTitle">${brainHtml}</section>`);
   if (changed && live && atEnd) { const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight; }
   else if (changed && oldLog) { const log = document.getElementById("log"); if (log && !atEnd) log.scrollTop = oldLog.scrollTop; }
@@ -250,7 +264,7 @@ function updateStreams() {
   if (!el) return;
   // Show a speech in progress only to the view that would see the finished speech.
   const p = result && result.players.find((x) => x.id === seeAs);
-  el.innerHTML = speeches.html((s) => seeAs === "all" || s.channel === "public" || (p && p.team === "wolves"));
+  el.innerHTML = speeches.html((s) => seeAs === "all" || s.channel === "public" || (p && p.team === "wolves"), (txt) => mentionHtml(txt, mctx()));
 }
 
 const fromSession = localStorage.getItem("werewolf.lastResult");

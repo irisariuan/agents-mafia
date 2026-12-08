@@ -24,7 +24,7 @@ describe("talking like people", () => {
     expect(sys).toContain("# How you talk");
     expect(sys).toContain(`Your style this game: ${v.me.style}`);
     expect(sys).toMatch(/no bullet points/);
-    expect(sys).toContain('"Alex (P3)'); // keeps the Name (Pn) mention format
+    expect(sys).toContain('"@P3,'); // uses the @P3 mention format
     expect(minimalSystemPrompt(v)).toMatch(/talk casually/);
   });
 
