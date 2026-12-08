@@ -1,7 +1,8 @@
 import type { Agent, AgentResult } from "../engine/game.ts";
 import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
 import type { Effort, LLMProvider } from "../providers/types.ts";
-import { decisionSchema, systemPrompt, userPrompt } from "./prompts.ts";
+import { RefusalError } from "../providers/types.ts";
+import { decisionSchema, minimalSystemPrompt, systemPrompt, userPrompt } from "./prompts.ts";
 
 export interface LLMAgentOptions {
   provider: LLMProvider;
@@ -39,7 +40,8 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
   if (!raw || typeof raw !== "object") throw new Error("reply must be a JSON object");
   const r = raw as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
-  const d: Decision = { thinking: str(r.thinking), notes: str(r.notes) };
+  // `assessment` is the agent-facing name; it is stored as the brain entry's `thinking`.
+  const d: Decision = { thinking: str(r.assessment) ?? str(r.thinking), notes: str(r.notes) };
   const targetRaw = str(r.target)?.trim();
   const target = !targetRaw || targetRaw.toLowerCase() === "none" || targetRaw.toLowerCase() === "null" ? null : targetRaw.toUpperCase();
 
@@ -84,14 +86,33 @@ export class LLMAgent implements Agent {
   }
 
   async decide(view: PlayerView, req: DecisionRequest): Promise<AgentResult> {
-    const system = systemPrompt(view);
-    const baseUser = userPrompt(view, req);
-    const schema = decisionSchema(req);
+    const usage = { inputTokens: 0, outputTokens: 0 };
+    const first = await this.attempt(view, req, false, usage);
+    if (first.ok) return { decision: first.decision, meta: { model: this.label, usage, error: first.note } };
+    if (!first.refused) {
+      // Let the engine apply its safe default; the error lands in the brain log.
+      return { decision: {}, meta: { model: this.label, usage, error: first.error, fallback: true } };
+    }
+    // The model declined the normal prompt. Try once more with a minimal prompt that asks only for the move.
+    const second = await this.attempt(view, req, true, usage);
+    if (second.ok) {
+      return { decision: second.decision, meta: { model: this.label, usage, error: `${first.error}; used the minimal prompt` } };
+    }
+    return { decision: {}, meta: { model: this.label, usage, error: `${first.error}; minimal prompt: ${second.error}`, fallback: true } };
+  }
+
+  private async attempt(
+    view: PlayerView,
+    req: DecisionRequest,
+    minimal: boolean,
+    usage: { inputTokens: number; outputTokens: number },
+  ): Promise<{ ok: true; decision: Decision; note?: string } | { ok: false; error: string; refused: boolean }> {
+    const system = minimal ? minimalSystemPrompt(view) : systemPrompt(view);
+    const baseUser = userPrompt(view, req, minimal);
+    const schema = decisionSchema(req, minimal);
     const retries = this.opts.retries ?? 2;
     let user = baseUser;
     let lastError = "";
-    let inputTokens = 0;
-    let outputTokens = 0;
     let reasoning: string | undefined;
 
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -107,10 +128,11 @@ export class LLMAgent implements Agent {
         });
         text = res.text;
         reasoning = res.reasoning ?? reasoning;
-        inputTokens += res.usage?.inputTokens ?? 0;
-        outputTokens += res.usage?.outputTokens ?? 0;
+        usage.inputTokens += res.usage?.inputTokens ?? 0;
+        usage.outputTokens += res.usage?.outputTokens ?? 0;
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e);
+        if (e instanceof RefusalError) return { ok: false, error: lastError, refused: true };
         const retryable = (e as { retryable?: boolean }).retryable;
         if (!retryable) break;
         await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
@@ -118,17 +140,13 @@ export class LLMAgent implements Agent {
       }
       try {
         const decision = toDecision(extractJson(text), req);
-        if (reasoning) decision.thinking = [reasoning, decision.thinking].filter(Boolean).join("\n\n---\n\n");
-        return {
-          decision,
-          meta: { model: this.label, usage: { inputTokens, outputTokens }, error: attempt ? `retried ${attempt}x: ${lastError}` : undefined },
-        };
+        if (reasoning) decision.thinking = [decision.thinking, `(model summary) ${reasoning}`].filter(Boolean).join("\n\n");
+        return { ok: true, decision, note: attempt ? `retried ${attempt}x: ${lastError}` : undefined };
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e);
         user = `${baseUser}\n\nYour previous reply was invalid: ${lastError}. Reply again with JSON only.`;
       }
     }
-    // Let the engine apply its safe default; the error lands in the brain log.
-    return { decision: {}, meta: { model: this.label, usage: { inputTokens, outputTokens }, error: lastError, fallback: true } };
+    return { ok: false, error: lastError, refused: false };
   }
 }

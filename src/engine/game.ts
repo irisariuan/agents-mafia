@@ -219,7 +219,7 @@ export class Game {
     }
     const problem = this.checkDecision(req, decision);
     if (problem) {
-      error = error ?? problem;
+      error = error ?? meta.error ?? problem;
       decision = { ...this.defaultDecision(req), thinking: decision.thinking, notes: decision.notes };
       fallback = true;
     }
