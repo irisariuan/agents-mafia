@@ -8,6 +8,7 @@ type Params = Record<string, string | number>;
 type Table = Record<string, string>;
 
 export const en: Table = {
+  night_resolved: "Night {day} resolved.",
   game_start: "The game begins with {n} players: {names}. Roles in play: {roles}.",
   role_assigned: "You are {name} ({id}). Your role: {role}.",
   wolf_roster: "The wolves are: {wolves}.",
@@ -68,6 +69,7 @@ export const en: Table = {
 };
 
 const zh: Table = {
+  night_resolved: "第 {day} 夜结算完毕。",
   game_start: "游戏开始，共 {n} 名玩家：{names}。本局角色：{roles}。",
   role_assigned: "你是 {name}（{id}）。你的身份：{role}。",
   wolf_roster: "狼人是：{wolves}。",
@@ -129,6 +131,7 @@ const zh: Table = {
 
 // Traditional Chinese with Taiwan wording and the terms Taiwanese players use.
 const zhTW: Table = {
+  night_resolved: "第 {day} 夜結算完畢。",
   game_start: "遊戲開始，共 {n} 名玩家：{names}。本局角色：{roles}。",
   role_assigned: "你是 {name}（{id}）。你的身分：{role}。",
   wolf_roster: "狼人是：{wolves}。",
@@ -189,6 +192,7 @@ const zhTW: Table = {
 };
 
 const ja: Table = {
+  night_resolved: "{day} 日目の夜の処理が終わりました。",
   game_start: "ゲームを開始します。参加者は {n} 人：{names}。この村の役職：{roles}。",
   role_assigned: "あなたは {name}（{id}）です。あなたの役職：{role}。",
   wolf_roster: "人狼は：{wolves}。",
@@ -249,6 +253,7 @@ const ja: Table = {
 };
 
 const ko: Table = {
+  night_resolved: "{day}일째 밤 처리가 끝났습니다.",
   game_start: "게임을 시작합니다. 플레이어 {n}명: {names}. 이번 게임의 직업: {roles}.",
   role_assigned: "당신은 {name}({id})입니다. 당신의 직업: {role}.",
   wolf_roster: "늑대인간은 {wolves}입니다.",

@@ -6,6 +6,7 @@
 type Table = Record<string, string>;
 
 export const yue: Table = {
+  night_resolved: "第 {day} 晚結算完。",
   game_start: "遊戲開始，一共 {n} 個玩家：{names}。今局嘅角色：{roles}。",
   role_assigned: "你係 {name}（{id}）。你嘅身份：{role}。",
   wolf_roster: "狼人係：{wolves}。",
@@ -114,6 +115,7 @@ export const yue: Table = {
 };
 
 export const es: Table = {
+  night_resolved: "La noche {day} ha terminado.",
   game_start: "Empieza la partida con {n} jugadores: {names}. Roles en juego: {roles}.",
   role_assigned: "Eres {name} ({id}). Tu rol: {role}.",
   wolf_roster: "Los lobos son: {wolves}.",
@@ -222,6 +224,7 @@ export const es: Table = {
 };
 
 export const fr: Table = {
+  night_resolved: "Fin de la nuit {day}.",
   game_start: "La partie commence avec {n} joueurs : {names}. Rôles en jeu : {roles}.",
   role_assigned: "Vous êtes {name} ({id}). Votre rôle : {role}.",
   wolf_roster: "Les loups sont : {wolves}.",
@@ -330,6 +333,7 @@ export const fr: Table = {
 };
 
 export const de: Table = {
+  night_resolved: "Nacht {day} ist vorbei.",
   game_start: "Das Spiel beginnt mit {n} Spielern: {names}. Rollen im Spiel: {roles}.",
   role_assigned: "Du bist {name} ({id}). Deine Rolle: {role}.",
   wolf_roster: "Die Werwölfe sind: {wolves}.",
@@ -438,6 +442,7 @@ export const de: Table = {
 };
 
 export const pt: Table = {
+  night_resolved: "Fim da noite {day}.",
   game_start: "A partida começa com {n} jogadores: {names}. Papéis em jogo: {roles}.",
   role_assigned: "Você é {name} ({id}). Seu papel: {role}.",
   wolf_roster: "Os lobos são: {wolves}.",
@@ -546,6 +551,7 @@ export const pt: Table = {
 };
 
 export const ru: Table = {
+  night_resolved: "Ночь {day} завершена.",
   game_start: "Игра начинается. Игроки ({n}): {names}. Роли в игре: {roles}.",
   role_assigned: "Вы — {name} ({id}). Ваша роль: {role}.",
   wolf_roster: "Оборотни: {wolves}.",

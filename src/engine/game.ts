@@ -954,7 +954,7 @@ export class Game {
     for (const id of poisoned) if (!killed.some((d) => d.id === id)) killed.push({ id, cause: "poison" });
     // A lover dies with their partner; at night that is announced with the other deaths, without saying why.
     const deaths = this.markDead(killed);
-    this.emit("night_resolution", MODERATOR, `Night ${this.day} resolved.`, {
+    this.emit("night_resolution", MODERATOR, this.t("night_resolved", { day: this.day }), {
       data: { wolfTarget, guarded: [...guarded], saved, poisoned: [...poisoned], deaths },
     });
 
