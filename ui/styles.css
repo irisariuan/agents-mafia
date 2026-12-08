@@ -297,6 +297,20 @@
      looks like a mention; the lock and the words say it, not the color alone. */
   .chip-private { border-style: dashed; }
   .chip-lock { @apply mr-1 text-[.85em]; }
+  /* A private chip that is filled (a known role): the fill can't show a dashed edge, so the chip opens with
+     an unfilled tab holding the lock, in the seat color on the panel, with a dashed edge of its own laid over
+     the chip's border; the filled part follows with its usual solid edge. It reads as the same private chip
+     as a villager's, and the role stays filled. */
+  .chip-lock-tab { display: contents; }
+  .chip.chip-known.chip-private { padding-left: 0; }
+  .chip.chip-known.chip-private > .chip-lock-tab {
+    display: inline-flex; align-items: center; align-self: stretch; position: relative;
+    margin-block: calc(-1 * var(--g) - 1px); margin-inline: -1px var(--g);
+    padding-inline: round(.3em, 1px); border-radius: 999px 0 0 999px;
+    border: 1px dashed var(--pc); border-inline-end: 0;
+    background: var(--panel); color: var(--pc);
+  }
+  .chip.chip-known.chip-private > .chip-lock-tab > .chip-lock { display: block; width: round(.85em, 1px); height: round(.85em, 1px); margin: 0; color: var(--pc); }
   .order-dir { width: .8em; height: .8em; vertical-align: -.05em; margin-left: .05em; }
   .order-dir.flip { transform: rotate(180deg); }
   .chip-team { @apply cursor-default text-wolf; border-color: var(--wolf); }
