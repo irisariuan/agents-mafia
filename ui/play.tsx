@@ -35,7 +35,7 @@ import {
 import { announce, copyText } from "./lib/a11y.ts";
 import { shortModel } from "./lib/model-name.ts";
 import { knowledgeOf, type Known } from "../src/engine/knowledge.ts";
-import { getLang, langTag, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
+import { gameLangName, getLang, langTag, plainText, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type SpeechChunk } from "./lib/live.ts";
 
 // ---------- where we are: a room (/r/CODE) or the start page (/) ----------
@@ -298,7 +298,7 @@ function useAnnouncements(state: any) {
       members.current = names;
     }
     const events: GameEvent[] = state.view ? state.view.events : state.events || [];
-    if (seen.current !== null && events.length > seen.current) announce(events.slice(seen.current).slice(-3).map((e) => e.text).join(" "));
+    if (seen.current !== null && events.length > seen.current) announce(plainText(events.slice(seen.current).slice(-3).map((e) => e.text).join(" ")));
     seen.current = events.length;
     if (state.turn && state.turn.id !== turn.current) {
       turn.current = state.turn.id;
@@ -403,7 +403,7 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
               <select id="newLang" value={f.language} onChange={(e) => set("language", e.target.value)}>
                 {Object.entries<string>(server.languages || {}).map(([c, n]) => (
                   <option key={c} value={c}>
-                    {n}
+                    {gameLangName(c, n)}
                   </option>
                 ))}
               </select>
@@ -723,7 +723,7 @@ function Lobby(props: Ctx) {
           {t("you")}: <b>{state.you.name}</b>
         </p>
         <p className="text-muted">{t("seats", { total: state.totalSeats, humans: state.humanSeats })}</p>
-        <p className="text-muted">{t("gameLanguageShort", { lang: (state.languages && state.languages[state.language]) || state.language })}</p>
+        <p className="text-muted">{t("gameLanguageShort", { lang: gameLangName(state.language, state.languages && state.languages[state.language]) })}</p>
         <div className="field">
           <label htmlFor="mySeat">{t("seatChoice")}</label>
           <select
@@ -840,7 +840,7 @@ function HostPanel({ state, setError, poll, server }: Ctx) {
         <select id="gameLang" value={s.language} onChange={(e) => set("language", e.target.value)}>
           {Object.entries<string>(state.languages || {}).map(([c, name]) => (
             <option key={c} value={c}>
-              {name}
+              {gameLangName(c, name)}
             </option>
           ))}
         </select>
