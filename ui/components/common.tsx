@@ -6,6 +6,7 @@ import { GLOSSARY, GLOSSARY_BY_ID } from "../../src/engine/glossary.ts";
 import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc, teamName } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
 import { prefersReducedMotion, useSmoothText } from "../lib/smooth.ts";
+import { ICON_PATHS, type IconName } from "../lib/icons.ts";
 
 export interface Player {
   id: string;
@@ -18,7 +19,18 @@ export interface Player {
   sheriff?: boolean;
 }
 
-export const BADGE_ICON = "🎖️";
+/**
+ * One of the game's generated icons, drawn in currentColor at 1em. Decorative (hidden from screen readers)
+ * unless it gets a label, so say what it means in words beside it or pass label.
+ */
+export function Icon({ name, className, label }: { name: IconName; className?: string; label?: string }) {
+  const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": true as const };
+  return (
+    <svg className={className ? `icon ${className}` : "icon"} viewBox="0 0 24 24" fill="currentColor" focusable="false" {...a11y}>
+      <path d={ICON_PATHS[name]} />
+    </svg>
+  );
+}
 
 /** Who holds the sheriff's badge after these events (public sheriff_result and badge events), or null. */
 export function sheriffOf(events: GameEvent[]): string | null {
@@ -67,7 +79,7 @@ export function handoversOf(events: GameEvent[]): Map<string, string> {
 export function HandoverTag({ by }: { by: string }) {
   return (
     <span className="standin-tag">
-      <span aria-hidden="true">👤 </span>
+      <Icon name="person" className="mr-1" />
       {t("playedBy", { name: by })}
     </span>
   );
@@ -77,7 +89,7 @@ export function HandoverTag({ by }: { by: string }) {
 export function StandInTag({ name }: { name: string }) {
   return (
     <span className="standin-tag">
-      <span aria-hidden="true">🤖 </span>
+      <Icon name="ai" className="mr-1" />
       {t("aiPlayingFor", { name })}
     </span>
   );
@@ -87,7 +99,7 @@ export function StandInTag({ name }: { name: string }) {
 export function Badge() {
   return (
     <span className="badge-icon" title={t("sheriff")}>
-      <span aria-hidden="true">{BADGE_ICON}</span>
+      <Icon name="badge" />
       <span className="sr-only"> ({t("sheriff")})</span>
     </span>
   );
@@ -97,7 +109,7 @@ export function Badge() {
 export function ExBadge() {
   return (
     <span className="badge-icon badge-ex" title={t("exSheriff")}>
-      <span aria-hidden="true">{BADGE_ICON}</span>
+      <Icon name="badge" />
       <span className="sr-only"> ({t("exSheriff")})</span>
     </span>
   );
@@ -143,7 +155,7 @@ export function OrderTag({ so, id, speaking }: { so: SpeakOrder | null; id: stri
     <span className={`order-tag${now ? " order-now" : ""}`} title={`${t("speaksN", { n: i + 1, total: so.order.length })} · ${dir}`}>
       <span aria-hidden="true">
         {i + 1}
-        {so.direction === "clockwise" ? "↓" : "↑"}
+        <Icon name="arrow-down" className={so.direction === "clockwise" ? "order-dir" : "order-dir flip"} />
       </span>
       <span className="sr-only">
         {t("speaksN", { n: i + 1, total: so.order.length })}, {dir}
@@ -193,28 +205,42 @@ export function deadAsOf(events: GameEvent[]): Map<number, Set<string>> {
 // ---------- seat colors and icons ----------
 
 // Each seat gets a stable color and icon (from its seat number), the same in every view and replay.
-const PLAYER_ICONS = ["★", "●", "▲", "◆", "■", "♠", "♣", "♥", "✿", "☾", "☀", "✚"];
+// 12 colors and 18 icons, so the first 36 seats all differ.
+const PLAYER_ICONS: IconName[] = [
+  "seat-star", "seat-moon", "seat-sun", "seat-heart", "seat-spade", "seat-club", "seat-diamond", "seat-flower", "seat-leaf",
+  "seat-key", "seat-bell", "seat-feather", "seat-acorn", "seat-mushroom", "seat-anchor", "seat-drop", "seat-tree", "seat-bolt",
+];
 export function playerStyle(id: string) {
   const n = Math.max(0, (parseInt(String(id).replace(/\D/g, ""), 10) || 1) - 1);
-  return { color: `var(--pc${n % 12})`, icon: PLAYER_ICONS[(n + Math.floor(n / 12) * 5) % 12]! };
+  return { color: `var(--pc${n % 12})`, icon: PLAYER_ICONS[n % PLAYER_ICONS.length]! };
 }
 // In the moderator view a seat's icon shows its role instead; plain villagers keep their seat icon.
 // Players and spectators only ever get seat icons, so icons never give a role away.
-export const ROLE_ICONS: Record<string, string> = {
-  werewolf: "🐺",
-  seer: "🔮",
-  witch: "🧪",
-  hunter: "🏹",
-  guard: "🛡",
-  idiot: "🃏",
-  wolf_king: "👑",
-  white_wolf_king: "💥",
-  hidden_wolf: "🌘",
-  knight: "⚔️",
-  gravekeeper: "⚰️",
-  cupid: "💘",
-  jester: "🤡",
+export const ROLE_ICONS: Record<string, IconName> = {
+  werewolf: "role-werewolf",
+  seer: "role-seer",
+  witch: "role-witch",
+  hunter: "role-hunter",
+  guard: "role-guard",
+  idiot: "role-idiot",
+  wolf_king: "role-wolf_king",
+  white_wolf_king: "role-white_wolf_king",
+  hidden_wolf: "role-hidden_wolf",
+  knight: "role-knight",
+  gravekeeper: "role-gravekeeper",
+  cupid: "role-cupid",
+  jester: "role-jester",
 };
+
+/** A glossary term's icon: roles by name (the villager too), the badge for both sheriff terms. */
+export function termIcon(id: string): IconName {
+  if (id === "sheriff" || id === "badge") return "badge";
+  // The same magnifier as a check result on a player's chip.
+  if (id === "good_check") return "check-good";
+  if (id === "wolf_check") return "check-bad";
+  const k = (id in ROLE_ICONS || id === "villager" ? `role-${id}` : `term-${id}`) as IconName;
+  return k in ICON_PATHS ? k : "seat-star";
+}
 
 const pcStyle = (id: string) => ({ "--pc": playerStyle(id).color }) as React.CSSProperties;
 
@@ -223,7 +249,7 @@ export function PlayerMark({ id, role }: { id: string; role?: string | null }) {
   const roleIcon = role ? ROLE_ICONS[role] : undefined;
   return (
     <span className={roleIcon ? "pmark role" : "pmark"} style={pcStyle(id)} aria-hidden="true">
-      {roleIcon ?? playerStyle(id).icon}
+      <Icon name={roleIcon ?? playerStyle(id).icon} />
     </span>
   );
 }
@@ -231,20 +257,20 @@ export function PlayerMark({ id, role }: { id: string; role?: string | null }) {
 /** Roles that play for the wolves: a chip whose role is known to be one of these is tinted. */
 const WOLF_ROLES = new Set(["werewolf", "wolf_king", "white_wolf_king", "hidden_wolf"]);
 
-/** On a chip: what a check found (a magnifier with a tick or a cross) and a known lover. Labels for screen readers. */
+/** On a chip: what a check found (a magnifier with a tick or a cross, as icons) and a known lover. Labels for screen readers. */
 export function KnownMarks({ k }: { k: Known }) {
   const label = k.check ? t(k.check === "bad" ? "checkedBad" : "checkedGood") : "";
   return (
     <>
       {k.check ? (
         <span className={`chip-check ${k.check}`} title={label}>
-          <span aria-hidden="true">{k.check === "bad" ? "🔍✗" : "🔍✓"}</span>
+          <Icon name={k.check === "bad" ? "check-bad" : "check-good"} />
           <span className="sr-only">, {label}</span>
         </span>
       ) : null}
       {k.lover ? (
         <span className="chip-check" title={t("lover")}>
-          <span aria-hidden="true">💘</span>
+          <Icon name="term-lovers" className="text-wolf" />
           <span className="sr-only">, {t("lover")}</span>
         </span>
       ) : null}
@@ -252,15 +278,15 @@ export function KnownMarks({ k }: { k: Known }) {
   );
 }
 
-/** A seat's icon, with a red cross over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
+/** A seat's icon, with a red wolf scratch over it once the player is out. Decorative, like the icon: say "dead" in words beside it. */
 export function MarkWithCross({ id, role, dead }: { id: string; role?: string | null; dead: boolean }) {
   return (
     <span className="chip-mark">
       <PlayerMark id={id} role={role} />
       {dead ? (
-        <svg className="chip-x" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-          <path className="halo" d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
-          <path d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5" />
+        <svg className="chip-x" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path className="halo" d={ICON_PATHS.scratch} />
+          <path d={ICON_PATHS.scratch} />
         </svg>
       ) : null}
     </span>
@@ -381,9 +407,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       }}
     >
       {priv ? (
-        <span className="chip-lock" aria-hidden="true">
-          🔒
-        </span>
+        <Icon name="lock" className="chip-lock" />
       ) : null}
       <MarkWithCross id={p.id} role={shownRole ?? (k?.team === "wolves" ? "werewolf" : null)} dead={dead} />
       {you ? t("you") : p.name}
@@ -391,12 +415,12 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
       <SheriffMark id={p.id} sheriff={!!p.sheriff} ex={ctx.exSheriffs} />
       {ctx.standIns?.has(p.id) ? (
         <span className="chip-ai" title={t("aiPlayingFor", { name: p.name })}>
-          <span aria-hidden="true">🤖</span>
+          <Icon name="ai" />
           <span className="sr-only">, {t("aiPlayingFor", { name: p.name })}</span>
         </span>
       ) : ctx.handovers?.has(p.id) ? (
         <span className="chip-ai" title={t("playedBy", { name: ctx.handovers.get(p.id)! })}>
-          <span aria-hidden="true">👤</span>
+          <Icon name="person" />
           <span className="sr-only">, {t("playedBy", { name: ctx.handovers.get(p.id)! })}</span>
         </span>
       ) : null}
@@ -512,9 +536,7 @@ export function Term({ id }: { id: string }) {
       onBlur={close}
       onClick={() => (at ? close() : open())}
     >
-      <span className="term-icon" aria-hidden="true">
-        {g.icon}
-      </span>
+      <Icon name={termIcon(id)} className="term-icon" />
       {name}
       {/* The description, for screen readers; the card on screen is a copy drawn on top of the page. */}
       <span role="tooltip" id={tipId} className="sr-only">
@@ -523,7 +545,8 @@ export function Term({ id }: { id: string }) {
       {at ? (
         <Floating at={at} className="term-tip">
           <b>
-            {g.icon} {name}
+            <Icon name={termIcon(id)} className="mr-1" />
+            {name}
           </b>
           {t("termdesc_" + id)}
         </Floating>
@@ -551,7 +574,7 @@ export function TermPicker({ id, onPick }: { id: string; onPick: (token: string)
         <option value="">—</option>
         {GLOSSARY.map((g) => (
           <option key={g.id} value={g.id}>
-            {g.icon} {t("term_" + g.id)}
+            {t("term_" + g.id)}
           </option>
         ))}
       </select>
@@ -667,10 +690,8 @@ export function EventTag({ e, players, meId }: { e: GameEvent; players?: Player[
   if (v.kind === "team")
     return (
       <span className="chip chip-private chip-team mr-2" lang={lang}>
-        <span className="chip-lock" aria-hidden="true">
-          🔒
-        </span>
-        <span aria-hidden="true">{ROLE_ICONS.werewolf} </span>
+        <Icon name="lock" className="chip-lock" />
+        <Icon name="role-werewolf" className="mr-1" />
         {t("wolvesOnly")}
       </span>
     );
@@ -710,7 +731,7 @@ function speechParts(e: GameEvent, players: Player[] | undefined) {
   return { p, note: head.slice(label.length).replace(/[:：]\s*$/, "").trim(), speech };
 }
 
-/** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a red cross for them. */
+/** One log line. `dead` is who is out as of this line (see deadAsOf); chips show a red wolf scratch for them. */
 export function EventLine({ e, players, meId, dead }: { e: GameEvent; players?: Player[]; meId?: string | null; dead?: Set<string> }) {
   if (dead)
     return (
@@ -804,10 +825,8 @@ export function StreamLines({ lines, lang }: { lines: SpeechChunk[]; lang?: stri
             <div className="speech-head">
               {s.channel === "wolves" ? (
                 <span className="chip chip-private chip-team">
-                  <span className="chip-lock" aria-hidden="true">
-                    🔒
-                  </span>
-                  <span aria-hidden="true">{ROLE_ICONS.werewolf} </span>
+                  <Icon name="lock" className="chip-lock" />
+                  <Icon name="role-werewolf" className="mr-1" />
                   {t("wolvesOnly")}
                 </span>
               ) : null}

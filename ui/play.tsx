@@ -23,6 +23,7 @@ import {
   HandoverTag,
   handoversOf,
   MarkWithCross,
+  Icon,
   OrderTag,
   speakOrderOf,
   sheriffOf,
@@ -445,7 +446,7 @@ function AwayPanel({ state, setError, poll }: Ctx) {
   return (
     <section className="panel turn" aria-labelledby="awayTitle">
       <h2 id="awayTitle" className="panel-title">
-        <span aria-hidden="true">🤖 </span>
+        <Icon name="ai" className="mr-1.5" />
         {t("aiPlayingForYou")}
       </h2>
       <button
@@ -1073,7 +1074,7 @@ function Game(props: Ctx) {
             ) : null}
             {v.private?.lover ? (
               <p>
-                <span aria-hidden="true">💘 </span>
+                <Icon name="term-lovers" className="mr-1.5 text-wolf" />
                 {t("yourPartner", { name: playerName(v, v.private.lover.partner) })} ({roleName(v.private.lover.partnerRole)})
               </p>
             ) : null}
