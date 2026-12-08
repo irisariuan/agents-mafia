@@ -303,12 +303,16 @@ export class AppServer {
     const count = (v: unknown, def: number, label: string) => {
       if (v === undefined || v === null || v === "") return def;
       const x = Number(v);
-      if (!Number.isInteger(x) || x < 0 || x > 50) throw new HttpError(400, `${label} must be a whole number from 0 to 50.`);
+      if (!Number.isInteger(x) || x < 0) throw new HttpError(400, `${label} must be a whole number of 0 or more.`);
       return x;
     };
+    // Bound the counts to what the game can use: only seats with a model can hold memories (seats
+    // for people left empty at the start may get one), and nobody gets more memories than are saved.
+    const llmSeats = seats.filter((x) => !x.bot).length + (seats.some((x) => x.model) ? humanSeats : 0);
+    await this.memories.reload().catch(() => {});
     const memorySettings = {
-      agents: count(body.memoryAgents, 0, "AI players with memories"),
-      each: count(body.memoriesEach, DEFAULT_MEMORIES_EACH, "Memories per player"),
+      agents: Math.min(count(body.memoryAgents, 0, "AI players with memories"), llmSeats),
+      each: Math.min(count(body.memoriesEach, DEFAULT_MEMORIES_EACH, "Memories per player"), this.memories.size),
     };
     const config: GameConfig = {
       roles,

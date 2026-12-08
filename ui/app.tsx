@@ -568,6 +568,20 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
       Object.entries(form.rules).map(([k, v]) => [k, typeof v === "boolean" || opts.ruleChoices[k] ? v : Number(v)]),
     );
 
+  // Memory counts are bounded by what the game can use: AI seats that play with a model (bots
+  // can't hold or write memories) and the number of memories saved now.
+  const llmSeats = (form.perSeat ? seats : seats.map(() => form.modelAll)).filter((p) => pickValue(p) !== "bot").length;
+  const [memoryCount, setMemoryCount] = useState<number>(opts.memoryCount || 0);
+  useEffect(() => {
+    const onCount = (e: Event) => setMemoryCount((e as CustomEvent<number>).detail);
+    window.addEventListener("werewolf:memory-count", onCount);
+    return () => window.removeEventListener("werewolf:memory-count", onCount);
+  }, []);
+  const bounded = (v: string, max: number) => (v === "" ? "" : String(Math.min(Math.max(0, Math.trunc(Number(v)) || 0), max)));
+  const memoryAgents = bounded(form.memoryAgents, llmSeats);
+  const memoriesEach = bounded(form.memoriesEach, memoryCount);
+  const memoryWriters = form.memoryWriters === "all" ? String(llmSeats) : bounded(form.memoryWriters, llmSeats);
+
   // Save the form in this browser, so it comes back next time.
   useEffect(() => {
     localStorage.setItem(SETUP, JSON.stringify({ ...form, seats }));
@@ -624,9 +638,9 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
         seats: seatList,
         shuffleSeats: form.shuffle,
         seed: form.seed,
-        memoryAgents: Number(form.memoryAgents) || 0,
-        memoriesEach: Number(form.memoriesEach) || 0,
-        memoryWriters: form.memoryWriters,
+        memoryAgents: Number(memoryAgents) || 0,
+        memoriesEach: Number(memoriesEach) || 0,
+        memoryWriters: Number(memoryWriters) || 0,
       });
       announce(humans > 0 ? t("gameCreated") : t("gameStarted"));
       window.dispatchEvent(new Event("werewolf:game"));
@@ -857,13 +871,34 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
         <fieldset>
           <legend>{t("memoriesLegend")}</legend>
           <div className={row}>
-            {num("memoryAgents", t("memoryAgents"), { max: 50, "aria-describedby": "memoriesHint" })}
-            {num("memoriesEach", t("memoriesEach"), { max: 50 })}
+            {num("memoryAgents", t("memoryAgents"), { max: llmSeats, value: memoryAgents, disabled: !llmSeats, "aria-describedby": "memoriesHint" })}
+            {num("memoriesEach", t("memoriesEach"), { max: memoryCount, value: memoriesEach, disabled: !memoryCount, "aria-describedby": "memoriesHint" })}
           </div>
           <p className="hint" id="memoriesHint">
-            {t("memoriesHelp", { n: opts.memoryCount || 0 })}
+            {t("memoriesHelp", { n: memoryCount })} {llmSeats ? t("memoriesLimit", { n: llmSeats }) : t("memoriesNoModel")}
           </p>
-          <WritersPicker id="memoryWriters" value={form.memoryWriters} max={aiSeats} onChange={(v) => set("memoryWriters", v)} />
+          <div className={row}>
+            <div className="field">
+              <label htmlFor="memoryWriters">{t("memoryWriters")}</label>
+              <input
+                id="memoryWriters"
+                type="number"
+                min={0}
+                max={llmSeats}
+                inputMode="numeric"
+                value={memoryWriters}
+                disabled={!llmSeats}
+                onChange={(e) => set("memoryWriters", e.target.value)}
+                aria-describedby="memoryWritersNow memoryWritersHint"
+              />
+            </div>
+          </div>
+          <p className="hint" id="memoryWritersNow" aria-live="polite">
+            {writersMeaning(Number(memoryWriters) || 0, llmSeats)}
+          </p>
+          <p className="hint" id="memoryWritersHint">
+            {t("memoryWritersHelp")}
+          </p>
         </fieldset>
 
         <details>
@@ -1182,6 +1217,13 @@ function Replays({ api }: { api: Api }) {
 
 // ---------- memories ----------
 
+/** What a number of lesson writers means: nobody, the MVP, the MVP and some more, or everyone. */
+function writersMeaning(n: number, max: number): string {
+  if (n <= 0) return t("writersNone");
+  if (n >= max && max > 1) return t("writersAll");
+  return n === 1 ? t("writersMvp") : t("writersN", { n, m: n - 1 });
+}
+
 /** How many AI players write lessons: none, a number, or all of them. The winners' MVP comes first. */
 function WritersPicker({ id, value, max, onChange, label }: { id: string; value: string; max: number; onChange: (v: string) => void; label?: string }) {
   const top = Math.max(max, 1);
@@ -1348,6 +1390,10 @@ function Memories({ api, opts }: { api: Api; opts: any }) {
     }
   };
   const n = list ? list.length : opts.memoryCount || 0;
+  // Tell the setup form how many memories there are, so its counters stay within them.
+  useEffect(() => {
+    if (list) window.dispatchEvent(new CustomEvent("werewolf:memory-count", { detail: list.length }));
+  }, [list]);
   return (
     <Section id="memories" title={t("memoriesTitle")}>
       <p className="hint">{t("memoriesIntro")}</p>
