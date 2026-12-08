@@ -14,9 +14,20 @@
   .seat-btn { width:100%; text-align:left; background:transparent; border-color:transparent; padding:4px 8px; }
   .seat-btn[aria-pressed="true"] { background:#2a2f38; border-color:var(--accent); }
   .wolfteam { color:var(--wolf); }
-  .brain .entry { border-bottom:1px solid var(--line); padding:6px 0; }
-  .brain .entry pre { white-space:pre-wrap; margin:4px 0 0; font:14px/1.5 ui-monospace, Menlo, monospace; color:var(--text); }
-  .brain h3 { font-size:1rem; margin:0; }
+  /* The brain panel scrolls on its own instead of growing past the screen. */
+  .brain { max-height:calc(100vh - 110px); overflow:auto; position:sticky; top:12px; align-self:start; overscroll-behavior:contain; }
+  @media (max-width: 1000px) { .brain { max-height:75vh; position:static; } }
+  .brain .entry { border-bottom:1px solid var(--line); padding:8px 0; }
+  .brain pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 0; font:14px/1.5 ui-monospace, Menlo, monospace; color:var(--text); }
+  .brain pre.long { max-height:16rem; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  .brain h3 { font-size:1rem; margin:0; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
+  .brain dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 10px; margin:6px 0 0; }
+  .brain dt { color:var(--muted); }
+  .brain dd { margin:0; overflow-wrap:anywhere; }
+  .brain details { margin-top:6px; }
+  .brain summary { cursor:pointer; color:var(--muted); }
+  .draft { border:1px solid var(--accent); border-radius:8px; padding:8px 10px; margin:8px 0; }
+  .deciding { color:var(--accent); font-size:.85rem; }
   .controls { display:flex; flex-direction:column; gap:14px; }
   .log { max-height:80vh; }
   .live { color:var(--wolf); font-weight:700; }
@@ -37,6 +48,9 @@ let seeAs = "all";
 let brainOf = null;
 let seenEvents = 0;
 let status = "";
+// Decisions in progress (live only), keyed by player id.
+const drafts = new Map();
+let lastBrainOf = null;
 
 const fileInput = document.createElement("input");
 fileInput.type = "file"; fileInput.accept = ".json,application/json"; fileInput.id = "fileInput";
@@ -64,6 +78,90 @@ function actionName(a) {
   return a === "save" ? t("save") : a === "poison" ? t("poison") : a === "none" ? t("doNothing") : a;
 }
 
+function playerLabel(id) {
+  if (id === null || id === undefined) return t("none");
+  const p = result && result.players.find((x) => x.id === id);
+  return p ? `${p.name} (${p.id})` : String(id);
+}
+
+function sumUsage(entries) {
+  return entries.reduce((a, b) => ({ in: a.in + (b.usage?.inputTokens ?? 0), out: a.out + (b.usage?.outputTokens ?? 0) }), { in: 0, out: 0 });
+}
+
+function tokenTotal(id) {
+  const b = result.brains[id];
+  if (!b) return "";
+  const u = sumUsage(b.entries);
+  return u.in || u.out ? ` · ${esc(t("tokensUsed", { in: u.in, out: u.out }))}` : "";
+}
+
+function decidingText(id) {
+  const d = drafts.get(id);
+  return d && !d.done ? esc(`${t("deciding")}: ${t("kind_" + d.kind)}…`) : "";
+}
+
+const KNOWN_OUTPUT = ["speech", "target", "action", "raiseHand", "interrupt", "thinking", "notes", "nativeThinking"];
+
+/** One decision, with every detail the log keeps: the move, tokens, model, problems, thinking and notes. */
+function entryHtml(b, gl) {
+  const o = b.output || {};
+  const rows = [];
+  if (o.speech) rows.push([t("outSpeech"), `<span${gl}>“${esc(o.speech)}”</span>`]);
+  if (o.action) rows.push([t("outAction"), esc(actionName(o.action))]);
+  if (o.target !== undefined && (o.action === undefined || o.action === "poison")) rows.push([t("outTarget"), esc(playerLabel(o.target))]);
+  if (typeof o.raiseHand === "boolean") rows.push([t("outRaiseHand"), esc(t(o.raiseHand ? "yes" : "no"))]);
+  if (typeof o.interrupt === "boolean") rows.push([t("outInterrupt"), esc(t(o.interrupt ? "yes" : "no"))]);
+  // Moves added later (new decision kinds) still show, by their field name.
+  for (const [k, v] of Object.entries(o)) {
+    if (KNOWN_OUTPUT.includes(k) || v === undefined || v === null || v === "") continue;
+    rows.push([k, `<span${gl}>${esc(typeof v === "string" ? v : JSON.stringify(v))}</span>`]);
+  }
+  if (b.usage && (b.usage.inputTokens || b.usage.outputTokens)) rows.push([t("tokensHeader"), esc(t("tokensUsed", { in: b.usage.inputTokens ?? 0, out: b.usage.outputTokens ?? 0 }))]);
+  const meta = b.model ? esc(t("modelLabel", { model: b.model })) : "";
+  const long = (txt) => (txt.length > 600 ? ' class="long" tabindex="0"' : "");
+  return `<div class="entry"><h3><span>${t("day", { n: b.day })} · ${esc(t("kind_" + b.kind))}</span>
+      ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}<span class="muted">${meta}</span></h3>
+    ${b.error ? `<p class="error">${esc(t("errorLabel", { error: b.error }))}</p>` : ""}
+    ${rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}
+    ${b.thinking ? `<details open><summary>${esc(t("assessment"))}</summary><pre${gl}${long(b.thinking)}>${esc(b.thinking)}</pre></details>` : ""}
+    ${b.nativeThinking ? `<details><summary>${esc(t("modelThinking"))}</summary><pre${gl}${long(b.nativeThinking)}>${esc(b.nativeThinking)}</pre></details>` : ""}
+    ${b.notes ? `<details><summary>${esc(t("notesAfter"))}</summary><pre${gl}${long(b.notes)}>${esc(b.notes)}</pre></details>` : ""}
+  </div>`;
+}
+
+function brainPanel(brain, bp, gl) {
+  const u = sumUsage(brain.entries);
+  const fallbacks = brain.entries.filter((e) => e.fallback).length;
+  return `<h2 id="brainTitle">${t("brain")}: ${esc(bp.name)} (${bp.id})</h2>
+    <p class="muted">${esc(t("decisionsSummary", { n: brain.entries.length, in: u.in, out: u.out, f: fallbacks }))}</p>
+    <details><summary>${t("notebook")}</summary><pre${gl}${(brain.notebook || "").length > 600 ? ' class="long" tabindex="0"' : ""}>${esc(brain.notebook || "—")}</pre></details>
+    ${brain.entries.map((b) => entryHtml(b, gl)).join("")}
+    <div id="draft"></div>`;
+}
+
+/** Live: the selected player's decision in progress, and "deciding" marks in the roles list. Updated in place. */
+function updateDrafts() {
+  if (!result) return;
+  for (const p of result.players) {
+    const el = document.getElementById("deciding-" + p.id);
+    const txt = decidingText(p.id);
+    if (el && el.innerHTML !== txt) el.innerHTML = txt;
+  }
+  const box = document.getElementById("draft");
+  if (!box) return;
+  const d = drafts.get(brainOf);
+  // A finished decision stays until the next snapshot brings its entry, so nothing flickers.
+  if (!d) { if (box.innerHTML) box.innerHTML = ""; return; }
+  const gl = langTag(result.rules.language) ? ` lang="${langTag(result.rules.language)}"` : "";
+  const brainEl = document.getElementById("brain");
+  const atEnd = brainEl && brainEl.scrollHeight - brainEl.scrollTop - brainEl.clientHeight < 60;
+  box.innerHTML = `<div class="draft"${d.done ? "" : ' aria-busy="true"'}><h3>${esc(t("decidingNow", { kind: t("kind_" + d.kind) }))}</h3>
+    ${d.thinking ? `<p class="muted">${esc(t("modelThinking"))}</p><pre class="long"${gl}>${esc(d.thinking)}</pre>` : ""}
+    ${d.text ? `<p class="muted">${esc(t("rawReply"))}</p><pre class="long"${gl}>${esc(d.text)}${d.done ? "" : '<span class="caret" aria-hidden="true">▍</span>'}</pre>` : !d.thinking && !d.done ? `<p class="muted">${esc(t("waitingForPerson"))}</p>` : ""}</div>`;
+  for (const pre of box.querySelectorAll("pre.long")) pre.scrollTop = pre.scrollHeight;
+  if (atEnd) brainEl.scrollTop = brainEl.scrollHeight;
+}
+
 function visibleTo(e, id) {
   if (id === "all") return true;
   const v = e.visibility;
@@ -87,24 +185,21 @@ function render(force) {
   // Speeches, notes and moderator lines are in the game's language, which can differ from the interface.
   const gl = langTag(result.rules.language) ? ` lang="${langTag(result.rules.language)}"` : "";
   const players = result.players.map((p) => `<li><button type="button" class="seat-btn ${p.alive ? "" : "dead"}" data-id="${p.id}" data-key="seat-${p.id}" aria-pressed="${p.id === brainOf}">
-      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}</span></button></li>`).join("");
+      <span class="${p.team === "wolves" ? "wolfteam" : ""}">${esc(p.name)} (${p.id}) · ${esc(roleName(p.role))}</span>${p.alive ? "" : ` <span class="sr-only">(${esc(t("dead"))})</span>`}<br><span class="muted">${esc(p.agent)}${tokenTotal(p.id)}</span> <span class="deciding" id="deciding-${p.id}">${decidingText(p.id)}</span></button></li>`).join("");
   const opts = [["all", t("everyone")], ["public", t("publicOnly")], ...result.players.map((p) => [p.id, `${p.name} (${p.id}) · ${roleName(p.role)}`])]
     .map(([v, l]) => `<option value="${esc(v)}" ${v === seeAs ? "selected" : ""}>${esc(l)}</option>`).join("");
   const events = result.events.filter((e) => visibleTo(e, seeAs));
   const brain = brainOf && result.brains[brainOf];
   const bp = result.players.find((p) => p.id === brainOf);
-  const brainHtml = brain ? `<h2 id="brainTitle">${t("brain")}: ${esc(bp.name)} (${bp.id})</h2>
-      <p class="muted">${t("notebook")}:</p><pre style="white-space:pre-wrap"${gl}>${esc(brain.notebook || "—")}</pre>
-      ${brain.entries.map((b) => `<div class="entry"><h3>${t("day", { n: b.day })} · ${esc(t("kind_" + b.kind))}
-        ${b.fallback ? `<span class="tag wolf">${t("fallback")}</span>` : ""}</h3>${b.error ? ` <p class="muted">${esc(b.error)}</p>` : ""}
-        ${b.output.speech ? `<pre${gl}>“${esc(b.output.speech)}”</pre>` : ""}
-        ${b.output.target !== undefined ? `<div class="muted">→ ${esc(b.output.action ? actionName(b.output.action) + " " : "")}${esc(b.output.target ?? t("none"))}</div>` : ""}
-        ${b.thinking ? `<pre${gl}>${esc(b.thinking)}</pre>` : ""}</div>`).join("")}` : "";
+  const brainHtml = brain ? brainPanel(brain, bp, gl) : "";
   const head = over
     ? `<h2>${t("gameOver")}</h2><p><b>${t("winner", { w: t(result.winner) })}</b></p>`
     : `<h2>${t("live")}</h2><p class="live">${t("day", { n: result.days })}</p>`;
   // Keep the log scrolled to the end if the reader was already there.
   const oldLog = document.getElementById("log");
+  const oldBrain = document.getElementById("brain");
+  const brainScroll = oldBrain ? oldBrain.scrollTop : 0;
+  const brainAtEnd = oldBrain && oldBrain.scrollHeight - oldBrain.scrollTop - oldBrain.clientHeight < 60;
   const atEnd = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 40;
   const changed = setHTML(app, `
     <div class="controls">
@@ -112,8 +207,8 @@ function render(force) {
       <section class="panel"><h2><label for="seeAs">${t("seeAs")}</label></h2><select id="seeAs">${opts}</select></section>
       <section class="panel" aria-labelledby="rolesTitle"><h2 id="rolesTitle">${t("roles")}</h2><ul class="players">${players}</ul></section>
     </div>
-    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e)}${esc(e.text)}</div>`).join("")}</div><div id="streams" class="streams"${gl}></div></section>
-    <section class="panel brain" aria-labelledby="brainTitle">${brainHtml}</section>`);
+    <section class="panel" aria-labelledby="logTitle"><h2 id="logTitle">${t("log")}</h2><div class="log" id="log" role="log" tabindex="0" aria-labelledby="logTitle"${gl}>${events.map((e) => `<div class="ev ${e.type === "phase" ? "phase" : ""}">${eventTag(e, result.players, seeAs)}${esc(e.text)}</div>`).join("")}</div><div id="streams" class="streams"${gl}></div></section>
+    <section class="panel brain" id="brain" tabindex="0" aria-labelledby="brainTitle">${brainHtml}</section>`);
   if (changed && live && atEnd) { const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight; }
   else if (changed && oldLog) { const log = document.getElementById("log"); if (log && !atEnd) log.scrollTop = oldLog.scrollTop; }
   if (live && result.events.length > seenEvents && seenEvents) {
@@ -121,7 +216,10 @@ function render(force) {
     if (fresh.length) announce(fresh.slice(-3).map((e) => e.text).join(" "));
   }
   seenEvents = result.events.length;
-  if (live) updateStreams();
+  const newBrain = document.getElementById("brain");
+  if (changed && newBrain && oldBrain) newBrain.scrollTop = lastBrainOf !== brainOf ? 0 : live && brainAtEnd ? newBrain.scrollHeight : brainScroll;
+  lastBrainOf = brainOf;
+  if (live) { updateStreams(); updateDrafts(); }
   document.getElementById("seeAs").onchange = (e) => { seeAs = e.target.value; if (seeAs !== "all" && seeAs !== "public") brainOf = seeAs; render(); };
   document.querySelectorAll(".seat-btn").forEach((b) => (b.onclick = () => { brainOf = b.dataset.id; render(); }));
 }
@@ -139,6 +237,7 @@ function onLive(d) {
   if (d.error && !d.status) return showError(d.error);
   status = d.status;
   speeches.dropDone();
+  for (const [k, v] of drafts) if (v.done) drafts.delete(k);
   if (d.result) load(d.result); else render();
 }
 // The admin can watch any of their rooms; without ?room= it is the one they last looked at.
@@ -158,6 +257,11 @@ const fromSession = localStorage.getItem("werewolf.lastResult");
 if (live) liveConnect(adminKey ? "/api/admin/live/stream?admin=" + encodeURIComponent(adminKey) + roomQuery("&") : null, {
   state: onLive,
   speech: (s) => { speeches.update(s); updateStreams(); },
+  draft: (d) => {
+    if (d.done) { const cur = drafts.get(d.actor); if (cur) cur.done = true; }
+    else drafts.set(d.actor, d);
+    updateDrafts();
+  },
   poll: pollLive,
 });
 else if (params.get("file")) fetchJson("/api/games/" + encodeURIComponent(params.get("file"))).then(load).catch((e) => showError(e.message));

@@ -32,6 +32,21 @@ export interface Agent {
 export interface DecideHooks {
   /** The speech so far (the whole text, not a delta). "" means start over, e.g. on a retry. */
   onSpeech?: (textSoFar: string) => void;
+  /** Moderator view only: the whole reply so far and the model's own thinking summary so far. */
+  onDraft?: (draft: { text: string; thinking: string }) => void;
+}
+
+/** A decision in progress, for the moderator view only: who is deciding what, and the raw reply as it arrives. */
+export interface DraftStream {
+  actor: PlayerId;
+  speaker: string;
+  kind: DecisionKind;
+  day: number;
+  /** The raw reply so far (JSON with assessment, notes and the move). */
+  text: string;
+  /** The model's own thinking summary so far, when the model returns one. */
+  thinking: string;
+  done: boolean;
 }
 
 /** A speech being written right now. Seen by the same players who will see the finished speech. */
@@ -254,12 +269,19 @@ export class Game {
       const s: SpeechStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, visibility, text: text.slice(0, this.rules.maxSpeechChars), done };
       for (const l of this.streamListeners) l(s);
     };
-    const hooks: DecideHooks | undefined =
-      SPEECH_KINDS.includes(req.kind) && this.streamListeners.length
-        ? { onSpeech: (text) => { streamed = true; stream(text, false); } }
-        : undefined;
+    const draft = (text: string, thinking: string, done: boolean) => {
+      const d: DraftStream = { actor: id, speaker: this.label(id), kind: req.kind, day: this.day, text, thinking, done };
+      for (const l of this.draftListeners) l(d);
+    };
+    const hooks: DecideHooks = {};
+    if (SPEECH_KINDS.includes(req.kind) && this.streamListeners.length) hooks.onSpeech = (text) => { streamed = true; stream(text, false); };
+    if (this.draftListeners.length) {
+      hooks.onDraft = (d) => draft(d.text, d.thinking, false);
+      // Show who is deciding what right away, even for people and bots that don't stream.
+      draft("", "", false);
+    }
     try {
-      const res = await p.agent.decide(view, req, hooks);
+      const res = await p.agent.decide(view, req, hooks.onSpeech || hooks.onDraft ? hooks : undefined);
       decision = res.decision ?? {};
       meta = res.meta ?? {};
     } catch (e) {
@@ -267,6 +289,7 @@ export class Game {
       decision = {};
     } finally {
       if (streamed) stream("", true);
+      if (this.draftListeners.length) draft("", "", true);
     }
     const problem = this.checkDecision(req, decision);
     if (problem) {
@@ -339,6 +362,12 @@ export class Game {
 
   private stopped = false;
   private streamListeners: ((s: SpeechStream) => void)[] = [];
+  private draftListeners: ((d: DraftStream) => void)[] = [];
+
+  /** Listen to every decision as it is made, including private replies. Moderator view only. */
+  onDraft(listener: (d: DraftStream) => void): void {
+    this.draftListeners.push(listener);
+  }
 
   /** Listen to speeches as they are written. Check s.visibility before showing one to a player. */
   onStream(listener: (s: SpeechStream) => void): void {

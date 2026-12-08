@@ -197,19 +197,33 @@ export class LLMAgent implements Agent {
       let raw = "";
       let shown = "";
       if (onSpeech && (attempt > 0 || minimal)) onSpeech("");
-      const onText = onSpeech
-        ? (chunk: string) => {
-            raw += chunk;
-            const speech = partialJsonString(raw, "speech");
-            if (speech !== null && speech !== shown) {
-              shown = speech;
-              onSpeech(speech);
+      // The moderator view also gets the whole reply and the model's own thinking summary as they arrive.
+      // Display only: nothing here asks the model for reasoning.
+      const onDraft = this.hooks?.onDraft;
+      let thinkingSoFar = "";
+      const onText =
+        onSpeech || onDraft
+          ? (chunk: string) => {
+              raw += chunk;
+              onDraft?.({ text: raw, thinking: thinkingSoFar });
+              if (!onSpeech) return;
+              const speech = partialJsonString(raw, "speech");
+              if (speech !== null && speech !== shown) {
+                shown = speech;
+                onSpeech(speech);
+              }
             }
+          : undefined;
+      const onThinking = onDraft
+        ? (chunk: string) => {
+            thinkingSoFar += chunk;
+            onDraft({ text: raw, thinking: thinkingSoFar });
           }
         : undefined;
       try {
         const res = await this.opts.provider.complete({
           onText,
+          onThinking,
           model: this.opts.model,
           system,
           user,

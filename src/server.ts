@@ -12,7 +12,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
 import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
-import type { Game, GameResult, SpeechStream } from "./engine/game.ts";
+import type { DraftStream, Game, GameResult, SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import type { Team } from "./engine/types.ts";
 import { collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
@@ -35,6 +35,8 @@ interface Watcher {
 /** How often each kind of viewer gets a fresh snapshot at most (ms). The moderator's includes every brain, so it is slower. */
 const SNAPSHOT_MS = { normal: 40, moderator: 300 };
 const SPEECH_MS = 50;
+/** Decisions in progress go to the moderator view, batched a little more. */
+const DRAFT_MS = 120;
 const HEARTBEAT_MS = 8000;
 /** Most live streams one room serves at once. */
 const MAX_WATCHERS = 300;
@@ -124,8 +126,9 @@ export class Room {
   private error?: string;
   private watchers = new Set<Watcher>();
   private teams = new Map<string, Team>();
-  private timers: { normal?: ReturnType<typeof setTimeout>; moderator?: ReturnType<typeof setTimeout>; speech?: ReturnType<typeof setTimeout> } = {};
+  private timers: { normal?: ReturnType<typeof setTimeout>; moderator?: ReturnType<typeof setTimeout>; speech?: ReturnType<typeof setTimeout>; draft?: ReturnType<typeof setTimeout> } = {};
   private pendingSpeech = new Map<string, SpeechStream>();
+  private pendingDraft = new Map<string, DraftStream>();
 
   constructor(private opts: RoomOptions) {
     this.code = opts.code ?? newRoomCode();
@@ -269,6 +272,7 @@ export class Room {
     for (const p of view.players) this.teams.set(p.id, p.team);
     game.log.onEvent(() => this.changed());
     game.onStream((st) => this.onSpeech(st));
+    game.onDraft((d) => this.onDraft(d));
     this.status = "running";
     this.touch();
     game
@@ -476,6 +480,33 @@ export class Room {
       this.pendingSpeech.clear();
       for (const p of all) this.sendSpeech(p);
     }, SPEECH_MS);
+  }
+
+  private onDraft(d: DraftStream) {
+    if (![...this.watchers].some((w) => w.mode.kind === "moderator")) return;
+    const key = `${d.actor}:${d.kind}`;
+    if (d.done || (!d.text && !d.thinking)) {
+      // Starts and ends go out right away, after anything pending for the same decision.
+      const last = this.pendingDraft.get(key);
+      this.pendingDraft.delete(key);
+      if (last && !d.done) this.sendDraft(last);
+      this.sendDraft(d);
+      return;
+    }
+    this.pendingDraft.set(key, d);
+    if (this.timers.draft) return;
+    this.timers.draft = setTimeout(() => {
+      this.timers.draft = undefined;
+      const all = [...this.pendingDraft.values()];
+      this.pendingDraft.clear();
+      for (const p of all) this.sendDraft(p);
+    }, DRAFT_MS);
+  }
+
+  /** Decisions in progress hold private replies, so only the moderator view gets them. */
+  private sendDraft(d: DraftStream) {
+    const data = JSON.stringify({ actor: d.actor, speaker: d.speaker, kind: d.kind, day: d.day, text: d.text.slice(-6000), thinking: d.thinking.slice(-6000), done: d.done });
+    for (const w of this.watchers) if (w.mode.kind === "moderator") w.send("draft", data);
   }
 
   private sendSpeech(st: SpeechStream) {

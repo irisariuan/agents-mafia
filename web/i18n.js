@@ -162,6 +162,26 @@ const UI = {
     selectPlayer: "Show {name}'s reasoning",
     noGameYet: "No game has been set up yet. Ask the host for the link.",
     liveWaiting: "Waiting for the game to start…",
+    tokensHeader: "Tokens",
+    privateTo: "private · {who}",
+    decidingNow: "Deciding now: {kind}",
+    deciding: "deciding",
+    rawReply: "Reply so far",
+    modelThinking: "Model's thinking summary",
+    outSpeech: "Said",
+    outTarget: "Target",
+    outAction: "Action",
+    outRaiseHand: "Asked to say more",
+    outInterrupt: "Interrupt",
+    yes: "Yes",
+    no: "No",
+    tokensUsed: "Tokens in {in} · out {out}",
+    notesAfter: "Notebook after this decision",
+    assessment: "Assessment",
+    decisionsSummary: "{n} decisions · tokens in {in} · out {out} · {f} fallback moves",
+    modelLabel: "Model: {model}",
+    errorLabel: "Problem: {error}",
+    waitingForPerson: "Waiting for a person or bot to answer…",
     speakingNow: "{name} is speaking…",
     wolvesSpeaking: "{name} is speaking to the wolves…",
     connLive: "Live",
@@ -457,6 +477,26 @@ const UI = {
     selectPlayer: "查看 {name} 的思考",
     noGameYet: "还没有设置游戏，请向房主索取链接。",
     liveWaiting: "等待游戏开始……",
+    tokensHeader: "Token",
+    privateTo: "私密 · {who}",
+    decidingNow: "正在决定：{kind}",
+    deciding: "决定中",
+    rawReply: "目前的回复",
+    modelThinking: "模型思考摘要",
+    outSpeech: "发言",
+    outTarget: "目标",
+    outAction: "行动",
+    outRaiseHand: "申请继续发言",
+    outInterrupt: "插话",
+    yes: "是",
+    no: "否",
+    tokensUsed: "输入 {in} · 输出 {out} 个 token",
+    notesAfter: "此次决定后的笔记",
+    assessment: "判断",
+    decisionsSummary: "{n} 次决定 · 输入 {in} · 输出 {out} 个 token · {f} 次默认行动",
+    modelLabel: "模型：{model}",
+    errorLabel: "问题：{error}",
+    waitingForPerson: "等待真人或机器人回答……",
     speakingNow: "{name} 正在发言……",
     wolvesSpeaking: "{name} 正在对狼队发言……",
     connLive: "实时",
@@ -752,6 +792,26 @@ const UI = {
     selectPlayer: "查看 {name} 的思考",
     noGameYet: "還沒有設定遊戲，請向房主索取連結。",
     liveWaiting: "等待遊戲開始…",
+    tokensHeader: "Token",
+    privateTo: "私密 · {who}",
+    decidingNow: "正在決定：{kind}",
+    deciding: "決定中",
+    rawReply: "目前的回覆",
+    modelThinking: "模型思考摘要",
+    outSpeech: "發言",
+    outTarget: "目標",
+    outAction: "行動",
+    outRaiseHand: "申請繼續發言",
+    outInterrupt: "插話",
+    yes: "是",
+    no: "否",
+    tokensUsed: "輸入 {in} · 輸出 {out} 個 token",
+    notesAfter: "此次決定後的筆記",
+    assessment: "判斷",
+    decisionsSummary: "{n} 次決定 · 輸入 {in} · 輸出 {out} 個 token · {f} 次預設行動",
+    modelLabel: "模型：{model}",
+    errorLabel: "問題：{error}",
+    waitingForPerson: "等待真人或機器人回答…",
     speakingNow: "{name} 正在發言…",
     wolvesSpeaking: "{name} 正在對狼隊發言…",
     connLive: "即時",
@@ -1036,6 +1096,26 @@ const UI = {
     selectPlayer: "{name} の思考を表示",
     noGameYet: "まだゲームが設定されていません。ホストにリンクを聞いてください。",
     liveWaiting: "ゲームの開始を待っています…",
+    tokensHeader: "トークン",
+    privateTo: "非公開 · {who}",
+    decidingNow: "決定中：{kind}",
+    deciding: "決定中",
+    rawReply: "ここまでの返答",
+    modelThinking: "モデルの思考の要約",
+    outSpeech: "発言",
+    outTarget: "対象",
+    outAction: "行動",
+    outRaiseHand: "追加発言を希望",
+    outInterrupt: "割り込み",
+    yes: "はい",
+    no: "いいえ",
+    tokensUsed: "入力 {in} · 出力 {out} トークン",
+    notesAfter: "この決定後のメモ",
+    assessment: "評価",
+    decisionsSummary: "決定 {n} 回 · 入力 {in} · 出力 {out} トークン · 代替行動 {f} 回",
+    modelLabel: "モデル：{model}",
+    errorLabel: "問題：{error}",
+    waitingForPerson: "人間またはボットの回答を待っています…",
     speakingNow: "{name} が発言中…",
     wolvesSpeaking: "{name} が人狼に向けて発言中…",
     connLive: "ライブ",
@@ -1320,6 +1400,26 @@ const UI = {
     selectPlayer: "{name}의 생각 보기",
     noGameYet: "아직 게임이 설정되지 않았습니다. 방장에게 링크를 요청하세요.",
     liveWaiting: "게임 시작을 기다리는 중…",
+    tokensHeader: "토큰",
+    privateTo: "비공개 · {who}",
+    decidingNow: "결정 중: {kind}",
+    deciding: "결정 중",
+    rawReply: "지금까지의 응답",
+    modelThinking: "모델의 생각 요약",
+    outSpeech: "발언",
+    outTarget: "대상",
+    outAction: "행동",
+    outRaiseHand: "추가 발언 요청",
+    outInterrupt: "끼어들기",
+    yes: "예",
+    no: "아니요",
+    tokensUsed: "입력 {in} · 출력 {out} 토큰",
+    notesAfter: "이 결정 후의 메모",
+    assessment: "판단",
+    decisionsSummary: "결정 {n}회 · 입력 {in} · 출력 {out} 토큰 · 기본 행동 {f}회",
+    modelLabel: "모델: {model}",
+    errorLabel: "문제: {error}",
+    waitingForPerson: "사람이나 봇의 응답을 기다리는 중…",
     speakingNow: "{name} 님이 말하는 중…",
     wolvesSpeaking: "{name} 님이 늑대들에게 말하는 중…",
     connLive: "실시간",
@@ -1524,12 +1624,23 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function eventTag(e) {
+/**
+ * The chip in front of a log line that isn't public. players (optional) is the list of {id, name}, so
+ * a private line says whose it is; meId marks the reader's own seat as "you".
+ */
+function eventTag(e, players, meId) {
   const v = e.visibility;
   // Tags are interface text inside a log that is in the game's language.
   const l = `lang="${langTag(uiLang)}"`;
   if (v.kind === "team") return `<span class="tag wolf" ${l}>${t("wolvesOnly")}</span>`;
-  if (v.kind === "players") return `<span class="tag priv" ${l}>${t("private")}</span>`;
+  if (v.kind === "players") {
+    const who = v.ids.map((id) => {
+      if (id === meId) return t("you");
+      const p = players && players.find((x) => x.id === id);
+      return p ? `${p.name} (${p.id})` : id;
+    }).join(", ");
+    return `<span class="tag priv" ${l}>${esc(t("privateTo", { who }))}</span>`;
+  }
   if (v.kind === "moderator") return `<span class="tag mod" ${l}>${t("moderator")}</span>`;
   return "";
 }
@@ -1652,6 +1763,7 @@ function liveConnect(target, handlers) {
   const onEvent = (event, data) => {
     if (event === "state") { stopPoll(); handlers.status && handlers.status(true); handlers.state(JSON.parse(data)); }
     else if (event === "speech" && handlers.speech) handlers.speech(JSON.parse(data));
+    else if (event === "draft" && handlers.draft) handlers.draft(JSON.parse(data));
   };
   const lost = (delay) => {
     handlers.status && handlers.status(false);
@@ -1707,6 +1819,7 @@ function liveConnect(target, handlers) {
     es = new EventSource(target);
     es.addEventListener("state", (e) => onEvent("state", e.data));
     es.addEventListener("speech", (e) => onEvent("speech", e.data));
+    es.addEventListener("draft", (e) => onEvent("draft", e.data));
     es.onopen = () => { stopPoll(); handlers.status && handlers.status(true); };
     es.onerror = () => {
       handlers.status && handlers.status(false);
