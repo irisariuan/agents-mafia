@@ -135,6 +135,20 @@ export function toDecision(raw: unknown, req: DecisionRequest): Decision {
     d.target = action === "poison" ? target : null;
     return d;
   }
+  const bool = (v: unknown) => (typeof v === "boolean" ? v : v === "true" || v === "yes" ? true : v === "false" || v === "no" ? false : undefined);
+  if (req.kind === "sheriff_run" || req.kind === "sheriff_withdraw") {
+    const key = req.kind === "sheriff_run" ? "run" : "withdraw";
+    const v = bool(r[key]);
+    if (v === undefined) throw new Error(`"${key}" must be true or false`);
+    d[key] = v;
+    return d;
+  }
+  if (req.kind === "sheriff_order") {
+    const v = str(r.direction)?.toLowerCase().replace(/[\s_-]/g, "");
+    if (v !== "clockwise" && v !== "counterclockwise" && v !== "anticlockwise") throw new Error('"direction" must be "clockwise" or "counterclockwise"');
+    d.direction = v === "clockwise" ? "clockwise" : "counterclockwise";
+    return d;
+  }
   if (req.kind === "cupid_link") {
     const secondRaw = str(r.second_target ?? r.target2)?.trim().toUpperCase();
     const legal = req.options?.join(", ");

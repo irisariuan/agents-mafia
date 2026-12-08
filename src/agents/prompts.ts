@@ -59,6 +59,11 @@ export function rulesText(rules: Rules, roleCounts: PlayerView["roleCounts"]): s
       ? "The village wins when all wolves are dead. The wolves win when all plain villagers are dead, or all power roles are dead, or wolves are at least as many as everyone else."
       : "The village wins when all wolves are dead. The wolves win when they are at least as many as all other living players.",
     ...(rules.anonymousVotes ? ["Day votes are secret: only the number of votes each player got (and how many abstained) is announced, never who voted for whom. You know only your own vote."] : []),
+    ...(rules.sheriff
+      ? [
+          "Sheriff: on day 1, before the discussion, players choose whether to run for sheriff. Candidates give campaign speeches and may then withdraw; the players who never ran vote among the rest (a tie means the tied candidates speak again and the voters revote; a second tie means no sheriff). The sheriff's day vote counts as 1.5 votes. Each day the sheriff picks which way the discussion goes; it starts next to them and they speak last. When the sheriff dies they pass the badge to a living player or tear it up.",
+        ]
+      : []),
     `When a player dies, the moderator reveals ${rules.deathReveal === "none" ? "nothing about their role" : rules.deathReveal === "team" ? "only their team" : "their role"}.`,
   ];
   if (roleCounts.seer) lines.push("Seer: each night checks one player and privately learns wolf or good.");
@@ -207,7 +212,7 @@ export function userPrompt(view: PlayerView, req: DecisionRequest, minimal = fal
   const table = view.players
     .map((p) => {
       const status = p.alive ? "alive" : "dead";
-      const extra = [p.revealed ? `revealed: ${p.revealed}` : "", p.alive && !p.canVote ? "cannot vote" : "", p.id === view.me.id ? "you" : ""]
+      const extra = [p.sheriff ? "sheriff" : "", p.revealed ? `revealed: ${p.revealed}` : "", p.alive && !p.canVote ? "cannot vote" : "", p.id === view.me.id ? "you" : ""]
         .filter(Boolean)
         .join(", ");
       return `- ${p.name} (${p.id}), seat ${p.seat}: ${status}${extra ? ` (${extra})` : ""}`;
@@ -237,6 +242,7 @@ export function userPrompt(view: PlayerView, req: DecisionRequest, minimal = fal
       `You linked ${linked.lovers.map((id) => playerLabel(view, id)).join(" and ")} as lovers.` +
         (linked.thirdSide ? " They are a wolf and a non-wolf, so you are on their side now: you win if the two lovers are the last players alive." : " They are on the same team, so you play for the village."),
     );
+  if (view.players.find((p) => p.id === view.me.id)?.sheriff) knowledge.push("You hold the sheriff's badge: your day vote counts as 1.5.");
   if (view.me.role === "hidden_wolf" && view.teammates.length) knowledge.push("The wolves do not know you are on their side.");
   if ("lastProtected" in view.private) {
     const last = view.private.lastProtected as string | null;
@@ -286,6 +292,12 @@ function shapeHint(req: DecisionRequest, minimal = false): string {
       return `{${base}"action": "save" | "poison" | "none", "target": "<player id to poison, or none>"}`;
     case "cupid_link":
       return `{${base}"target": "<first lover's id>", "second_target": "<second lover's id>"}`;
+    case "sheriff_run":
+      return `{${base}"run": true | false}`;
+    case "sheriff_withdraw":
+      return `{${base}"withdraw": true | false}`;
+    case "sheriff_order":
+      return `{${base}"direction": "clockwise" | "counterclockwise"}`;
     default:
       return `{${base}"target": "<player id${req.allowNone ? ', or none' : ""}>"}`;
   }
@@ -317,6 +329,15 @@ export function decisionSchema(req: DecisionRequest, minimal = false): Record<st
   } else if (req.kind === "interrupt") {
     props.interrupt = { type: "boolean", description: `true to spend ${req.interruptCost ?? 2} say tokens and speak next, right now; false to let the conversation go on.` };
     required.push("interrupt");
+  } else if (req.kind === "sheriff_run") {
+    props.run = { type: "boolean", description: "true to run for sheriff, false to stay out and vote." };
+    required.push("run");
+  } else if (req.kind === "sheriff_withdraw") {
+    props.withdraw = { type: "boolean", description: "true to drop out of the sheriff race, false to stay in." };
+    required.push("withdraw");
+  } else if (req.kind === "sheriff_order") {
+    props.direction = { type: "string", enum: ["clockwise", "counterclockwise"] };
+    required.push("direction");
   } else if (req.kind === "cupid_link") {
     props.target = { type: "string", enum: [...(req.options ?? [])], description: "The first lover." };
     props.second_target = { type: "string", enum: [...(req.options ?? [])], description: "The second lover, a different player." };

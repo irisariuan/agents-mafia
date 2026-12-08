@@ -151,6 +151,8 @@ export interface GameResult {
   rules: Rules;
   /** side: who this player wins with, when it is not their team (lovers on opposite teams, and their Cupid). */
   players: { id: PlayerId; name: string; seat: number; role: RoleName; team: Team; alive: boolean; agent: string; style?: string; side?: Winner }[];
+  /** Who held the sheriff's badge at the end, if anyone. */
+  sheriff?: PlayerId;
   /** The two players Cupid linked, if any. */
   lovers?: [PlayerId, PlayerId];
   events: EventLog["events"];
@@ -214,6 +216,8 @@ export class Game {
   private lovers: [PlayerId, PlayerId] | null = null;
   /** Who was voted out on the most recent day, for the Gravekeeper. */
   private lastVotedOut: PlayerId | null = null;
+  /** Who holds the sheriff's badge. */
+  private sheriff: PlayerId | null = null;
   /** Who reads the wolves' channel tonight: the whole team, or just the hunting wolves when a Hidden Wolf hunts. */
   private wolfVis: Visibility = WOLVES;
   private winner: Winner | null = null;
@@ -332,6 +336,7 @@ export class Game {
       alive: p.alive,
       canVote: p.canVote,
       revealed: this.publicRevealOf(p),
+      ...(this.sheriff === p.id ? { sheriff: true } : {}),
     }));
     return {
       me: { id: me.id, name: me.name, seat: me.seat, role: me.role, team: me.team, alive: me.alive, style: me.style },
@@ -486,7 +491,7 @@ export class Game {
       thinking: decision.thinking,
       nativeThinking: decision.nativeThinking,
       notes: decision.notes,
-      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
+      output: { speech: decision.speech, target: decision.target, ...(decision.target2 ? { target2: decision.target2 } : {}), ...(decision.run !== undefined ? { run: decision.run } : {}), ...(decision.withdraw !== undefined ? { withdraw: decision.withdraw } : {}), ...(decision.direction ? { direction: decision.direction } : {}), action: decision.action, raiseHand: decision.raiseHand, interrupt: decision.interrupt, longSpeech: decision.longSpeech },
       fallback: fallback || meta.fallback || undefined,
       error: error ?? meta.error,
       model: meta.model ?? p.agent.label,
@@ -508,6 +513,9 @@ export class Game {
     if (req.kind === "interrupt") {
       return typeof d.interrupt === "boolean" ? null : "missing interrupt";
     }
+    if (req.kind === "sheriff_run") return typeof d.run === "boolean" ? null : "missing run";
+    if (req.kind === "sheriff_withdraw") return typeof d.withdraw === "boolean" ? null : "missing withdraw";
+    if (req.kind === "sheriff_order") return d.direction === "clockwise" || d.direction === "counterclockwise" ? null : "missing direction";
     if (req.kind === "cupid_link") {
       if (!d.target || !d.target2) return "pick two players";
       if (d.target === d.target2) return "pick two different players";
@@ -542,6 +550,12 @@ export class Game {
         return { raiseHand: false };
       case "interrupt":
         return { interrupt: false };
+      case "sheriff_run":
+        return { run: false };
+      case "sheriff_withdraw":
+        return { withdraw: false };
+      case "sheriff_order":
+        return { direction: "clockwise" };
       case "cupid_link": {
         const [a, b] = this.rng.shuffle(req.options ?? []);
         return { target: a ?? null, target2: b ?? null };
@@ -876,6 +890,7 @@ export class Game {
 
   /** Hunters and Wolf Kings shoot when they die, unless they were poisoned or died of heartbreak. */
   private async deathTriggers(deaths: Death[]) {
+    await this.passBadge(deaths);
     for (const d of deaths) {
       if (this.checkWin()) return;
       const p = this.get(d.id);
@@ -1097,12 +1112,210 @@ export class Game {
     }
   }
 
+  // ---------- sheriff ----------
+
+  /**
+   * Day 1 sheriff election. Everyone alive decides at once whether to run. Candidates give
+   * campaign speeches (a conversation of their own, so say tokens, interrupts and long speeches
+   * work as usual), then each may withdraw. A White Wolf King may self-destruct after the
+   * speeches, which cancels the election and ends the day. Players who never ran vote among the
+   * candidates left; a tie means the tied candidates speak again and the same voters revote, and a
+   * second tie loses the badge. Returns true if the day ended during the election.
+   */
+  private async sheriffElection(): Promise<boolean> {
+    this.emit("phase", PUBLIC, this.t("sheriff_begins"));
+    const living = this.alive();
+    const answers = await Promise.all(
+      living.map(async (p) => {
+        const d = await this.ask(p.id, {
+          kind: "sheriff_run",
+          day: this.day,
+          prompt:
+            "The sheriff election begins. Do you run for sheriff? The sheriff's day vote counts as 1.5 votes, they choose which way the discussion goes and speak last, and they pass the badge on when they die. Candidates give a campaign speech; players who don't run vote.",
+          promptKey: "prompt_sheriff_run",
+        });
+        return d.run === true ? p : null;
+      }),
+    );
+    let candidates = answers.filter((p): p is PlayerState => !!p);
+    this.emit("sheriff_candidates", PUBLIC, candidates.length ? this.t("sheriff_candidates", { names: candidates.map((p) => this.label(p.id)).join(", ") }) : this.t("sheriff_no_candidates"), {
+      data: { ids: candidates.map((p) => p.id) },
+    });
+    if (!candidates.length) return false;
+    const ranIds = new Set(candidates.map((p) => p.id));
+    if (candidates.length === living.length) {
+      // Nobody is left to vote.
+      this.emit("sheriff_result", PUBLIC, this.t("sheriff_none"), { data: { sheriff: null } });
+      return false;
+    }
+
+    // Campaign speeches.
+    const conv = this.conversation(candidates, "day");
+    for (const c of candidates) {
+      if (!c.alive) continue;
+      await this.say(conv, c.id, () =>
+        this.daySpeech(c.id, "Give your campaign speech for sheriff. Everyone alive will hear you.", "prompt_sheriff_speech", { sheriff: true }),
+      );
+    }
+    this.currentConv = null;
+
+    // A White Wolf King may self-destruct now: no sheriff, and the day ends.
+    if (await this.dayActions(["white_wolf_king"])) {
+      this.emit("sheriff_result", PUBLIC, this.t("sheriff_cancelled"), { data: { sheriff: null } });
+      return true;
+    }
+    if (this.checkWin()) return true;
+
+    // Withdrawals.
+    candidates = candidates.filter((c) => c.alive);
+    if (candidates.length > 1) {
+      const stays = await Promise.all(
+        candidates.map(async (c) => {
+          const d = await this.ask(c.id, {
+            kind: "sheriff_withdraw",
+            day: this.day,
+            prompt: "Campaign speeches are over. Do you stay in the sheriff race or withdraw? A player who withdraws cannot vote for sheriff.",
+            promptKey: "prompt_sheriff_withdraw",
+          });
+          return { c, withdraw: d.withdraw === true };
+        }),
+      );
+      for (const s of stays.filter((x) => x.withdraw)) {
+        this.emit("sheriff_withdraw", PUBLIC, this.t("sheriff_withdraw", { name: this.label(s.c.id) }), { actor: s.c.id });
+      }
+      candidates = stays.filter((x) => !x.withdraw).map((x) => x.c);
+    }
+    if (!candidates.length) {
+      this.emit("sheriff_result", PUBLIC, this.t("sheriff_none"), { data: { sheriff: null } });
+      return false;
+    }
+    if (candidates.length === 1) {
+      this.setSheriff(candidates[0]!.id);
+      this.emit("sheriff_result", PUBLIC, this.t("sheriff_unopposed", { name: this.label(candidates[0]!.id) }), { data: { sheriff: candidates[0]!.id } });
+      return false;
+    }
+
+    const voters = this.alive().filter((p) => !ranIds.has(p.id) && p.canVote);
+    let ids = candidates.map((c) => c.id);
+    let tied = await this.sheriffVote(voters, ids);
+    if (tied.length > 1) {
+      this.emit("phase", PUBLIC, this.t("sheriff_tie", { names: tied.map((id) => this.label(id)).join(", ") }));
+      for (const id of tied) {
+        await this.daySpeech(id, "You are tied in the sheriff vote. Make your case again before the revote.", "prompt_sheriff_tie", { sheriff: true, tie: true });
+      }
+      ids = tied;
+      tied = await this.sheriffVote(voters, ids);
+    }
+    if (tied.length !== 1) {
+      this.emit("sheriff_result", PUBLIC, this.t("sheriff_none"), { data: { sheriff: null } });
+      return false;
+    }
+    this.setSheriff(tied[0]!);
+    this.emit("sheriff_result", PUBLIC, this.t("sheriff_elected", { name: this.label(tied[0]!) }), { data: { sheriff: tied[0] } });
+    return false;
+  }
+
+  /** One round of sheriff voting (one vote each). Follows the anonymous-votes rule. Returns the leaders. */
+  private async sheriffVote(voters: PlayerState[], candidates: PlayerId[]): Promise<PlayerId[]> {
+    const ballots = await Promise.all(
+      voters.map(async (v) => {
+        const d = await this.ask(v.id, {
+          kind: "sheriff_vote",
+          day: this.day,
+          prompt: "Vote for the candidate you want as sheriff, or abstain.",
+          promptKey: "prompt_sheriff_vote",
+          options: this.rng.shuffle(candidates),
+          allowNone: true,
+        });
+        return { voter: v.id, target: d.target ?? null };
+      }),
+    );
+    const anonymous = this.rules.anonymousVotes;
+    for (const b of ballots) {
+      const text = b.target
+        ? this.t("sheriff_vote_cast", { voter: this.label(b.voter), target: this.label(b.target) })
+        : this.t("vote_abstain", { voter: this.label(b.voter) });
+      this.emit("sheriff_vote", anonymous ? only(b.voter) : PUBLIC, text, { actor: b.voter, data: { target: b.target, ...(anonymous ? { secret: true } : {}) } });
+    }
+    const counts = new Map<PlayerId, number>();
+    for (const b of ballots) if (b.target) counts.set(b.target, (counts.get(b.target) ?? 0) + 1);
+    const tally = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const abstained = ballots.filter((b) => !b.target).length;
+    const tallyText = tally.length ? tally.map(([id, n]) => `${this.label(id)} ${n}`).join(", ") : this.t("none");
+    this.emit("sheriff_vote", PUBLIC, this.t(anonymous ? "sheriff_tally_anon" : "sheriff_tally", { tally: tallyText, abstained }), {
+      data: { tally: Object.fromEntries(tally), ...(anonymous ? { anonymous: true, abstained } : {}) },
+    });
+    if (!tally.length) return [];
+    const top = tally[0]![1];
+    return tally.filter(([, n]) => n === top).map(([id]) => id);
+  }
+
+  private setSheriff(id: PlayerId | null) {
+    this.sheriff = id;
+  }
+
+  /**
+   * The sheriff chooses which way the day discussion goes. It starts next to the sheriff and
+   * the sheriff speaks last. Without a living sheriff, a random seat starts and it goes clockwise.
+   */
+  private async speakingOrder(): Promise<PlayerState[]> {
+    const living = this.alive();
+    const sheriff = this.sheriff ? this.get(this.sheriff) : null;
+    if (!sheriff?.alive) {
+      const start = this.rng.int(living.length);
+      return [...living.slice(start), ...living.slice(0, start)];
+    }
+    const d = await this.ask(sheriff.id, {
+      kind: "sheriff_order",
+      day: this.day,
+      prompt: "You are the sheriff. Choose which way today's discussion goes round the table: clockwise (up the seat numbers) or counterclockwise. It starts next to you and you speak last.",
+      promptKey: "prompt_sheriff_order",
+    });
+    const dir = d.direction === "counterclockwise" ? "counterclockwise" : "clockwise";
+    const ring = dir === "clockwise" ? living : [...living].reverse();
+    const i = ring.findIndex((p) => p.id === sheriff.id);
+    const order = [...ring.slice(i + 1), ...ring.slice(0, i), sheriff];
+    this.emit("sheriff_order", PUBLIC, this.t("sheriff_order", { name: this.label(sheriff.id), dir: this.t(`dir_${dir}`) }), {
+      actor: sheriff.id,
+      data: { direction: dir, order: order.map((p) => p.id) },
+    });
+    return order;
+  }
+
+  /** A sheriff who died passes the badge to a living player or tears it up. A self-destructing sheriff loses it. */
+  private async passBadge(deaths: Death[]) {
+    const d = deaths.find((x) => x.id === this.sheriff);
+    if (!d) return;
+    const from = d.id;
+    if (d.cause === "explode" || !this.alive().length) {
+      this.setSheriff(null);
+      this.emit("badge", PUBLIC, this.t("badge_lost", { name: this.label(from) }), { actor: from, data: { from, to: null } });
+      return;
+    }
+    const choice = await this.ask(from, {
+      kind: "sheriff_pass",
+      day: this.day,
+      prompt: "You were the sheriff and you have died. Pass the sheriff's badge to a living player, or choose none to tear it up.",
+      promptKey: "prompt_sheriff_pass",
+      options: this.alive().map((p) => p.id),
+      allowNone: true,
+    });
+    const to = choice.target ?? null;
+    this.setSheriff(to);
+    this.emit("badge", PUBLIC, to ? this.t("badge_passed", { from: this.label(from), to: this.label(to) }) : this.t("badge_torn", { name: this.label(from) }), {
+      actor: from,
+      data: { from, to },
+    });
+  }
+
   private async dayPhase() {
     this.phase = "day";
-    // Speaking order: start at a random living seat, go clockwise.
-    const living = this.alive();
-    const start = this.rng.int(living.length);
-    const order = [...living.slice(start), ...living.slice(0, start)];
+    if (this.rules.sheriff && this.day === 1) {
+      if (await this.sheriffElection()) return;
+      if (this.checkWin()) return;
+    }
+    // Speaking order: the sheriff's choice, or a random living seat going clockwise.
+    const order = await this.speakingOrder();
     const conv = this.conversation(order, "day");
     for (let round = 0; round < this.rules.speechRounds; round++) {
       for (const p of order) {
@@ -1157,6 +1370,11 @@ export class Game {
       p.idiotRevealed = true;
       p.canVote = false;
       this.emit("idiot_revealed", PUBLIC, this.t("idiot_revealed", { name: this.label(out) }), { actor: out });
+      if (this.sheriff === out) {
+        // A revealed Idiot can't vote, so the badge is lost.
+        this.setSheriff(null);
+        this.emit("badge", PUBLIC, this.t("badge_lost", { name: this.label(out) }), { actor: out, data: { from: out, to: null } });
+      }
       return;
     }
     const deaths = this.markDead([{ id: out, cause: "vote" }]);
@@ -1178,8 +1396,10 @@ export class Game {
    * is asked (all at once) whether to act. Actions resolve in seat order. Returns true if the
    * day ends now with no vote: a Knight's duel found a wolf, or a White Wolf King self-destructed.
    */
-  private async dayActions(): Promise<boolean> {
-    const actors = this.alive().filter((p) => (p.role === "knight" && !this.knightUsed[p.id]) || p.role === "white_wolf_king");
+  private async dayActions(roles: RoleName[] = ["knight", "white_wolf_king"]): Promise<boolean> {
+    const actors = this.alive().filter(
+      (p) => roles.includes(p.role) && ((p.role === "knight" && !this.knightUsed[p.id]) || p.role === "white_wolf_king"),
+    );
     if (!actors.length) return false;
     const answers = await Promise.all(
       actors.map(async (p) => {
@@ -1267,8 +1487,9 @@ export class Game {
         : this.t("vote_abstain", { voter: this.label(b.voter) });
       this.emit("vote_cast", anonymous ? only(b.voter) : PUBLIC, text, { actor: b.voter, data: { target: b.target, ...(anonymous ? { secret: true } : {}) } });
     }
+    // The sheriff's vote counts 1.5.
     const counts = new Map<PlayerId, number>();
-    for (const b of ballots) if (b.target) counts.set(b.target, (counts.get(b.target) ?? 0) + 1);
+    for (const b of ballots) if (b.target) counts.set(b.target, (counts.get(b.target) ?? 0) + (b.voter === this.sheriff ? 1.5 : 1));
     const tally = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     const abstained = ballots.filter((b) => !b.target).length;
     const tallyText = tally.length ? tally.map(([id, n]) => `${this.label(id)} ${n}`).join(", ") : this.t("none");
@@ -1364,6 +1585,7 @@ export class Game {
         ...(this.sideOf(p.id) !== p.team ? { side: this.sideOf(p.id) } : {}),
       })),
       ...(this.lovers ? { lovers: [...this.lovers] as [PlayerId, PlayerId] } : {}),
+      ...(this.sheriff ? { sheriff: this.sheriff } : {}),
       events: this.log.events,
       brains: this.brains,
       ...(this.currentConv?.limited ? { sayTokens: this.sayTokensFor("moderator") } : {}),

@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
-import { deadOf, EventLine, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
+import { Badge, deadOf, EventLine, sheriffOf, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
 import { langTag, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
@@ -26,7 +26,7 @@ interface Result {
   days: number;
   seed: number;
   rules: { language: string };
-  players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string }[];
+  players: { id: string; name: string; role: string; team: string; alive: boolean; agent: string; sheriff?: boolean }[];
   events: GameEvent[];
   brains: Record<string, { notebook: string; entries: BrainEntry[] }>;
   lovers?: [string, string];
@@ -191,6 +191,8 @@ function Replay(props: {
   const gl = langTag(result.rules.language);
   const events = result.events.filter((e) => visibleTo(result, e, seeAs));
   const dead = deadOf(result.events);
+  const sheriffId = sheriffOf(result.events);
+  const players = result.players.map((p) => (p.id === sheriffId ? { ...p, sheriff: true } : p));
   const brain = brainOf ? result.brains[brainOf] : undefined;
   const bp = result.players.find((p) => p.id === brainOf);
   // Show a speech in progress only to the view that would see the finished speech.
@@ -222,7 +224,7 @@ function Replay(props: {
 
   return (
     // Mention chips: roles beside names only in the moderator view ("everyone"); a click opens that player's brain.
-    <MentionProvider value={{ players: result.players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf }}>
+    <MentionProvider value={{ players, showRoles: seeAs === "all", chipHint: "chipBrain", onPick: pickBrain, activeId: brainOf }}>
       <div className="flex flex-col gap-3.5">
         <section className="panel" aria-label={t("gameOver")}>
           {over ? (
@@ -249,7 +251,7 @@ function Replay(props: {
           <select id="seeAs" className="w-full" value={seeAs} onChange={(e) => props.setSeeAs(e.target.value)}>
             <option value="all">{t("everyone")}</option>
             <option value="public">{t("publicOnly")}</option>
-            {result.players.map((p) => (
+            {players.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} ({p.id}) · {roleName(p.role)}
               </option>
@@ -261,7 +263,7 @@ function Replay(props: {
             {t("roles")}
           </h2>
           <ul className="m-0 list-none p-0">
-            {result.players.map((p) => {
+            {players.map((p) => {
               const u = result.brains[p.id] ? sumUsage(result.brains[p.id]!.entries) : { in: 0, out: 0 };
               const st = result.sayTokens;
               return (
@@ -276,6 +278,7 @@ function Replay(props: {
                     <span className={p.team === "wolves" ? "text-wolf" : ""}>
                       {p.name} ({p.id}) · {roleName(p.role)}
                     </span>
+                    {p.sheriff ? <Badge /> : null}
                     {result.lovers?.includes(p.id) ? <span title={t("lover")}> 💘<span className="sr-only">{t("lover")}</span></span> : null}
                     {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
                     <br />
@@ -300,7 +303,7 @@ function Replay(props: {
         </h2>
         <LogBox lang={gl} count={events.length} className="log max-h-[80vh]" follow={live}>
           {events.map((e) => (
-            <EventLine key={e.seq} e={e} players={result.players} meId={seeAs} dead={dead.get(e.seq)} />
+            <EventLine key={e.seq} e={e} players={players} meId={seeAs} dead={dead.get(e.seq)} />
           ))}
         </LogBox>
         {live ? <StreamLines lines={shown} lang={gl} /> : null}

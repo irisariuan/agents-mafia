@@ -66,6 +66,21 @@ export class ScriptedAgent implements Agent {
         const nonTeam = options.filter((o) => !knownGood.has(o));
         return { decision: { target: nonTeam.length && this.rng.next() < 0.7 ? this.rng.pick(nonTeam) : null } };
       }
+      case "sheriff_run":
+        return { decision: { run: this.rng.next() < (view.me.role === "seer" ? 0.7 : 0.3) } };
+      case "sheriff_withdraw":
+        return { decision: { withdraw: this.rng.next() < 0.15 } };
+      case "sheriff_order":
+        return { decision: { direction: this.rng.next() < 0.5 ? "clockwise" : "counterclockwise" } };
+      case "sheriff_vote": {
+        const nonWolf = options.filter((o) => !knownWolves.has(o));
+        const mates = options.filter((o) => knownGood.has(o));
+        return { decision: { target: mates.length ? this.rng.pick(mates) : nonWolf.length ? this.rng.pick(nonWolf) : null } };
+      }
+      case "sheriff_pass": {
+        const good = options.filter((o) => knownGood.has(o) && !knownWolves.has(o));
+        return { decision: { target: good.length ? this.rng.pick(good) : this.rng.next() < 0.7 ? pick() : null } };
+      }
       case "cupid_link": {
         const [a, b] = this.rng.shuffle(options);
         return { decision: { target: a ?? null, target2: b ?? null } };

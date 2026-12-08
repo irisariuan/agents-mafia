@@ -10,6 +10,31 @@ export interface Player {
   team?: string;
   /** false once the player is out. Chips outside a game log use this (the state now). */
   alive?: boolean;
+  /** Holds the sheriff's badge now. */
+  sheriff?: boolean;
+}
+
+export const BADGE_ICON = "🎖️";
+
+/** Who holds the sheriff's badge after these events (public sheriff_result and badge events), or null. */
+export function sheriffOf(events: GameEvent[]): string | null {
+  let id: string | null = null;
+  for (const e of events) {
+    if (e.type === "sheriff_result") id = (e.data?.sheriff as string | null) ?? null;
+    else if (e.type === "badge") id = (e.data?.to as string | null) ?? null;
+  }
+  return id;
+}
+
+/** The sheriff's badge beside a name, with a text label for screen readers. */
+export function Badge() {
+  return (
+    <span title={t("sheriff")}>
+      {" "}
+      <span aria-hidden="true">{BADGE_ICON}</span>
+      <span className="sr-only">({t("sheriff")})</span>
+    </span>
+  );
 }
 
 /**
@@ -158,6 +183,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
         ) : null}
       </span>
       {you ? t("you") : p.name}
+      {p.sheriff ? <Badge /> : null}
       <span className="chip-more">
         <span className="chip-more-in">
           {"\u00a0"}

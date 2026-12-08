@@ -46,6 +46,7 @@ Options for play and batch:
   --say-tokens <n>       Extra speeches each player may make per conversation (0 = no limit)
   --no-follow-ups        Don't ask players if they want to say more after each round
   --anonymous-votes      Secret day votes: only the tally is announced (the replay still has every ballot)
+  --sheriff              Day 1 sheriff election (the sheriff's vote counts 1.5; badge passes on death)
   --show-say-tokens      Everyone sees everyone's remaining say tokens (default: only their own)
   --retries <n>          Automatic retries for a failed model request (default 4), then you are asked
   --retry-delay <ms>     First retry delay, doubling each time with jitter (default 1000)
@@ -106,7 +107,7 @@ function parseArgs(argv: string[]) {
       const eq = key.indexOf("=");
       if (eq > 0) {
         (flags[key.slice(0, eq)] ??= []).push(key.slice(eq + 1));
-      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "no-reflect", "clear", "native-thinking", "open", "dev", "prebuilt", "in-process"].includes(key)) {
+      } else if (["bots", "show-private", "show-brains", "quiet", "json", "help", "auto-start", "no-follow-ups", "show-say-tokens", "anonymous-votes", "sheriff", "no-reflect", "clear", "native-thinking", "open", "dev", "prebuilt", "in-process"].includes(key)) {
         (flags[key] ??= []).push("true");
       } else {
         (flags[key] ??= []).push(argv[++i] ?? "");
@@ -148,6 +149,7 @@ function overridesFrom(args: ReturnType<typeof parseArgs>): Overrides {
       ...(args.has("no-follow-ups") ? { followUps: false } : {}),
       ...(args.has("show-say-tokens") ? { showSayTokens: true } : {}),
       ...(args.has("anonymous-votes") ? { anonymousVotes: true } : {}),
+      ...(args.has("sheriff") ? { sheriff: true } : {}),
     },
   };
 }
