@@ -5,6 +5,7 @@ import { normalizeGlossary } from "./glossary.ts";
 import { EventLog, MODERATOR, PUBLIC, WOLVES, only } from "./log.ts";
 import { ROLES, ROLE_NAMES, SHOOTER_ROLES, channelTeam, seerSeesWolf } from "./roles.ts";
 import { Rng } from "./rng.ts";
+import { NAME_SETS, pickNames } from "./names.ts";
 import type {
   BrainEntry,
   Decision,
@@ -205,11 +206,8 @@ export function cleanStyle(s: string): string {
   return String(s ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_STYLE_CHARS);
 }
 
-export const DEFAULT_NAMES = [
-  "Alex", "Blair", "Casey", "Drew", "Emery", "Finley", "Gray", "Harper",
-  "Indy", "Jules", "Kai", "Logan", "Morgan", "Noel", "Oakley", "Parker",
-  "Quinn", "Reese", "Sage", "Taylor",
-];
+/** The English name list. Games pick names with the playerNames rule (see names.ts). */
+export const DEFAULT_NAMES: readonly string[] = NAME_SETS.en;
 
 export class Game {
   readonly rules: Rules;
@@ -267,7 +265,7 @@ export class Game {
       if ([...opts.deal].sort().join() !== [...deck].sort().join()) throw new Error("deal does not match role counts");
       dealt = [...opts.deal];
     }
-    const names = opts.names ?? this.rng.shuffle(DEFAULT_NAMES);
+    const names = opts.names ?? pickNames(this.rules.playerNames, this.rules.language, this.rng);
 
     this.players = opts.agents.map((agent, i) => {
       const role = dealt[i] as RoleName;

@@ -14,6 +14,7 @@ import { PersonalityStore, parsePersonality } from "./personalities.ts";
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_WRITERS, MemoryStore, parseWriters, reflectOnReplay, replaySeats } from "./memory.ts";
 import { HttpError, RoomServer, callJson, json, type RoomHandle, type RoomInfo, type WorkerSettings } from "./server.ts";
 import { agentFromLabel, type GameConfig, type PlayerConfig } from "./setup.ts";
+import { NAME_CHOICES } from "./engine/names.ts";
 
 export interface AppOptions {
   /** Base config file (providers, defaults). */
@@ -562,6 +563,7 @@ export const RULE_CHOICES: Record<string, string[]> = {
   deathReveal: ["none", "team", "role"],
   witchSelfSave: ["never", "first_night", "always"],
   nightLastWords: ["never", "first_night", "always"],
+  playerNames: [...NAME_CHOICES],
 };
 
 function parseRules(raw: unknown): Partial<Rules> {

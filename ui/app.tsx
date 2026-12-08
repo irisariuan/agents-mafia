@@ -737,6 +737,20 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
           <p className="hint" id="langHint">
             {lang && lang.moderatorTranslated ? "" : t("moderatorEnglish")}
           </p>
+          {opts.ruleChoices.playerNames ? (
+            <div className={row}>
+              <div className="field">
+                <label htmlFor="rule-playerNames">{t("rule_playerNames")}</label>
+                <select id="rule-playerNames" value={String(form.rules.playerNames ?? "auto")} onChange={(e) => set("rules", { ...form.rules, playerNames: e.target.value })}>
+                  {opts.ruleChoices.playerNames.map((c: string) => (
+                    <option key={c} value={c}>
+                      {t("names_" + c)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : null}
         </fieldset>
 
         <fieldset>
@@ -831,6 +845,7 @@ function Setup({ api, opts, models }: { api: Api; opts: any; models: ModelGroup[
           <summary>{t("rulesLegend")}</summary>
           {Object.entries(form.rules).map(([k, v]) => {
             const id = "rule-" + k;
+            if (k === "playerNames") return null; // shown with the language
             const setRule = (x: string | boolean) => set("rules", { ...form.rules, [k]: x });
             if (opts.ruleChoices[k])
               return (

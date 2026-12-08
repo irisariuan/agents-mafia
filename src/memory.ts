@@ -9,6 +9,7 @@ import { canSee } from "./engine/log.ts";
 import { channelTeam } from "./engine/roles.ts";
 import { Rng } from "./engine/rng.ts";
 import type { PlayerId, PlayerView, RoleName, Team, Winner } from "./engine/types.ts";
+import { isCjkName } from "./engine/names.ts";
 
 export const DEFAULT_MEMORY_FILE = "memories.local.json";
 /** Keep the file bounded; the oldest entries go first. */
@@ -72,8 +73,10 @@ export function scrubLesson(text: string, players: { id: PlayerId; name: string 
     out = out.replace(new RegExp(`${escapeRe(p.name)}\\s*\\(${escapeRe(p.id)}\\)`, "gi"), "a player");
   }
   out = out.replace(/\(?\bP\d{1,2}\b\)?/g, "a player");
-  for (const p of players) {
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(p.name)}(?![\\p{L}\\p{N}])`, "giu"), "a player");
+  // Longest names first; CJK names sit right next to other characters (no spaces), so they match anywhere.
+  for (const p of [...players].sort((a, b) => b.name.length - a.name.length)) {
+    const re = isCjkName(p.name) ? escapeRe(p.name) : `(?<![\\p{L}\\p{N}])${escapeRe(p.name)}(?![\\p{L}\\p{N}])`;
+    out = out.replace(new RegExp(re, "giu"), "a player");
   }
   return out.trim().slice(0, MAX_LESSON_CHARS);
 }

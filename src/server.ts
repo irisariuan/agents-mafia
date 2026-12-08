@@ -19,6 +19,7 @@ import type { Team } from "./engine/types.ts";
 import { basename } from "node:path";
 import { ALL_WRITERS, DEFAULT_MEMORY_WRITERS, collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { STAND_IN_BOT, buildGame, resolveRoles, standInAgent, standInModels, type GameConfig, type Overrides } from "./setup.ts";
+import { NAME_CHOICES, isNameChoice } from "./engine/names.ts";
 
 /** How long a failed model request waits for the host's choice before the seat makes its default move. */
 export const FAILURE_WAIT_MS = 120_000;
@@ -48,6 +49,8 @@ const MAX_WATCHERS = 300;
 
 export interface RoomSettings {
   language: string;
+  /** Which name list AI players get: "auto" (follows the language), a language code, or "mixed". */
+  playerNames: string;
   /** How many seats are open to people. */
   humanSeats: number;
   /** Seconds a person has for each move; null for no limit. */
@@ -195,6 +198,7 @@ export class Room {
     }
     this.settings = {
       language: rules.language ?? "en",
+      playerNames: isNameChoice(rules.playerNames) ? rules.playerNames : "auto",
       humanSeats: opts.humanSeats,
       turnSeconds: opts.turnSeconds === undefined ? 300 : opts.turnSeconds,
       autoStart: !!opts.autoStart,
@@ -490,6 +494,10 @@ export class Room {
     this.requireLobby();
     const s = { ...this.settings };
     if (typeof patch.language === "string" && patch.language.trim()) s.language = patch.language.trim().slice(0, 40);
+    if (patch.playerNames !== undefined) {
+      if (!isNameChoice(patch.playerNames)) throw new HttpError(400, `Player names must be one of: ${NAME_CHOICES.join(", ")}.`);
+      s.playerNames = patch.playerNames;
+    }
     if (patch.humanSeats !== undefined) {
       const n = Number(patch.humanSeats);
       if (!Number.isInteger(n) || n < 1 || n > this.totalSeats) throw new HttpError(400, `Seats for people must be between 1 and ${this.totalSeats}.`);
@@ -543,7 +551,7 @@ export class Room {
     if (typeof language === "string" && language.trim()) this.settings.language = language.trim().slice(0, 40);
     const { game } = buildGame(this.opts.config, {
       ...this.opts.overrides,
-      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff, wolfSkipKill: this.settings.wolfSkipKill, wolfSelfKnife: this.settings.wolfSelfKnife },
+      rules: { ...this.opts.overrides?.rules, anonymousVotes: this.settings.anonymousVotes, sheriff: this.settings.sheriff, wolfSkipKill: this.settings.wolfSkipKill, wolfSelfKnife: this.settings.wolfSelfKnife, playerNames: this.settings.playerNames },
       language: this.settings.language,
       personalities: this.settings.personalities,
       humans: this.members.map((m) => ({ agent: m.agent, name: m.name, seat: m.seat })),
@@ -624,6 +632,7 @@ export class Room {
     return {
       code: this.code,
       languages: LANGUAGES,
+      nameChoices: NAME_CHOICES,
       status: this.status,
       totalSeats: this.totalSeats,
       humanSeats: this.settings.humanSeats,

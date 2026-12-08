@@ -77,6 +77,8 @@ export interface Rules {
   maxDays: number;
   /** Language the agents speak and write notes in, e.g. "en", "zh", "Japanese". */
   language: string;
+  /** Which name list players get: "auto" (follows the language), "en", "zh", "zh-TW", "ja", "ko" or "mixed". */
+  playerNames: string;
 }
 
 export type Phase =
