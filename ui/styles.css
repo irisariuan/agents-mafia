@@ -257,6 +257,9 @@
   .chip.chip-known:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   /* A player who is out: a wolf scratch over their icon (the words "dead" are in the chip's text for screen readers). */
   .chip-ai { margin-inline-start: .2em; }
+  /* Say tokens left beside a player in the moderator view; red when a player has none left. */
+  .tokens-pill { @apply ml-1.5 inline-block rounded border border-line px-1.5 text-[.8rem] text-muted tabular-nums; }
+  .tokens-pill.tokens-out { @apply border-wolf text-wolf; }
   .standin-tag { @apply ml-1.5 inline-block rounded border border-line px-1.5 text-[.8rem] text-muted; }
   /* The icon and the scratch share one grid cell, so the scratch is centred on the icon's own box
      whatever its font, emoji or size. The icon's right margin moves to the wrapper. */

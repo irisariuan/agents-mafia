@@ -98,6 +98,25 @@ export function StandInTag({ name }: { name: string }) {
   );
 }
 
+/** Remaining say tokens in the conversation in progress, as returned by the server. */
+export interface SayTokensView {
+  channel: string;
+  max: number;
+  left: Record<string, number>;
+}
+
+/** A player's say tokens left in the conversation in progress ("2/3"), marked when none are left. Nothing when tokens are unlimited or unknown. */
+export function TokensPill({ st, id }: { st: SayTokensView | null | undefined; id: string }) {
+  const n = st?.left[id];
+  if (!st || n === undefined) return null;
+  return (
+    <span className={`tokens-pill${n <= 0 ? " tokens-out" : ""}`} title={t("sayTokensTip")}>
+      {t("sayTokensLeft", { n, max: st.max })}
+      {st.channel === "wolves" ? ` (${t("wolfChatShort")})` : ""}
+    </span>
+  );
+}
+
 /** The sheriff's badge beside a name, with a text label for screen readers. */
 export function Badge() {
   return (
