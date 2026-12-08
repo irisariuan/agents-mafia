@@ -18,7 +18,7 @@ import {
   Badge,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
-import { getLang, langTag, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
+import { getLang, langTag, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type SpeechChunk } from "./lib/live.ts";
 
 // ---------- where we are: a room (/r/CODE) or the start page (/) ----------
@@ -356,7 +356,7 @@ function Home({ server, setError }: { server: any; setError: (e: string) => void
               <select id="preset" value={f.preset} onChange={(e) => set("preset", e.target.value)}>
                 {(server.presets || []).map((p: any) => (
                   <option key={p.key} value={p.key}>
-                    {t("presetOption", { name: p.name, n: p.players })}
+                    {t("presetOption", { name: presetName(p.key, p.name), n: p.players })}
                   </option>
                 ))}
               </select>
@@ -823,6 +823,7 @@ function Game(props: Ctx) {
             <p>
               {roleName(me.role)} · {t("team")}: {teamName(me.team)}
             </p>
+            <p className="hint">{roleDesc(me.role)}</p>
             {v.teammates.length ? (
               <p>
                 {t("teammates")}: {v.teammates.map((id: string) => playerName(v, id)).join(", ")}

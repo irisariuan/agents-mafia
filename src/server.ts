@@ -1030,7 +1030,7 @@ export class RoomServer {
     return {
       open: !!this.opts.open,
       inviteBase: this.inviteBase(req),
-      presets: Object.entries(PRESETS).map(([key, p]) => ({ key, name: p.name, players: totalPlayers(p.roles) })),
+      presets: Object.entries(PRESETS).map(([key, p]) => ({ key, name: p.name, players: totalPlayers(p.roles), roles: p.roles })),
       languages: LANGUAGES,
     };
   }

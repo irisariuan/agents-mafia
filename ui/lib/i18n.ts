@@ -83,6 +83,16 @@ export function hasString(key: string): boolean {
 }
 
 export const roleName = (r: string) => t("role_" + r);
+/** A role's short description in the interface language. */
+export const roleDesc = (r: string) => t("roledesc_" + r);
+/** A preset's name in the interface language (falls back to the server's English name). */
+export const presetName = (key: string, fallback: string) => (hasString("preset_" + key) || UI.en?.["preset_" + key] ? t("preset_" + key) : fallback);
+/** A preset's roles, e.g. "Werewolf ×3, Villager ×4, Seer ×1", in the interface language. */
+export const presetRoles = (roles: Record<string, number> | undefined) =>
+  Object.entries(roles ?? {})
+    .filter(([, n]) => n)
+    .map(([r, n]) => `${roleName(r)} ×${n}`)
+    .join(t("listSep"));
 export const teamName = (team: string) => t(team === "wolves" ? "wolves" : team === "neutral" ? "neutral" : "village");
 
 /** The moderator's instructions for a turn, in the interface language when we have them. */

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { GameEvent } from "../../src/engine/types.ts";
-import { langTag, roleName, setLang, t, UI_LANGS, useLang } from "../lib/i18n.ts";
+import { langTag, roleName, setLang, t, UI_LANGS, useLang, roleDesc } from "../lib/i18n.ts";
 import type { SpeechChunk } from "../lib/live.ts";
 import { useSmoothText } from "../lib/smooth.ts";
 
@@ -173,7 +173,7 @@ export function Chip({ p, variant, you }: { p: Player; variant?: "private" | "ti
     <>
       {you ? <>{p.name} </> : null}
       <span className="chip-sub">{p.id}</span>
-      {showRole ? <span className="chip-sub chip-role"> · {roleName(p.role!)}</span> : null}
+      {showRole ? <span className="chip-sub chip-role" title={roleDesc(p.role!)}> · {roleName(p.role!)}</span> : null}
     </>
   );
   return (

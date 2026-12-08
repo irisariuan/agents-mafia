@@ -2,6 +2,7 @@
 // Gravekeeper, Cupid and the lovers, Jester). Merged into UI in strings.ts.
 export const ROLE_UI: Record<string, Record<string, string>> = {
   en: {
+    listSep: ", ",
     role_wolf_king: "Wolf King",
     role_white_wolf_king: "White Wolf King",
     role_hidden_wolf: "Hidden Wolf",
@@ -26,6 +27,7 @@ export const ROLE_UI: Record<string, Record<string, string>> = {
     yourPartner: "Your lover: {name}",
   },
   zh: {
+    listSep: "、",
     role_wolf_king: "狼王",
     role_white_wolf_king: "白狼王",
     role_hidden_wolf: "隐狼",
@@ -50,6 +52,7 @@ export const ROLE_UI: Record<string, Record<string, string>> = {
     yourPartner: "你的情侣：{name}",
   },
   "zh-TW": {
+    listSep: "、",
     role_wolf_king: "狼王",
     role_white_wolf_king: "白狼王",
     role_hidden_wolf: "隱狼",
@@ -74,6 +77,7 @@ export const ROLE_UI: Record<string, Record<string, string>> = {
     yourPartner: "你的情侶：{name}",
   },
   ja: {
+    listSep: "、",
     role_wolf_king: "狼王",
     role_white_wolf_king: "白狼王",
     role_hidden_wolf: "潜伏狼",
@@ -98,6 +102,7 @@ export const ROLE_UI: Record<string, Record<string, string>> = {
     yourPartner: "あなたの恋人：{name}",
   },
   ko: {
+    listSep: ", ",
     role_wolf_king: "늑대왕",
     role_white_wolf_king: "백늑대왕",
     role_hidden_wolf: "숨은 늑대",
