@@ -1,7 +1,7 @@
 import type { Agent, AgentResult, DecideHooks } from "../engine/game.ts";
 import type { Decision, DecisionRequest, PlayerView } from "../engine/types.ts";
 import type { Effort, LLMProvider } from "../providers/types.ts";
-import { RefusalError } from "../providers/types.ts";
+import { ProviderError, RefusalError, type CompletionRequest, type CompletionResult } from "../providers/types.ts";
 import { decisionSchema, minimalSystemPrompt, reflectionSchema, systemPrompt, userPrompt } from "./prompts.ts";
 
 export interface LLMAgentOptions {
@@ -13,6 +13,26 @@ export interface LLMAgentOptions {
   maxTokens?: number;
   /** Retries after an invalid reply (bad JSON, illegal target). */
   retries?: number;
+  /** Automatic retries when the request itself fails (network, timeout, 429, 5xx). */
+  retry?: Partial<RetryPolicy>;
+}
+
+export interface RetryPolicy {
+  /** Retries after the first failed request, before asking the host. */
+  retries: number;
+  /** First backoff; doubles each time. */
+  baseDelayMs: number;
+  /** Longest backoff (a longer Retry-After from the server still wins, up to 2 minutes). */
+  maxDelayMs: number;
+}
+
+export const DEFAULT_RETRY: RetryPolicy = { retries: 4, baseDelayMs: 1000, maxDelayMs: 30000 };
+
+/** Exponential backoff with jitter (50-100% of the step), or the server's Retry-After if longer. */
+export function backoffMs(attempt: number, policy: RetryPolicy, retryAfter?: number, random = Math.random): number {
+  const step = Math.min(policy.maxDelayMs, policy.baseDelayMs * 2 ** attempt);
+  const jittered = step * (0.5 + random() * 0.5);
+  return Math.round(retryAfter !== undefined ? Math.min(Math.max(jittered, retryAfter), 120000) : jittered);
 }
 
 /** Pull a JSON object out of a model reply, tolerating code fences and stray text. */
@@ -145,7 +165,7 @@ export class LLMAgent implements Agent {
     const user = `${userPrompt(view, { kind: "speak", day: view.events.at(-1)?.day ?? 0, prompt }, true).replace(/\n\nReply with JSON only[\s\S]*$/, "")}\n\nReply with JSON only, in this shape: {"lessons": "..."}`;
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await this.opts.provider.complete({
+      const res = await this.request({
         model: this.opts.model,
         system: minimalSystemPrompt(view),
         user,
@@ -185,6 +205,40 @@ export class LLMAgent implements Agent {
       return { decision: second.decision, meta: { model: this.label, usage, error: `${first.error}; used the minimal prompt` } };
     }
     return { decision: {}, meta: { model: this.label, usage, error: `${first.error}; minimal prompt: ${second.error}`, fallback: true } };
+  }
+
+  /**
+   * One model request with automatic retries: backoff with jitter, honoring Retry-After, for
+   * failures a retry can fix. When retries run out (or the error is not retryable) the host is
+   * asked: retry again, skip (throw, so the engine makes its default move), or stop the game.
+   * Refusals are never retried here; decide() handles them with the minimal prompt.
+   */
+  private async request(req: CompletionRequest, restart?: () => void): Promise<CompletionResult> {
+    const policy = { ...DEFAULT_RETRY, ...this.opts.retry };
+    for (let n = 0, made = 0; ; n++) {
+      try {
+        made++;
+        return await this.opts.provider.complete(req);
+      } catch (e) {
+        if (e instanceof RefusalError) throw e;
+        const message = e instanceof Error ? e.message : String(e);
+        const retryable = e instanceof ProviderError ? e.retryable : false;
+        if (retryable && n < policy.retries) {
+          const delayMs = backoffMs(n, policy, e instanceof ProviderError ? e.retryAfterMs : undefined);
+          this.hooks?.onRetry?.({ attempt: n + 1, of: policy.retries, delayMs, error: message });
+          await new Promise((r) => setTimeout(r, delayMs));
+          restart?.();
+          continue;
+        }
+        const choice = this.hooks?.onFailure ? await this.hooks.onFailure({ error: message, attempts: made, retryable }) : "skip";
+        if (choice === "retry") {
+          restart?.();
+          n = -1; // a fresh round of automatic retries
+          continue;
+        }
+        throw new Error(choice === "stop" ? `${message} (host stopped the game)` : `${message} (gave up after ${made} request${made === 1 ? "" : "s"})`);
+      }
+    }
   }
 
   private async attempt(
@@ -234,7 +288,7 @@ export class LLMAgent implements Agent {
           }
         : undefined;
       try {
-        const res = await this.opts.provider.complete({
+        const res = await this.request({
           onText,
           onThinking,
           model: this.opts.model,
@@ -244,18 +298,22 @@ export class LLMAgent implements Agent {
           maxTokens: this.opts.maxTokens ?? 16000,
           effort: this.opts.effort,
           showThinking: this.opts.showThinking,
+        }, () => {
+          // A failed request may have streamed part of a reply: start the preview over.
+          raw = "";
+          shown = "";
+          thinkingSoFar = "";
+          onSpeech?.("");
         });
         text = res.text;
         reasoning = res.reasoning ?? reasoning;
         usage.inputTokens += res.usage?.inputTokens ?? 0;
         usage.outputTokens += res.usage?.outputTokens ?? 0;
       } catch (e) {
+        // request() already retried and, if allowed, asked the host; this is the final outcome.
         lastError = e instanceof Error ? e.message : String(e);
         if (e instanceof RefusalError) return { ok: false, error: lastError, refused: true };
-        const retryable = (e as { retryable?: boolean }).retryable;
-        if (!retryable) break;
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
-        continue;
+        break;
       }
       try {
         const decision = toDecision(extractJson(text), req);

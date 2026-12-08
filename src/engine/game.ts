@@ -45,6 +45,35 @@ export interface DecideHooks {
   onSpeech?: (textSoFar: string) => void;
   /** Moderator view only: the whole reply so far and the model's own thinking summary so far. */
   onDraft?: (draft: { text: string; thinking: string }) => void;
+  /**
+   * A model request still fails after the automatic retries (or failed in a way retrying can't fix).
+   * Resolves to what the host wants: try again, skip (the engine's default move), or stop the game.
+   * Without it the agent skips.
+   */
+  onFailure?: (failure: RequestFailure) => Promise<FailureChoice>;
+  /** A retry is about to happen after a failed request (for logs and live views). */
+  onRetry?: (info: { attempt: number; of: number; delayMs: number; error: string }) => void;
+}
+
+export type FailureChoice = "retry" | "skip" | "stop";
+
+/** What an agent reports when its model request keeps failing. */
+export interface RequestFailure {
+  error: string;
+  /** Requests made, including the first. */
+  attempts: number;
+  /** False for errors a retry won't fix on its own (bad request, auth). */
+  retryable: boolean;
+}
+
+/** A failure as the host sees it: who, which decision, and what went wrong. */
+export interface HostFailure extends RequestFailure {
+  id: number;
+  player: PlayerId;
+  name: string;
+  kind: DecisionKind;
+  day: number;
+  model: string;
 }
 
 /** A decision in progress, for the moderator view only: who is deciding what, and the raw reply as it arrives. */
@@ -161,6 +190,8 @@ export class Game {
   private brains: Record<PlayerId, { notebook: string; entries: BrainEntry[] }> = {};
   /** The conversation in progress (day discussion or wolf chat), for say tokens; null between them. */
   private currentConv: Conversation | null = null;
+  private failureHandler?: (f: HostFailure) => Promise<FailureChoice>;
+  private failureSeq = 0;
   // Private role state
   private witch: Record<PlayerId, { save: boolean; poison: boolean }> = {};
   private guardLast: Record<PlayerId, PlayerId | null> = {};
@@ -346,8 +377,17 @@ export class Game {
       // Show who is deciding what right away, even for people and bots that don't stream.
       draft("", "", false);
     }
+    const failureHandler = this.failureHandler;
+    if (failureHandler) {
+      hooks.onFailure = async (f) => {
+        if (this.stopped) return "stop";
+        const choice = await failureHandler({ ...f, id: ++this.failureSeq, player: id, name: p.name, kind: req.kind, day: this.day, model: p.agent.label });
+        if (choice === "stop") this.stop();
+        return choice;
+      };
+    }
     try {
-      const res = await p.agent.decide(view, req, hooks.onSpeech || hooks.onDraft ? hooks : undefined);
+      const res = await p.agent.decide(view, req, hooks.onSpeech || hooks.onDraft || hooks.onFailure ? hooks : undefined);
       decision = res.decision ?? {};
       meta = res.meta ?? {};
     } catch (e) {
@@ -441,6 +481,14 @@ export class Game {
   private draftListeners: ((d: DraftStream) => void)[] = [];
 
   /** Listen to every decision as it is made, including private replies. Moderator view only. */
+  /**
+   * Ask the host what to do when a model request keeps failing after the automatic retries.
+   * One handler per game; without one, failing seats make the default move.
+   */
+  onFailure(handler: (f: HostFailure) => Promise<FailureChoice>): void {
+    this.failureHandler = handler;
+  }
+
   onDraft(listener: (d: DraftStream) => void): void {
     this.draftListeners.push(listener);
   }

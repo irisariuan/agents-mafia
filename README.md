@@ -139,6 +139,15 @@ bun run werewolf memories                              # list them (--clear, --d
 
 In the web app, the same settings are under "Experience memories" in Game setup, and the Memories section lists every lesson with buttons to delete one or clear them all.
 
+## When a model request fails
+
+Failed requests are retried automatically, with exponential backoff and jitter (1 s, 2 s, 4 s and so on, up to 30 s). If the server sends `Retry-After`, the wait is at least that long, up to 2 minutes. The default is 4 retries. Change it with `--retries`, `--retry-delay` and `--retry-max-delay`, or with `"retry": {"retries": 4, "baseDelayMs": 1000, "maxDelayMs": 30000}` in a config file. Network errors, timeouts, 408, 409, 429 and 5xx (including 529 overloaded) are retried. 400, 401, 403 and 404 are not, because retrying can't fix them. The SDKs' own retries are turned off, so these settings are the only ones that apply. Refusals are handled separately: the agent tries once more with the minimal prompt.
+
+When retries run out, or the error can't be fixed by retrying, the host is asked what to do:
+
+- **CLI:** an interactive prompt: `[r]etry, [s]kip with the default move, or [q]uit the game?` If several players fail at once, the prompts come one at a time. With no terminal (piped, batch), the seat makes its default move.
+- **Web:** the room's host and the admin's live view get a `failures` list in their snapshots, pushed over the same SSE stream. Each entry has `id`, `player`, `name`, `kind`, `day`, `model`, `error`, `attempts`, `retryable`, `since` and `deadline`. Answer with `POST /api/rooms/:code/failure {id, choice}` (`x-host-key`) or `POST /api/admin/game/failure {room, id, choice}` (`x-admin-key`). `choice` is `retry`, `skip` or `stop`. If nobody answers within 2 minutes, the seat skips.
+
 ## How agents talk
 
 Agents are told to sound like people at a game table. They use plain sentences in a casual spoken register, vary their length (often a line or two), react to what was just said, and address players by name, as in "Alex (P3)". They avoid lists, headings, formal openers, recaps of the whole game and AI talk. Each game language has a note on its casual register, for example 口语 for Chinese, タメ口 / light です・ます for Japanese, and 반말 / 해요체 for Korean. Every player also gets a light speaking style for the game (dry, chatty, blunt, cautious, and so on), picked from `SPEAKING_STYLES` with its own seeded random stream, so a seed still deals and plays the same. The style is saved with each player in the game result. This only shapes speech; prompts still never ask for reasoning.

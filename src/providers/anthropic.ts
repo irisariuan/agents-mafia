@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { CompletionRequest, CompletionResult, Effort, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
-import { ProviderError, RefusalError } from "./types.ts";
+import { ProviderError, RefusalError, toProviderError } from "./types.ts";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 const SERVER_FALLBACK_MODELS = /^claude-(fable-5(-[12])?|opus-5(-5)?|sonnet-5-5)$/;
@@ -24,6 +24,8 @@ export class AnthropicProvider implements LLMProvider {
       ...(apiKey ? { apiKey } : {}),
       ...(config.baseURL ? { baseURL: config.baseURL } : {}),
       ...(config.headers ? { defaultHeaders: config.headers } : {}),
+      // Retries are done by the agent (backoff, jitter, Retry-After, then ask the host), not the SDK.
+      maxRetries: 0,
     });
   }
 
@@ -158,10 +160,7 @@ export class AnthropicProvider implements LLMProvider {
         model: response.model,
       };
     } catch (e) {
-      if (e instanceof ProviderError) throw e;
-      if (e instanceof Anthropic.RateLimitError) throw new ProviderError(`Rate limited: ${e.message}`, true);
-      if (e instanceof Anthropic.APIError) throw new ProviderError(`Anthropic API error ${e.status}: ${e.message}`, (e.status ?? 0) >= 500);
-      throw e;
+      throw toProviderError(e, "Anthropic");
     }
   }
 }

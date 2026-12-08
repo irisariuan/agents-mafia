@@ -12,11 +12,14 @@ import { randomBytes, randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { HumanAgent } from "./agents/human.ts";
 import { LANGUAGES, PRESETS, totalPlayers } from "./engine/config.ts";
-import type { DraftStream, Game, GameResult, SpeechStream } from "./engine/game.ts";
+import type { DraftStream, FailureChoice, Game, GameResult, HostFailure, SpeechStream } from "./engine/game.ts";
 import { canSee } from "./engine/log.ts";
 import type { Team } from "./engine/types.ts";
 import { collectReflections, type MemorySettings, type MemoryStore } from "./memory.ts";
 import { buildGame, resolveRoles, type GameConfig, type Overrides } from "./setup.ts";
+
+/** How long a failed model request waits for the host's choice before the seat makes its default move. */
+export const FAILURE_WAIT_MS = 120_000;
 
 export type RoomStatus = "lobby" | "running" | "over";
 
@@ -121,6 +124,7 @@ export class Room {
   private members: Member[] = [];
   private memberCounter = 0;
   private spectators = new Map<string, number>();
+  private failures = new Map<number, { failure: HostFailure; since: number; resolve: (c: FailureChoice) => void; timer: ReturnType<typeof setTimeout> }>();
   private game?: Game;
   private result?: GameResult;
   private error?: string;
@@ -273,6 +277,16 @@ export class Room {
     game.log.onEvent(() => this.changed());
     game.onStream((st) => this.onSpeech(st));
     game.onDraft((d) => this.onDraft(d));
+    // A model request that keeps failing after the automatic retries waits for the host (or the
+    // admin) to choose retry / skip / stop. Unanswered, it skips after FAILURE_WAIT_MS.
+    game.onFailure(
+      (f) =>
+        new Promise<FailureChoice>((resolve) => {
+          const timer = setTimeout(() => this.answerFailure(f.id, "skip"), FAILURE_WAIT_MS);
+          this.failures.set(f.id, { failure: f, since: Date.now(), resolve, timer });
+          this.changed();
+        }),
+    );
     this.status = "running";
     this.touch();
     game
@@ -379,7 +393,36 @@ export class Room {
   /** Everything, live: every role, every event and every player's reasoning. For the server admin only. */
   moderate() {
     if (!this.game) return { ...this.lobby(), result: null };
-    return { ...this.lobby(), result: this.result ?? this.game.result(), savedFile: this.savedFile ?? null };
+    return { ...this.lobby(), result: this.result ?? this.game.result(), savedFile: this.savedFile ?? null, failures: this.failureList() };
+  }
+
+  /** Model requests waiting for the host's choice, oldest first. Errors only, no game secrets. */
+  failureList() {
+    return [...this.failures.values()].map(({ failure: f, since }) => ({
+      id: f.id,
+      player: f.player,
+      name: f.name,
+      kind: f.kind,
+      day: f.day,
+      model: f.model,
+      error: f.error,
+      attempts: f.attempts,
+      retryable: f.retryable,
+      since,
+      deadline: since + FAILURE_WAIT_MS,
+    }));
+  }
+
+  /** The host's answer to a failed request: "retry", "skip" (default move) or "stop" (end the game). */
+  answerFailure(id: unknown, choice: unknown) {
+    const entry = this.failures.get(Number(id));
+    if (!entry) throw new HttpError(409, "That request is no longer waiting.");
+    if (choice !== "retry" && choice !== "skip" && choice !== "stop") throw new HttpError(400, 'choice must be "retry", "skip" or "stop".');
+    clearTimeout(entry.timer);
+    this.failures.delete(entry.failure.id);
+    entry.resolve(choice);
+    this.changed();
+    return { ok: true };
   }
 
   /** Stop a running game before its next move, or close the lobby. */
@@ -395,6 +438,7 @@ export class Room {
 
   shutdown() {
     for (const m of this.members) m.agent.cancel();
+    for (const id of [...this.failures.keys()]) this.answerFailure(id, "stop");
   }
 
   // ---------- live streams (server-sent events) ----------
@@ -409,14 +453,19 @@ export class Room {
     return false;
   }
 
+  /** What only the room's host gets on top of their normal view: requests waiting for their choice. */
+  hostExtras(isHost: boolean) {
+    return isHost && this.failures.size ? { failures: this.failureList() } : {};
+  }
+
   private snapshot(w: Watcher): unknown {
     switch (w.mode.kind) {
       case "lobby":
-        return { ...this.lobby(), isHost: w.isHost };
+        return { ...this.lobby(), isHost: w.isHost, ...this.hostExtras(w.isHost) };
       case "spectator":
-        return { ...this.spectate(w.mode.id), isHost: w.isHost };
+        return { ...this.spectate(w.mode.id), isHost: w.isHost, ...this.hostExtras(w.isHost) };
       case "player":
-        return { ...this.state(w.mode.token), isHost: w.isHost };
+        return { ...this.state(w.mode.token), isHost: w.isHost, ...this.hostExtras(w.isHost) };
       case "moderator":
         return this.moderate();
     }
@@ -747,7 +796,7 @@ export class RoomServer {
       };
       switch (`${req.method} ${m[2] ?? ""}`) {
         case "GET ":
-          return json({ ...room.lobby(), isHost });
+          return json({ ...room.lobby(), isHost, ...room.hostExtras(isHost) });
         case "POST join":
           return json(room.join(body.name, body.seat));
         case "POST seat":
@@ -755,11 +804,11 @@ export class RoomServer {
         case "POST leave":
           return json(room.leave(token));
         case "GET state":
-          return json({ ...room.state(token), isHost });
+          return json({ ...room.state(token), isHost, ...room.hostExtras(isHost) });
         case "POST act":
           return json(room.act(token, body.turnId, body.decision));
         case "GET spectate":
-          return json({ ...room.spectate(req.headers.get("x-spectator-id")), isHost });
+          return json({ ...room.spectate(req.headers.get("x-spectator-id")), isHost, ...room.hostExtras(isHost) });
         case "GET stream": {
           const spectatorId = req.headers.get("x-spectator-id");
           const mode: WatchMode = token
@@ -783,6 +832,9 @@ export class RoomServer {
           host();
           room.stop();
           return json({ ok: true });
+        case "POST failure":
+          host();
+          return json(room.answerFailure(body.id, body.choice));
       }
       throw new HttpError(404, "Not found");
     } catch (e) {

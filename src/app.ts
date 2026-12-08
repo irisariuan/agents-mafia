@@ -356,6 +356,11 @@ export class AppServer {
             room.stop();
             return json({ ok: true, game: this.summary(room) });
           }
+          case "POST /api/admin/game/failure": {
+            const room = this.room(body.room);
+            if (!room) throw new HttpError(409, "No game is running.");
+            return json(room.answerFailure(body.id, body.choice));
+          }
           case "GET /api/admin/live/stream": {
             const room = this.room(url.searchParams.get("room"));
             if (!room) throw new HttpError(409, "No game has been set up yet.");

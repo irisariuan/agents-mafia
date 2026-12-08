@@ -37,6 +37,7 @@
 <body>
 <a class="skip" href="#app" id="skipLink">Skip to main content</a>
 <header><h1 id="title">Werewolf replay</h1><label id="fileLabel"></label><label id="langLabel"></label></header>
+<div id="failures" role="alert" aria-live="assertive"></div>
 <main id="app" tabindex="-1"></main>
 <script>
 document.getElementById("base").textContent = BASE_CSS;
@@ -253,6 +254,27 @@ function onLive(d) {
   speeches.dropDone();
   for (const [k, v] of drafts) if (v.done) drafts.delete(k);
   if (d.result) load(d.result); else render();
+  renderFailures(d.failures || []);
+}
+
+/** Model requests that still fail after the automatic retries wait here for the admin's choice. */
+function renderFailures(list) {
+  const box = document.getElementById("failures");
+  const html = list.map((f) => `<div class="panel error-panel"><p><b>${esc(t("requestFailed", { name: f.name, id: f.player, model: f.model, n: f.attempts }))}</b></p>
+    <p class="muted">${esc(f.error)}</p><div class="choices">
+    <button class="primary" data-fail="${f.id}" data-choice="retry">${t("failRetry")}</button>
+    <button data-fail="${f.id}" data-choice="skip">${t("failSkip")}</button>
+    <button data-fail="${f.id}" data-choice="stop">${t("failStop")}</button></div></div>`).join("");
+  if (box.innerHTML === html) return;
+  box.innerHTML = html;
+  for (const b of box.querySelectorAll("[data-fail]")) b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const res = await fetch("/api/admin/game/failure", { method: "POST", headers: { "content-type": "application/json", "x-admin-key": adminKey || "" },
+        body: JSON.stringify({ room: params.get("room") || undefined, id: Number(b.dataset.fail), choice: b.dataset.choice }) });
+      if (!res.ok) showError((await res.json().catch(() => ({}))).error || res.statusText);
+    } catch (e) { showError(e.message); }
+  };
 }
 // The admin can watch any of their rooms; without ?room= it is the one they last looked at.
 function roomQuery(sep) { const r = params.get("room"); return r ? sep + "room=" + encodeURIComponent(r) : ""; }

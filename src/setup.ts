@@ -1,5 +1,5 @@
 // Turns a config file plus CLI overrides into a ready-to-run Game.
-import { LLMAgent } from "./agents/llm.ts";
+import { type RetryPolicy, LLMAgent } from "./agents/llm.ts";
 import { ScriptedAgent } from "./agents/scripted.ts";
 import { DEFAULT_PRESET, PRESETS, mergeRoleCounts, presetForPlayerCount, totalPlayers, validateSetup } from "./engine/config.ts";
 import { DEFAULT_NAMES, Game, type Agent } from "./engine/game.ts";
@@ -33,6 +33,8 @@ export interface GameConfig {
   defaultModel?: string;
   /** Seats in order. Missing seats use defaultModel (or a bot). */
   players?: PlayerConfig[];
+  /** Automatic retries for failed model requests (network, timeout, 429, 5xx). */
+  retry?: Partial<RetryPolicy>;
   /** Default showThinking for every AI seat (a seat's own setting wins). */
   showThinking?: boolean;
   /** Shuffle which model sits in which seat. Default true. */
@@ -49,6 +51,8 @@ export interface Overrides {
   bots?: boolean;
   /** Show the API's own thinking summary for every AI seat. */
   showThinking?: boolean;
+  /** Automatic retries for failed model requests; merged over the config's. */
+  retry?: Partial<RetryPolicy>;
   seed?: number;
   rules?: Partial<Rules>;
   /** Seats taken by people (or any custom agent). They get random seats; the rest are filled as usual. */
@@ -151,7 +155,8 @@ export function buildGame(config: GameConfig, o: Overrides = {}): { game: Game; 
     if (p.bot || !p.model) return new ScriptedAgent(seed + i + 1);
     const { provider, model } = parseModelRef(p.model);
     const showThinking = p.showThinking ?? o.showThinking ?? config.showThinking ?? false;
-    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens, showThinking });
+    const retry = { ...config.retry, ...o.retry };
+    return new LLMAgent({ provider: registry.get(provider), model, effort: p.effort, maxTokens: p.maxTokens, showThinking, retry });
   });
   let names: string[] | undefined = seatConfigs.some((p) => p.name) ? allSeats.map((p, i) => p.name ?? `Player${i + 1}`) : undefined;
   if (humans.length && !names) {
