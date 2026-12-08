@@ -30,6 +30,7 @@ import {
   SheriffMark,
 } from "./components/common.tsx";
 import { announce, copyText } from "./lib/a11y.ts";
+import { shortModel } from "./lib/model-name.ts";
 import { getLang, langTag, presetName, roleDesc, roleName, t, teamName, turnPrompt, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type SpeechChunk } from "./lib/live.ts";
 
@@ -1354,7 +1355,7 @@ function Over(props: Ctx & { result: any; mySeat: string | null }) {
               {result.players.map((p: any) => (
                 <SeatItem key={p.id} id={p.id} highlighted={highlighted} className={`${p.alive ? "" : "dead"} ${p.id === mySeat ? "text-accent" : ""}`}>
                   <PlayerMark id={p.id} role={p.role} />
-                  {p.name} ({p.id}): <b>{roleName(p.role)}</b> <span className="text-muted">{p.agent}</span>
+                  {p.name} ({p.id}): <b>{roleName(p.role)}</b> <span className="text-muted" title={p.agent}>{shortModel(p.agent)}</span>
                 </SeatItem>
               ))}
             </ul>

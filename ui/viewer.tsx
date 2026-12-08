@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { BrainEntry, GameEvent } from "../src/engine/types.ts";
 import { Badge, deadOf, EventLine, MarkWithCross, OrderTag, speakOrderOf, sheriffOf, exSheriffsOf, SheriffMark, FailurePrompts, Header, LogBox, MentionProvider, Mentioned, PlayerMark, StandInTag, standInsOf, StreamLines, type Failure } from "./components/common.tsx";
 import { announce } from "./lib/a11y.ts";
+import { shortModel } from "./lib/model-name.ts";
 import { langTag, roleDesc, roleName, t, useLang } from "./lib/i18n.ts";
 import { liveConnect, SpeechLines, type DraftChunk, type SpeechChunk } from "./lib/live.ts";
 import { replyFields } from "./lib/partial-json.ts";
@@ -291,7 +292,6 @@ function Replay(props: {
           </h2>
           <ul className="players-list -mx-1.5 my-0 list-none p-1.5" tabIndex={0} aria-labelledby="rolesTitle">
             {players.map((p) => {
-              const u = result.brains[p.id] ? sumUsage(result.brains[p.id]!.entries) : { in: 0, out: 0 };
               const st = result.sayTokens;
               return (
                 <li key={p.id} className="my-1">
@@ -312,14 +312,12 @@ function Replay(props: {
                     {p.alive ? null : <span className="sr-only"> ({t("dead")})</span>}
                     <br />
                     <span className="text-muted">
-                      {p.agent}
-                      {u.in || u.out ? ` · ${t("tokensUsed", { in: u.in, out: u.out })}` : ""}
+                      <span title={p.agent}>{shortModel(p.agent)}</span>
                       {st && !at && st.left[p.id] !== undefined
                         ? ` · ${t("sayTokensLeft", { n: st.left[p.id], max: st.max })}${st.channel === "wolves" ? ` (${t("wolfChatShort")})` : ""}`
                         : ""}
                     </span>{" "}
                     <span className="text-[.85rem] text-accent">{decidingText(p.id)}</span>
-                    {p.style ? <span className="block text-[.85rem] text-muted">{t("personalityShown", { text: p.style })}</span> : null}
                   </button>
                 </li>
               );
@@ -344,12 +342,23 @@ function Replay(props: {
               {t("brain")}: <PlayerMark id={bp.id} role={bp.role} />
               {bp.name} ({bp.id})
             </h2>
+            <SeatDetail p={bp} />
             <BrainBody brain={brain} gl={gl} day={shownAt?.day} />
             {live ? <Draft d={drafts.get(bp.id)} gl={gl} /> : null}
           </>
         ) : null}
       </BrainPanel>
     </MentionProvider>
+  );
+}
+
+/** At the top of a player's brain panel: their model and personality (the summary below it counts their tokens). */
+function SeatDetail({ p }: { p: { agent: string; style?: string } }) {
+  return (
+    <div className="mb-3 border-b border-line pb-3 text-sm text-muted">
+      <p className="my-0.5">{t("modelLabel", { model: p.agent })}</p>
+      {p.style ? <p className="my-0.5">{t("personalityShown", { text: p.style })}</p> : null}
+    </div>
   );
 }
 

@@ -502,7 +502,7 @@ export function TermPicker({ id, onPick }: { id: string; onPick: (token: string)
  * Text with player mentions turned into chips and glossary terms into Terms. Mentions are @P3 (what
  * players write) and "Alex (P3)" (how the moderator names players); terms are [[id]].
  */
-export function Mentioned({ text }: { text: string | null | undefined }) {
+export function Mentioned({ text, swap = false }: { text: string | null | undefined; swap?: boolean }) {
   const { players } = useContext(MentionContext);
   const s = String(text ?? "");
   if (!s || (!players.length && !s.includes("[["))) return <>{s}</>;
@@ -515,7 +515,7 @@ export function Mentioned({ text }: { text: string | null | undefined }) {
   while ((m = re.exec(s))) {
     if (m[3]) {
       if (!GLOSSARY_BY_ID.has(m[3])) continue;
-      out.push(s.slice(last, m.index), <Term key={m.index} id={m[3]} />);
+      out.push(s.slice(last, m.index), swap ? <SwapIn key={m.index} raw={m[0]}><Term id={m[3]} /></SwapIn> : <Term key={m.index} id={m[3]} />);
       last = m.index + m[0].length;
       continue;
     }
@@ -526,11 +526,69 @@ export function Mentioned({ text }: { text: string | null | undefined }) {
       p = id ? byId.get(id[1]!.toUpperCase()) : undefined;
     }
     if (!p) continue;
-    out.push(s.slice(last, m.index), <Chip key={m.index} p={p} />);
+    out.push(s.slice(last, m.index), swap ? <SwapIn key={m.index} raw={m[0]}><Chip p={p} /></SwapIn> : <Chip key={m.index} p={p} />);
     last = m.index + m[0].length;
   }
   out.push(s.slice(last));
   return <>{out}</>;
+}
+
+const SWAP_MS = 380;
+
+/**
+ * Streaming text: a mention or term that has just finished arriving swaps from its raw text ("@P3",
+ * "[[seer]]") to its chip like a counter ticking over: the text slides out sideways into a blur while
+ * the chip slides in from the other side and sharpens, and the width eases between the two so the line
+ * doesn't jump. Reduced motion gets the chip at once.
+ */
+export function SwapIn({ raw, children }: { raw: string; children: ReactNode }) {
+  const [done, setDone] = useState(() => prefersReducedMotion() || typeof Element === "undefined" || !Element.prototype.animate);
+  const box = useRef<HTMLSpanElement>(null);
+  const out = useRef<HTMLSpanElement>(null);
+  const inn = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (done || !box.current || !out.current || !inn.current) return;
+    const from = out.current.getBoundingClientRect().width;
+    const to = inn.current.getBoundingClientRect().width;
+    const opts: KeyframeAnimationOptions = { duration: SWAP_MS, easing: "cubic-bezier(.2,.7,.2,1)", fill: "both" };
+    const anims = [
+      box.current.animate([{ width: `${from}px` }, { width: `${to}px` }], opts),
+      out.current.animate(
+        [
+          { transform: "translateX(0)", filter: "blur(0)", opacity: 1 },
+          { transform: "translateX(-70%)", filter: "blur(4px)", opacity: 0 },
+        ],
+        opts,
+      ),
+      inn.current.animate(
+        [
+          { transform: "translateX(70%)", filter: "blur(4px)", opacity: 0 },
+          { transform: "translateX(0)", filter: "blur(0)", opacity: 1 },
+        ],
+        opts,
+      ),
+    ];
+    let live = true;
+    void Promise.all(anims.map((a) => a.finished)).then(
+      () => live && setDone(true),
+      () => {},
+    );
+    return () => {
+      live = false;
+      for (const a of anims) a.cancel();
+    };
+  }, []);
+  if (done) return <>{children}</>;
+  return (
+    <span ref={box} className="swap-in">
+      <span ref={out} className="swap-out" aria-hidden="true">
+        {raw}
+      </span>
+      <span ref={inn} className="swap-chip">
+        {children}
+      </span>
+    </span>
+  );
 }
 
 // ---------- log lines ----------
@@ -646,14 +704,14 @@ export function SmoothText({ text, done }: { text: string; done: boolean }) {
   // Don't turn half a mention ("@P1" of "@P12") into a chip: hold it back with the fresh text.
   let settled = sm.settled;
   let held = "";
-  const partial = !done || sm.revealing ? /@P?\d*$/i.exec(settled) : null;
+  const partial = !done || sm.revealing ? /@P?\d*$|\[\[[a-z_]*\]?$/i.exec(settled) : null;
   if (partial) {
     held = partial[0];
     settled = settled.slice(0, partial.index);
   }
   return (
     <>
-      <Mentioned text={settled} />
+      <Mentioned text={settled} swap />
       {held}
       {sm.fresh.map((f) => (
         <span key={f.key} className="stream-in">
