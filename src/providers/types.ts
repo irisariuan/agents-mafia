@@ -1,3 +1,6 @@
+import type { ModelPrice, TokenUsage } from "./pricing.ts";
+export type { ModelPrice, TokenUsage } from "./pricing.ts";
+
 export type ProviderType = "anthropic" | "openai";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -19,6 +22,11 @@ export interface ProviderConfig {
   responsesApi?: boolean;
   /** Extra headers, e.g. OpenRouter's HTTP-Referer. */
   headers?: Record<string, string>;
+  /**
+   * Prices in USD per million tokens, by model id, for the cost counter. They replace the built-in
+   * list prices for those models; models on other servers (e.g. a self-hosted one) have none built in.
+   */
+  prices?: Record<string, ModelPrice>;
 }
 
 export interface ModelInfo {
@@ -70,7 +78,8 @@ export interface CompletionResult {
   text: string;
   /** The API's own thinking summary (or reasoning_content), when showThinking was set. Brain log only. */
   reasoning?: string;
-  usage?: { inputTokens?: number; outputTokens?: number };
+  /** Token counts and their cost in USD (costUsd null when the model's price is unknown). */
+  usage?: TokenUsage;
   model: string;
 }
 

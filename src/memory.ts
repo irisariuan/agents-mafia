@@ -10,6 +10,7 @@ import { channelTeam } from "./engine/roles.ts";
 import { Rng } from "./engine/rng.ts";
 import type { PlayerId, PlayerView, RoleName, Team, Winner } from "./engine/types.ts";
 import { isCjkName } from "./engine/names.ts";
+import { spentTokens, type TokenUsage } from "./providers/pricing.ts";
 
 export const DEFAULT_MEMORY_FILE = "memories.local.json";
 /** Keep the file bounded; the oldest entries go first. */
@@ -183,6 +184,8 @@ export const DEFAULT_MEMORIES_EACH = 3;
 /** An agent that can write a lesson at the end of a game. LLM agents can; bots and people can't. */
 export interface Reflective {
   reflect(view: ReturnType<Game["viewFor"]>, prompt: string): Promise<string>;
+  /** Tokens and cost of the last reflect() call, if the agent tracks them. */
+  reflectUsage?: TokenUsage;
 }
 
 export function canReflect(a: Agent): a is Agent & Reflective {
@@ -229,6 +232,8 @@ export interface Reflection {
   pickedAs: "winner" | "random";
   lesson?: string;
   error?: string;
+  /** Tokens and cost of writing this lesson (counted in the game's cost). */
+  usage?: TokenUsage;
 }
 
 export interface ReflectOptions {
@@ -285,11 +290,13 @@ async function reflectWith(
       const won = result.winner === (p.side ?? p.team);
       try {
         const raw = await agent.reflect(viewFor(id), reflectionPrompt(won));
+        const usage = spentTokens(agent.reflectUsage) ? { usage: agent.reflectUsage } : {};
         const lesson = scrubLesson(raw, result.players);
-        if (!lesson) return { player: id, model: agent.label, pickedAs, error: "empty reply" };
-        return { player: id, model: agent.label, pickedAs, lesson };
+        if (!lesson) return { player: id, model: agent.label, pickedAs, error: "empty reply", ...usage };
+        return { player: id, model: agent.label, pickedAs, lesson, ...usage };
       } catch (e) {
-        return { player: id, model: agent.label, pickedAs, error: e instanceof Error ? e.message : String(e) };
+        const usage = spentTokens(agent.reflectUsage) ? { usage: agent.reflectUsage } : {};
+        return { player: id, model: agent.label, pickedAs, error: e instanceof Error ? e.message : String(e), ...usage };
       }
     }),
   );

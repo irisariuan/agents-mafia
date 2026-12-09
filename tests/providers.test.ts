@@ -218,7 +218,8 @@ describe("OpenAI-compatible adapter", () => {
     const r = await p.complete({ ...req, model: "o-test", effort: "max", showThinking: true });
     expect(JSON.parse(r.text).target).toBe("P2");
     expect(r.reasoning).toBe("Weighing P2's claim.");
-    expect(r.usage).toEqual({ inputTokens: 40, outputTokens: 12 });
+    // A server on this computer with no price set counts as free.
+    expect(r.usage).toEqual({ inputTokens: 40, outputTokens: 12, costUsd: 0 });
     const sent = seen.filter((s) => s.path === "/oai/responses").at(-1)!.body;
     expect(sent.reasoning).toEqual({ summary: "auto", effort: "high" });
     expect(sent.text.format).toMatchObject({ type: "json_schema", name: "decision" });

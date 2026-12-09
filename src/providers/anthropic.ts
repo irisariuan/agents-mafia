@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { CompletionRequest, CompletionResult, Effort, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
 import { ProviderError, RefusalError, toProviderError } from "./types.ts";
+import { costOf, type ModelPrice, type TokenUsage } from "./pricing.ts";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 const SERVER_FALLBACK_MODELS = /^claude-(fable-5(-[12])?|opus-5(-5)?|sonnet-5-5)$/;
@@ -21,6 +22,7 @@ export class AnthropicProvider implements LLMProvider {
   private noServerFallback = new Set<string>();
   /** Models (or accounts) that rejected `speed: "fast"`: later requests go at standard speed. */
   private noFast = new Set<string>();
+  private prices?: Record<string, ModelPrice>;
 
   /** Models that take the server-side refusal fallback (beta). Others would reject the parameter. */
   private useServerFallback(model: string): boolean {
@@ -28,6 +30,7 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   constructor(readonly name: string, config: ProviderConfig) {
+    this.prices = config.prices;
     const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined);
     // With no key set, the SDK falls back to ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / an `ant auth login` profile.
     this.client = new Anthropic({
@@ -156,7 +159,7 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   private async send(req: CompletionRequest, params: Anthropic.MessageCreateParamsNonStreaming): Promise<CompletionResult> {
-    let response: { stop_reason: string | null; stop_details?: { category?: string | null } | null; content: { type: string; text?: string; thinking?: string }[]; usage: { input_tokens: number; output_tokens: number }; model: string };
+    let response: { stop_reason: string | null; stop_details?: { category?: string | null } | null; content: { type: string; text?: string; thinking?: string }[]; usage: AnthropicUsage; model: string };
     if (this.useServerFallback(req.model)) {
       // On a policy decline the API re-runs the request on a fallback model inside the same call.
       try {
@@ -189,8 +192,36 @@ export class AnthropicProvider implements LLMProvider {
     return {
       text,
       reasoning: req.showThinking && reasoning ? reasoning : undefined,
-      usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+      usage: usageOf(response.usage, [response.model, req.model], !!params.speed, this.prices),
       model: response.model,
     };
   }
+}
+
+interface AnthropicUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  /** Which speed the request ran at ("fast" or "standard"). */
+  speed?: string | null;
+}
+
+/**
+ * Token counts and cost for one response. Anthropic's input_tokens leaves out cache reads and writes,
+ * so they are added back to give every input token. Only counts are read, never any content.
+ */
+export function usageOf(u: AnthropicUsage, models: string[], askedFast: boolean, prices?: Record<string, ModelPrice>): TokenUsage {
+  const cacheRead = u.cache_read_input_tokens ?? 0;
+  const cacheWrite = u.cache_creation_input_tokens ?? 0;
+  const fast = u.speed ? u.speed === "fast" : askedFast;
+  const out: TokenUsage = {
+    inputTokens: (u.input_tokens ?? 0) + cacheRead + cacheWrite,
+    outputTokens: u.output_tokens ?? 0,
+    ...(cacheRead ? { cacheReadTokens: cacheRead } : {}),
+    ...(cacheWrite ? { cacheWriteTokens: cacheWrite } : {}),
+    ...(fast ? { fast: true } : {}),
+  };
+  out.costUsd = costOf(models, out, prices);
+  return out;
 }

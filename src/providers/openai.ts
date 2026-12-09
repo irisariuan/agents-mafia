@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { CompletionRequest, CompletionResult, LLMProvider, ModelInfo, ProviderConfig } from "./types.ts";
 import { ProviderError, RefusalError, toProviderError } from "./types.ts";
+import { costOf, type ModelPrice, type TokenUsage } from "./pricing.ts";
 
 /** Ids that are clearly not chat models on OpenAI-style servers. */
 const NON_CHAT = /(embed|whisper|tts|dall-e|gpt-image|image|moderation|audio|realtime|transcribe|sora|davinci|babbage|rerank)/i;
@@ -12,7 +13,7 @@ interface Collected {
   reasoning: string | undefined;
   refusal: string | undefined;
   finishReason: string | undefined;
-  usage: { inputTokens?: number; outputTokens?: number };
+  usage: TokenUsage;
   model: string;
 }
 
@@ -32,8 +33,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
   private responsesApi: boolean;
   /** Models that rejected `service_tier: "fast"`: later requests go at standard speed. */
   private noFast = new Set<string>();
+  private prices?: Record<string, ModelPrice>;
 
   constructor(readonly name: string, config: ProviderConfig) {
+    this.prices = config.prices;
     this.baseURL = config.baseURL ?? "https://api.openai.com/v1";
     const apiKey = config.apiKey || (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined) || "not-needed";
     // Retries are done by the agent (backoff, jitter, Retry-After, then ask the host), not the SDK.
@@ -44,6 +47,26 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   private get isOpenAI(): boolean {
     return /api\.openai\.com/.test(this.baseURL);
+  }
+
+  /** A server on this computer: its calls cost nothing unless a price is set for the model. */
+  private get isLocal(): boolean {
+    try {
+      return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/i.test(new URL(this.baseURL).hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Token counts and cost for one reply. Only usage numbers are read. */
+  private priced(raw: RawUsage | null | undefined, models: string[], askedFast: boolean, tier?: string | null): TokenUsage {
+    const u = usageFromOpenAI(raw, askedFast, tier);
+    if (raw && typeof raw.cost === "number" && Number.isFinite(raw.cost) && !models.some((m) => this.prices?.[m])) u.costUsd = raw.cost;
+    else {
+      const c = costOf(models, u, this.prices);
+      u.costUsd = c === null && this.isLocal ? 0 : c;
+    }
+    return u;
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -83,7 +106,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return known ? all.slice(all.indexOf(known)) : all;
   }
 
-  private fromResponse(res: OpenAI.Chat.ChatCompletion, model: string): Collected {
+  private fromResponse(res: OpenAI.Chat.ChatCompletion, model: string, fast: boolean): Collected {
     const choice = res.choices[0];
     const message = choice?.message as (OpenAI.Chat.ChatCompletionMessage & { reasoning_content?: string; reasoning?: string }) | undefined;
     return {
@@ -91,13 +114,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
       reasoning: message?.reasoning_content ?? message?.reasoning ?? undefined,
       refusal: message?.refusal ?? undefined,
       finishReason: choice?.finish_reason ?? undefined,
-      usage: { inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens },
+      usage: this.priced(res.usage as RawUsage | undefined, [res.model ?? model, model], fast, res.service_tier),
       model: res.model ?? model,
     };
   }
 
   /** Stream the reply, passing each piece of content to onText, and collect it into one result. */
-  private async streamed(body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, onText: (chunk: string) => void, onThinking?: (chunk: string) => void): Promise<Collected> {
+  private async streamed(body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, fast: boolean, onText: (chunk: string) => void, onThinking?: (chunk: string) => void): Promise<Collected> {
     // Usage in the stream is OpenAI's option; OpenRouter sends usage on its own and other servers may reject it.
     const stream = await this.client.chat.completions.create({
       ...body,
@@ -105,9 +128,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
       ...(this.isOpenAI ? { stream_options: { include_usage: true } } : {}),
     });
     const out: Collected = { text: "", reasoning: undefined, refusal: undefined, finishReason: undefined, usage: {}, model: body.model };
+    let rawUsage: RawUsage | undefined;
+    let tier: string | null | undefined;
     for await (const chunk of stream) {
       if (chunk.model) out.model = chunk.model;
-      if (chunk.usage) out.usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens };
+      if (chunk.service_tier) tier = chunk.service_tier;
+      if (chunk.usage) rawUsage = chunk.usage as RawUsage;
       const choice = chunk.choices?.[0];
       if (!choice) continue;
       const delta = choice.delta as { content?: string | null; refusal?: string | null; reasoning_content?: string; reasoning?: string };
@@ -131,6 +157,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (delta?.refusal) out.refusal = (out.refusal ?? "") + delta.refusal;
       if (choice.finish_reason) out.finishReason = choice.finish_reason;
     }
+    out.usage = this.priced(rawUsage, [out.model, body.model], fast, tier);
     return out;
   }
 
@@ -153,7 +180,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     let summary = "";
     let refusal = "";
     let incomplete: string | undefined;
-    let usage: CompletionResult["usage"] = {};
+    let rawUsage: RawUsage | undefined;
+    let tier: string | null | undefined;
     let model = req.model;
     try {
       if (req.onText) {
@@ -180,14 +208,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
           else if (ev.type === "response.refusal.delta") refusal += ev.delta;
           else if (ev.type === "response.completed" || ev.type === "response.incomplete") {
             model = ev.response.model ?? model;
-            usage = { inputTokens: ev.response.usage?.input_tokens, outputTokens: ev.response.usage?.output_tokens };
+            rawUsage = ev.response.usage as RawUsage | undefined;
+            tier = ev.response.service_tier;
             incomplete = ev.response.incomplete_details?.reason ?? undefined;
           }
         }
       } else {
         const res = await this.client.responses.create(body);
         model = res.model ?? model;
-        usage = { inputTokens: res.usage?.input_tokens, outputTokens: res.usage?.output_tokens };
+        rawUsage = res.usage as RawUsage | undefined;
+        tier = res.service_tier;
         incomplete = res.incomplete_details?.reason ?? undefined;
         for (const item of res.output) {
           if (item.type === "reasoning") summary += item.summary.map((s) => s.text).join("\n\n") + "\n\n";
@@ -209,7 +239,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     }
     if (incomplete === "content_filter") throw new RefusalError("content_filter");
     if (refusal) throw new RefusalError(null, refusal.slice(0, 200));
-    return { text, reasoning: summary.trim() || undefined, usage, model };
+    return { text, reasoning: summary.trim() || undefined, usage: this.priced(rawUsage, [model, req.model], fast, tier), model };
   }
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
@@ -255,7 +285,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
               ? { response_format: { type: "json_object" as const } }
               : {}),
         } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming;
-        const out = req.onText ? await this.streamed(body, req.onText, req.onThinking) : this.fromResponse(await this.client.chat.completions.create(body), req.model);
+        const out = req.onText ? await this.streamed(body, fast, req.onText, req.onThinking) : this.fromResponse(await this.client.chat.completions.create(body), req.model, fast);
         if (this.jsonMode === "auto") this.learned.set(req.model, mode);
         if (out.finishReason === "content_filter") throw new RefusalError("content_filter");
         if (out.refusal) throw new RefusalError(null, out.refusal.slice(0, 200));
@@ -272,4 +302,29 @@ export class OpenAICompatibleProvider implements LLMProvider {
     const e = lastError;
     throw toProviderError(e, this.name);
   }
+}
+
+/** Usage as Chat Completions (prompt_/completion_tokens) or the Responses API (input_/output_tokens) reports it. */
+interface RawUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number | null } | null;
+  input_tokens_details?: { cached_tokens?: number | null } | null;
+  /** OpenRouter: what the call was billed, in USD. */
+  cost?: number;
+}
+
+/** Token counts from an OpenAI-style usage object. Input counts already include cached tokens. */
+export function usageFromOpenAI(u: RawUsage | null | undefined, askedFast: boolean, tier?: string | null): TokenUsage {
+  const cached = u?.prompt_tokens_details?.cached_tokens ?? u?.input_tokens_details?.cached_tokens ?? 0;
+  // The reply says which tier served it; "priority" is fast mode's old name.
+  const fast = tier ? tier === "fast" || tier === "priority" : askedFast;
+  return {
+    inputTokens: u?.prompt_tokens ?? u?.input_tokens ?? 0,
+    outputTokens: u?.completion_tokens ?? u?.output_tokens ?? 0,
+    ...(cached ? { cacheReadTokens: cached } : {}),
+    ...(fast ? { fast: true } : {}),
+  };
 }

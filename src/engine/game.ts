@@ -6,6 +6,7 @@ import { EventLog, MODERATOR, PUBLIC, WOLVES, only } from "./log.ts";
 import { ROLES, ROLE_NAMES, SHOOTER_ROLES, channelTeam, seerSeesWolf } from "./roles.ts";
 import { Rng } from "./rng.ts";
 import { NAME_SETS, pickNames } from "./names.ts";
+import type { TokenUsage } from "../providers/pricing.ts";
 import type {
   BrainEntry,
   Decision,
@@ -204,7 +205,7 @@ export interface GameResult {
   /** Memories from past games that some players started with. Set only when memories were handed out. */
   memoriesGiven?: Record<PlayerId, { id: string; lesson: string }[]>;
   /** Lessons written after the game (added by the host once the game is over). */
-  reflections?: { player: PlayerId; model: string; pickedAs: "winner" | "random"; lesson?: string; error?: string }[];
+  reflections?: { player: PlayerId; model: string; pickedAs: "winner" | "random"; lesson?: string; error?: string; usage?: TokenUsage }[];
 }
 
 /** Light speaking styles, one per player per game. They flavor how an agent talks, not how it plays. */

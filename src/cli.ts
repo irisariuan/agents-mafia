@@ -17,6 +17,7 @@ import { DEFAULT_PERSONALITY_FILE, PersonalityStore, resolvePersonality } from "
 import { DEFAULT_MEMORIES_EACH, DEFAULT_MEMORY_FILE, MemoryStore, collectReflections, parseWriters, reflectOnReplay, replaySeats, type MemorySettings, type Reflection } from "./memory.ts";
 import { activePool, agentFromLabel, buildGame, loadConfig, makeRegistry, parsePool, poolProblems, resolveRoles, type Overrides } from "./setup.ts";
 import { NAME_CHOICES, isNameChoice } from "./engine/names.ts";
+import { formatUsd, resultCost } from "./providers/pricing.ts";
 
 const HELP = `werewolf - a Werewolf (Mafia) game played by LLM agents
 
@@ -359,12 +360,11 @@ async function cmdPlay(args: ReturnType<typeof parseArgs>) {
 
   await mkdir(outDir, { recursive: true });
   await Bun.write(file, JSON.stringify(result, null, 2));
-  const tokens = Object.values(result.brains).flatMap((b) => b.entries).reduce(
-    (acc, e) => ({ in: acc.in + (e.usage?.inputTokens ?? 0), out: acc.out + (e.usage?.outputTokens ?? 0) }),
-    { in: 0, out: 0 },
-  );
+  const cost = resultCost(result);
   const fallbacks = Object.values(result.brains).flatMap((b) => b.entries).filter((e) => e.fallback).length;
-  console.log(`\nWinner: ${result.winner} after ${result.days} days. Tokens in/out: ${tokens.in}/${tokens.out}. Fallback moves: ${fallbacks}.`);
+  const unpriced = cost.unpricedTokens ? ` + ${cost.unpricedTokens} tokens with no known price` : "";
+  console.log(`\nWinner: ${result.winner} after ${result.days} days. Tokens in/out: ${cost.inputTokens}/${cost.outputTokens}. Cost: ${formatUsd(cost.usd)}${unpriced}. Fallback moves: ${fallbacks}.`);
+  if (cost.byModel.length > 1) for (const m of cost.byModel) console.log(`  ${m.key}: ${formatUsd(m.usd)}${m.unpricedTokens ? ` + ${m.unpricedTokens} unpriced tokens` : ""}`);
   console.log(`Saved ${file}. Open /viewer in the web app (bun run werewolf ui) and load it to replay with private views.`);
 }
 
